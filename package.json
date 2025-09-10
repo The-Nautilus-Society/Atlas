@@ -1,6 +1,6 @@
 {
   "name": "atlas",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "WizardsHat42",
   "description": "Atlas: Open-source game and visual novel manager",
   "main": "src/main.js",
