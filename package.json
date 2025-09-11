@@ -23,8 +23,8 @@
       "provider": "github",
       "owner": "WizardsHat42",
       "repo": "Atlas",
-      "prerelease": false,
-      "draft": true
+      "releaseType": "release",
+      "vPrefixedTagName": true
     },
     "files": [
       "src/main.js",
