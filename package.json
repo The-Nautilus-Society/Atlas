@@ -1,7 +1,10 @@
 {
   "name": "atlas",
   "version": "1.0.4",
-  "author": "WizardsHat42",
+  "author": {
+    "name": "WizardsHat42",
+    "email": "376105657+WizardsHat42@users.noreply.github.com"
+  },
   "description": "Atlas: Open-source game and visual novel manager",
   "main": "src/main.js",
   "scripts": {
@@ -11,7 +14,7 @@
     "build:css": "postcss src/assets/css/tailwind.css -o src/assets/css/tailwind.output.css",
     "rebuild": "npx electron-rebuild --version=37.0.0",
     "structure": "node generate-structure.js > project-structure.txt",
-    "publish": "electron-builder --win -p always"
+    "publish": "npm run build:css && electron-builder --win -p always"
   },
   "build": {
     "appId": "com.towerwatchman.atlas",
