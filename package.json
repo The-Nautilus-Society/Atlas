@@ -22,8 +22,7 @@
     "publish": {
       "provider": "github",
       "owner": "WizardsHat42",
-      "repo": "Atlas",
-      "draft": false
+      "repo": "Atlas"
     },
     "files": [
       "src/main.js",
