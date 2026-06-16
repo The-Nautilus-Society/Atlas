@@ -11,6 +11,7 @@ const { Worker } = require('worker_threads')
 const { getImportRecordStatus, getAtlasData, findExistingRecordForImport,
         checkRecordExist, checkPathExist } = require('../db/atlas')
 const { getGame } = require('../db/versions')
+const { fetchAndStoreSteamData, findSteamId } = require('../scanners/steamscanner')
 
 // ── Importer helper functions ──────────────────────────────────────
 
@@ -982,7 +983,7 @@ ipcMain.handle("cancel-scan", async () => {
 });
 
 ipcMain.handle("get-steam-game-data", async (event, steamId) => {
-  return await getSteamGameData(steamId);
+  return await fetchAndStoreSteamData(db, steamId);
 });
 
 ipcMain.handle("search-atlas", async (event, params) => {
@@ -1581,7 +1582,7 @@ ipcMain.handle("import-games", async (event, params) => {
           });
         }
       }
-      results.push({ success: true, recordId, atlasId: game.atlasId });
+      results.push({ success: true, recordId, atlasId: game.atlasId, steamId: game.steamId });
       session.cleanupPaths = [];
 
       progress++;
@@ -1636,6 +1637,24 @@ ipcMain.handle("import-games", async (event, params) => {
     total,
     canCancel: false,
   });
+
+  // Enrich imported Steam games in the background so the import itself never
+  // blocks on per-game network calls. Only touches games actually imported,
+  // throttled gently, emitting game-updated as each row's metadata lands.
+  const steamToEnrich = results.filter((r) => r.success && r.steamId);
+  if (steamToEnrich.length > 0) {
+    ;(async () => {
+      for (const r of steamToEnrich) {
+        try {
+          await fetchAndStoreSteamData(null, r.steamId);
+          mainWindow?.webContents?.send("game-updated", r.recordId);
+        } catch (err) {
+          console.error(`Background steam enrichment failed for ${r.steamId}:`, err);
+        }
+        await new Promise((res) => setTimeout(res, 800));
+      }
+    })();
+  }
 
   // Phase 2: Image downloads
   if (downloadBannerImages || downloadPreviewImages) {
@@ -1750,8 +1769,9 @@ ipcMain.handle("import-games", async (event, params) => {
 ipcMain.handle("get-steam-data", async (event, steam_id) => {
   console.log("Handling get-steam-data:", steam_id);
   try {
-    await getSteamGameData(steam_id);
+    const game = await fetchAndStoreSteamData(db, steam_id);
     console.log("Steam Game data updated in database");
+    return game;
   } catch (err) {
     console.error("Error updating Steam Game Data:", err);
     throw err;
@@ -1761,8 +1781,9 @@ ipcMain.handle("get-steam-data", async (event, steam_id) => {
 ipcMain.handle("find-steam-id", async (event, title, developer) => {
   console.log("Handling find-steam-id:", title, developer);
   try {
-    await findSteamId(title, developer);
-    console.log("Steam Game id found");
+    const steamId = await findSteamId(title, developer);
+    console.log("Steam Game id found:", steamId);
+    return steamId;
   } catch (err) {
     console.error("Error checking Steam ID:", err);
     throw err;
