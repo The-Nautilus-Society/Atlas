@@ -1,6 +1,6 @@
 {
   "name": "atlas",
-  "version": "0.9.7",
+  "version": "0.9.6",
   "author": {
     "name": "WizardsHat42",
     "email": "376105657+WizardsHat42@users.noreply.github.com"
@@ -150,7 +150,8 @@
         "deb",
         "AppImage",
         "pacman"
-      ]
+      ],
+      "icon": "build/icons"
     },
     "pacman": {
       "depends": [
