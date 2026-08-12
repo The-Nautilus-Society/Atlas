@@ -1,6 +1,6 @@
 <div align="center">
   <a href="https://atlas-gamesdb.com/">
-    <img height="180px" src="https://github.com/WizardsHat42/Atlas/blob/main/src/assets/images/logo.svg" alt="atlas logo">
+    <img height="180px" src="https://github.com/WizardsHat42/Atlas/blob/main/src/assets/images/logo.png" alt="atlas logo">
   </a>
   
 <!--![GitHub release (with filter)](https://img.shields.io/github/v/release/WizardsHat42/Atlas?style=flat&logo=github&logoColor=white&label=)-->
