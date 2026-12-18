@@ -6,7 +6,41 @@ in [LEGACY.CHANGELOG.md](./LEGACY.CHANGELOG.md). From 0.9.14 a build is named fo
 the release it heads to; earlier labels mix the cycle and the candidate, as
 [legacy-tag-history.md](./legacy-tag-history.md) records.
 
-## 0.9.5-nightly.525
+## Unreleased
+
+- **fix**: The packaged app could not read its own update repository. electron-builder strips the `build` field from the package.json inside `app.asar`, so the value was only ever present in dev; packaged builds silently fell back to `app-update.yml`. It now ships in `build.extraMetadata.atlasRepo`, which survives packaging, and `npm run check` fails if that drifts from `build.publish`.
+
+- **changed**: The update feed is now derived from `package.json`'s `build.publish` instead of a hardcoded owner/repo in `electron/main.js`. The two were independent copies, so they could disagree and leave the app checking a repository nothing was published to. Atlas now updates from `CuddleBear92/Atlas`.
+- **feat**: New "What's New" modal, shown once after Atlas updates to a version the developer wrote release notes for. Notes live in `release-notes.json`; a version with no entry shows nothing, which is the default. Settings > Interface has a "Show release notes after an update" toggle, and past notes stay reachable from About.
+
+
+## 0.9.16-nightly.528
+
+- **fix(ui)**: the Add Game menu opens upward from the side rail and stays on screen.
+
+
+## 0.9.16-nightly.527
+
+- **feat(settings)**: "Show Games+ content" on the LewdCorner login in Settings > Accounts (switchable for Plus accounts, off by default: Games+ and AI+ are opt-in). Games+ content needs a signed-in Plus account with it on. Otherwise games+ titles are hidden from Browse, their links are refused before the thread is fetched, and no games+ LewdCorner image is loaded: streamed requests are cancelled at the network layer unless the URL is known Free-thread art, image downloads are refused, and earlier downloads on disk are not served. Turning access off refreshes open windows' lists (no reload, no cache wipe); a re-login re-checks the tier first. lewdcorner.com requests from the app are paced to 4 at a time, 100 ms apart, so a Browse page of LC titles no longer fires every image at once. Images Chromium already has cached skip that queue (the network hook runs before the cache, so cached images used to crawl back in like fresh downloads); cache hits are counted in the lc-traffic log as servedFromCache. lewdcorner.com request counts are written to atlas.log once a minute (lc-traffic).
+- **feat(browse)**: a title also listed on F95, Steam or GOG stays in Browse without Games+ access, even when its LewdCorner thread is Games+: the setting is about LewdCorner content, not those listings. Its LewdCorner side is withheld: no LC art, thread link, tags, rating or dates, no LewdCorner tab in the download dialog, and the LewdCorner source filter shows only Free threads. No catalog index rebuild.
+- **feat(accounts)**: optional LewdCorner API key under the LewdCorner login in Settings > Accounts, with a "Get an API key" link while none is saved and a "Clear key" button once one is. The key is checked against LewdCorner before it is saved and stored encrypted. With a key, Plus access comes from LewdCorner's own `can_view_plus` answer (which counts Plus bought with forum points) instead of scraping forum pages: one call at startup, at most hourly, backing off on a 429. A key works without the forum login for the Plus check, but the API has no download links and does not open the forum attachments AtlasDB lists as LC art, so images and download links still need the LewdCorner login; the card says so. The key is only ever sent to lu-api.
+
+## 0.9.16-nightly.526
+
+- **feat(downloads)**: newest-first queue, collapsible sections and drag reorder.
+- **feat(shortcuts)**: configurable bindings with defaults for views, search, sidebars and Settings.
+- **feat(navigation)**: Back and Forward view history, plus a Downloads view in the side rail.
+- **changed(navigation)**: reordered side rail, sticky active bar and 300px game list.
+- **feat(shortcuts)**: Settings shortcuts switch tabs in an open Settings window.
+- **feat(settings)**: game list and filter sidebar visibility persist across views and restarts.
+- **changed(themes)**: accent strip follows the active theme's setting.
+- **fix(media)**: show all linked Steam trailers and merge season previews on installed titles.
+- **revert(media)**: games+ titles are no longer blocked. Their media, links and catalog listings are back, gated only by the LewdCorner account tier check (VIP sees games+, others see Free threads).
+- **changed(edit)**: Allow edit external links in Game Details as well as Edit Details -> Mappings 
+- **feat(media)**: revise media upload panel UI in Media Tab & support batch upload urls
+- **feat(media)**: support paste from clipboard media upload & its shortcut
+
+## 0.9.15-nightly.525
 
 - **changed**: The "Release Date" sort and the "Recently released" saved filter are replaced by a single "New Releases" sort in Browse and Library. It orders titles by when they appeared in the Atlas catalog, which doesn't get rewritten.
 - **feat**: New "Only new tiles" filter in the sidebar (Browse and Library):
@@ -17,29 +51,29 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 - **fix**: A failed background index rebuild no longer leaves Browse stuck on the "building" state; the progress UI clears and the index stays stale for the next launch.
 - **fix**: Schema setup no longer aborts the whole process when a single index statement fails.
 
-## 0.9.5-nightly.524
+## 0.9.15-nightly.524
 
 - **fix**: F95 captcha detection now looks for the hCaptcha container the gate page owns. The old check read inside hCaptcha's iframe, which a page script cannot reach. It never fired.
 - **fix**: after the resolver hands the window over for a captcha, a failed-check reload no longer restarts the auto-clicking, and the resolver window no longer opens a DevTools console over the page.
 - **feat**: New "Do not auto-resolve masked link" toggle in Settings > Accounts, right below "Do not hide resolve window". When on, the resolver opens the window and leaves every click to you, with a 5-minute window to finish.
 
-## 0.9.5-nightly.523
+## 0.9.15-nightly.523
 
 - **fix**: F95 download gate no longer auto-clicks when a captcha is present. The window opens so you can solve it, with a 5-minute window to do so.
 
-## 0.9.5-nightly.522
+## 0.9.15-nightly.522
 
 - **feat**: New "Do not hide resolve window" toggle in Settings > Accounts. When on, the resolve window stays open so you can watch it and step in if it stalls.
 - **changed**: Stuck link resolves now time out in 2 minutes instead of 5.
 
-## 0.9.5-nightly.521
+## 0.9.15-nightly.521
 - **enhancement**: improve LewdCorner account membership checking stability.
 
-## 0.9.5-nightly.520
+## 0.9.15-nightly.520
 
 - **fix**: LewdCorner account check regex change due to site change (#474).
 
-## 0.9.5-nightly.519
+## 0.9.15-nightly.519
 
 - **fix**: F95 or LewdCorner previews now display correctly in Download mode when F95/LC is set as the priority source. We previously add a new table for f95zone/LC screens for both Stream and Download modes (seem to be empty), but only Stream mode had a fallback to the old screen data when the new data is empty — Download mode does not and will fail f95/LC and fallback to Steam instead -> this change will fix this behavior (#467).
 - **fix**: LewdCorner account check regex change due to site change (#469).

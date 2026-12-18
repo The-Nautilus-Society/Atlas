@@ -46,7 +46,7 @@ const {
   indexColumnsForSearchFieldIds, normalizeSearchFieldIds,
 } = require('./searchFields')
 const { extractUrlId } = require('./urlIdExtractor')
-const { getLcUserTier } = require('../accounts/accountStore')
+const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { buildTagsFilterValue, normalizeTagText, normalizeTagList, splitTagSources } = require('./tagTokens')
 const { tokenPredicate, escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
@@ -1096,9 +1096,14 @@ const buildIndexWhere = (search = {}, filters = {}) => {
   //
   // Not-logged-in (getLcUserTier returns null) is intentionally treated the same
   // as Standard: an unauthenticated user must not see members-only content. It
-  // flips to full visibility only once tier detection reports 'VIP'.
-  if (getLcUserTier() !== 'VIP') {
-    parts.push(`(ci.lc_id IS NULL OR lct.tier = 'Free')`)
+  // flips to full visibility only once tier detection reports 'VIP', and only
+  // while Settings > Accounts "Show Games+ content" is on.
+  //
+  // A title also listed on F95, Steam or GOG is not Games+ content, so it is
+  // listed regardless. The games IPC strips its LC link, details and art
+  // (gamesPlusGate withholdLcDetails / withholdLcMediaCandidates).
+  if (!hasGamesPlusAccess()) {
+    parts.push(`(ci.lc_id IS NULL OR lct.tier = 'Free' OR ci.f95_id IS NOT NULL OR ci.steam_id IS NOT NULL OR ci.gog_id IS NOT NULL)`)
   }
   const params = []
 
@@ -1185,6 +1190,12 @@ const buildIndexWhere = (search = {}, filters = {}) => {
     // "Steam" means any tile that HAS a Steam link, not only tiles whose
     // computed source is steam — has_steam_link captures both.
     parts.push(`(ci.source = 'steam' OR ci.has_steam_link = 1 OR ci.steam_id IS NOT NULL)`)
+  } else if (browseSource === 'lewdcorner' && !hasGamesPlusAccess()) {
+    // A Steam/GOG title with a Games+ LC thread is listed without access (gate
+    // above) and its source is still 'lewdcorner'. Under this filter only Free
+    // threads count. Read live through lct, so no index rebuild is needed.
+    parts.push(`ci.source = ? AND lct.tier = 'Free'`)
+    params.push(browseSource)
   } else if (['f95', 'lewdcorner', 'atlas', 'gog'].includes(browseSource)) {
     parts.push('ci.source = ?')
     params.push(browseSource)

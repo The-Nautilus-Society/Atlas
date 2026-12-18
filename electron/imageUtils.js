@@ -5,8 +5,19 @@ const fs = require('fs')
 const crypto = require('crypto')
 const axios = require('axios')
 const sharp = require('sharp')
+// Carries the project URL so a site operator seeing this traffic can find out
+// what it is. Derived from package.json's publish config (see config/appRepo.js)
+// rather than written out, so it follows the repo when the project changes hands.
+const { userAgent: ATLAS_USER_AGENT } = require('./config/appRepo')
 
 const accountStore = require('./accounts/accountStore')
+
+// Every image this module downloads is checked against the games+ gate first
+// (db/gamesPlusGate.js). Required lazily: the gate pulls in the database
+// module, which the plain-node check scripts that load this file do not need.
+async function assertLcMediaAllowed(url) {
+  return require('./db/gamesPlusGate').assertLcMediaAllowed(url)
+}
 
 // Merge the auth Cookie for F95zone/LewdCorner into a request's headers when an
 // account is configured, so login-gated artwork downloads succeed. No-op for
@@ -19,6 +30,17 @@ function withAuthCookie(url, headers) {
     /* no account / store not ready — send unauthenticated */
   }
   return headers
+}
+
+function withMediaAuthHeaders(url, headers) {
+  const withCookie = withAuthCookie(url, headers)
+  try {
+    const referer = accountStore.refererForUrl(url)
+    if (referer) return { ...withCookie, Referer: referer }
+  } catch (err) {
+    /* no account / store not ready — send without referer */
+  }
+  return withCookie
 }
 
 
@@ -113,8 +135,9 @@ const NOT_MODIFIED = Symbol("not-modified");
 // validators + a sha256 the caller can persist. When the origin sends no
 // validators, the caller can still compare content_length / content_hash.
 async function conditionalFetchImage(url, { cache, extraHeaders } = {}) {
+  await assertLcMediaAllowed(url);
   const headers = {
-    "User-Agent": "Atlas/1.0 (+https://github.com/WizardsHat42/Atlas)",
+    "User-Agent": ATLAS_USER_AGENT,
     Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
     ...(extraHeaders || {}),
   };
@@ -788,11 +811,12 @@ async function downloadImages(
       let width = null;
       let height = null;
 
+      await assertLcMediaAllowed(url);
       const response = async () => axios.get(url, {
         responseType: "arraybuffer",
         maxRedirects: 5,
         headers: withAuthCookie(url, {
-          "User-Agent": "Atlas/1.0 (+https://github.com/WizardsHat42/Atlas)",
+          "User-Agent": ATLAS_USER_AGENT,
           Accept: isVideo
             ? "video/webm,video/mp4,video/*,*/*;q=0.8"
             : "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
@@ -902,6 +926,7 @@ async function downloadImages(
 
 module.exports = {
   downloadImages,
+  withMediaAuthHeaders,
   buildBannerBaseName,
   buildPreviewBaseName,
   buildMediaAssetBaseName,

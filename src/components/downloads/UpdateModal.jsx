@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 import HostIcon from './HostIcon.jsx'
 import { buildThreadUrl, threadUrlForGame } from './threadUrl.js'
 import { buildDownloadOptions } from './linkSections.js'
@@ -64,7 +65,12 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
   const [folderChoices, setFolderChoices] = useState(null)
 
   const f95ThreadId = game?.f95_id || game?.f95Id || null
-  const lcThreadId = game?.lc_id || game?.lcId || game?.lewdCornerId || null
+  // lcWithheld: a games+ thread this user has no access to (gamesPlusGate
+  // withholdLcDetails). Beside an F95 tab it is dropped, since its fetch would
+  // only be refused. Alone it keeps its tab, so the refusal explains why.
+  const lcThreadId = game?.lcWithheld && f95ThreadId
+    ? null
+    : game?.lc_id || game?.lcId || game?.lewdCornerId || null
   const title = game?.title || 'this game'
   // Every fresh start (open, or a new game in a session) bumps this. A fetch
   // from before the bump may still be in flight, and a response landing after
@@ -284,6 +290,8 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
       setResolvingUrl('')
     }
   }
+
+  useEscapeKey(onClose, open)
 
   if (!open) return null
 

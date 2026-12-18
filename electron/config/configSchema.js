@@ -106,11 +106,26 @@ const buildDefaultConfig = (dataDir = '') => ({
     minimizeToTray: false,
     checkForAppUpdatesOnStartup: true,
     appUpdateBranch: null,
+    // Whether the "What's New" modal opens after an update to a version that
+    // has release notes (release-notes.json). Default true, but the modal only
+    // appears when the developer actually wrote notes for the running version,
+    // so a release with nothing to say interrupts nobody regardless of this
+    // setting. Switching it off suppresses announcements; an entry the
+    // developer marked `critical` still shows, because the users who turned
+    // this off are the ones a silent breaking change would catch out. See
+    // src/utils/releaseNotes.js for the full rule.
+    showReleaseNotesOnStartup: true,
     showGameList: true,
+    showFilterSidebar: false,
     sidePanelMode: 'games',
     browserId: 'default',
     customBrowserPaths: [],
     detailClickSearchMode: 'browse',
+  },
+  // Stored as one JSON string: config.ini has no nested tables, so the
+  // renderer parses this into per-action combos and writes it back as JSON.
+  Shortcuts: {
+    bindings: '',
   },
   // Per-channel record of the app version last INSTALLED from each update
   // channel. The updater compares the active channel's latest release against
@@ -261,6 +276,11 @@ const buildDefaultConfig = (dataDir = '') => ({
     // and re-linking the account always forces a fresh scrape regardless of
     // freshness.
     lcTierRecheckDays: 30,
+    // Settings > Accounts "Show Games+ content". Only matters for a verified
+    // Plus account; with it off, Plus behaves like Standard for games+ titles
+    // (hidden from Browse, no links, no LewdCorner media requests). Opt-in:
+    // off until the user ticks it.
+    showGamesPlus: false,
   },
   WindowBounds: {},
 })
