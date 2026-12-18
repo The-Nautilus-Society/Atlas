@@ -2,8 +2,8 @@
   "name": "atlas",
   "version": "0.9.16",
   "author": {
-    "name": "WizardsHat42",
-    "email": "376105657+WizardsHat42@users.noreply.github.com"
+    "name": "CuddleBear92",
+    "email": "atlas@users.noreply.github.com"
   },
   "description": "Atlas: Open-source game and visual novel manager",
   "license": "SEE LICENSE IN LICENSE",
@@ -107,7 +107,7 @@
     },
     "publish": {
       "provider": "github",
-      "owner": "WizardsHat42",
+      "owner": "CuddleBear92",
       "repo": "Atlas",
       "releaseType": "release",
       "vPrefixedTagName": true
