@@ -1,6 +1,6 @@
 {
   "name": "atlas",
-  "version": "0.9.17",
+  "version": "0.9.18",
   "author": {
     "name": "CuddleBear92",
     "email": "atlas@users.noreply.github.com"
@@ -107,14 +107,14 @@
     },
     "publish": {
       "provider": "github",
-      "owner": "CuddleBear92",
+      "owner": "The-Nautilus-Society",
       "repo": "Atlas",
       "releaseType": "release",
       "vPrefixedTagName": true
     },
     "extraMetadata": {
       "atlasRepo": {
-        "owner": "CuddleBear92",
+        "owner": "The-Nautilus-Society",
         "repo": "Atlas"
       }
     },

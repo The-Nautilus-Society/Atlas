@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **changed**: Atlas now publishes and checks for updates directly at The Nautilus Society. The installed app identity and data paths are unchanged.
+
 - **fix**: The packaged app could not read its own update repository. electron-builder strips the `build` field from the package.json inside `app.asar`, so the value was only ever present in dev; packaged builds silently fell back to `app-update.yml`. It now ships in `build.extraMetadata.atlasRepo`, which survives packaging, and `npm run check` fails if that drifts from `build.publish`.
 
 - **changed**: The update feed is now derived from `package.json`'s `build.publish` instead of a hardcoded owner/repo in `electron/main.js`. The two were independent copies, so they could disagree and leave the app checking a repository nothing was published to. Atlas now updates from `CuddleBear92/Atlas`.
