@@ -510,6 +510,11 @@ function logLcTierResult(result) {
 
 app.commandLine.appendSwitch('force-color-profile', 'srgb')
 
+// Must precede app ready: safeStorage reads it once. See linuxPasswordStore.js
+// for why unrecognised Linux desktops are pointed at libsecret (#362).
+const linuxPasswordStore = require('./utils/linuxPasswordStore').pickLinuxPasswordStore()
+if (linuxPasswordStore) app.commandLine.appendSwitch('password-store', linuxPasswordStore)
+
 function getLegacyResourcesPath() {
   return path.resolve(app.getAppPath(), '../../')
 }
