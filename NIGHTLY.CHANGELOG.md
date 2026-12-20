@@ -8,6 +8,17 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Importer (#207)** The Scan Scheme list has a JDownloader 2 preset for F95 package names such as `Completed - Title [v1.0] [Creator]`.
+- **Library (#206)** When a banner fails to load (common on LewdCorner), the tile shows the game's first preview instead of staying empty.
+- **Theme (#261)** A translucent banner side panel now shows the page behind it instead of a dark box.
+- **Filters (#149)** The multiple-installed-versions filter takes a number, so you can show games with at least 3 installed versions.
+- **Filters (#111)** Quick Filters can hide favorites and hide games with updates available.
+- **Filters (#348)** A new Version Source section filters the Library by where installed versions came from: local import, Steam, GOG or itch.io. Each source can be included or excluded.
+- **Game details (#197)** Update / Import Files has a Use latest version checkbox that files the import under the catalog's latest version string.
+- **Game details (#259)** Add Version in the Versions tab can delete the source archive after import.
+- **Media (#84)** In Download mode, linking a title to an Atlas entry or saving its manual ids now downloads, in the background, any art the new link brings that is not stored yet.
+- **Database (#232)** After a full snapshot from the server is applied, older update files in the updates folder are deleted.
+
 - **Media (#244)** AVIF images, which F95zone serves even behind .png and .jpg links, are now saved as delivered when they already fit the target size instead of being re-encoded to WebP.
 - **Media (#275)** Steam logos use the current library logo from the Steam store API, so newer titles no longer get a broken logo.png link.
 - **Search (#192, #226)** Underscores and dashes in a search split it into words, so `Temptations_of_Love` finds Temptations of Love in Library and Browse. A leading dash still excludes.
