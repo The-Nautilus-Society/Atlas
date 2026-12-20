@@ -1,0 +1,61 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { render, cleanup, fireEvent } from '@testing-library/react'
+
+import ScanTable from '../src/components/importer/steps/ScanTable.jsx'
+
+// #119: Shift+click selects a range of scan rows, but the browser also treats
+// a shift-mousedown as "extend the text selection", so every cell between the
+// two clicks lit up as highlighted text. The mousedown default is cancelled
+// for shift-clicks on the row itself; plain drags and the row's text inputs
+// keep normal text selection.
+
+const rows = ['A', 'B', 'C'].map((title, originalIndex) => ({
+  game: { title, folder: `/lib/${title}`, results: [] },
+  originalIndex,
+}))
+
+const mount = () => {
+  window.electronAPI = {}
+  return render(
+    <ScanTable
+      sortedRows={rows}
+      sortConfig={{ key: '', direction: 'asc' }}
+      onSort={() => {}}
+      onUpdateGame={() => {}}
+      onDeleteGame={() => {}}
+      onResultChange={() => {}}
+      getGameKey={(game) => game.title}
+      getRowImportStatus={() => ({ text: '', type: 'ok' })}
+      selectedRowKeys={new Set(['A'])}
+      lastSelectedRowKey="A"
+      onToggleRowSelection={vi.fn()}
+      onSelectRowRange={vi.fn()}
+      onSetVisibleRowSelection={vi.fn()}
+    />,
+  )
+}
+
+afterEach(() => { cleanup(); delete window.electronAPI })
+
+describe('ScanTable shift-click (#119)', () => {
+  it('cancels the text-selecting mousedown when shift-clicking a row', () => {
+    const { container } = mount()
+    const row = container.querySelectorAll('tbody tr')[2]
+    const cell = row.querySelectorAll('td')[row.querySelectorAll('td').length - 2]
+    const allowed = fireEvent.mouseDown(cell, { shiftKey: true })
+    expect(allowed).toBe(false)
+  })
+
+  it('leaves a plain mousedown alone so text can still be selected', () => {
+    const { container } = mount()
+    const row = container.querySelectorAll('tbody tr')[2]
+    expect(fireEvent.mouseDown(row.querySelectorAll('td')[1], {})).toBe(true)
+  })
+
+  it('leaves shift-mousedown in a text input alone', () => {
+    const { container } = mount()
+    const input = container.querySelectorAll('tbody tr')[2].querySelector('input:not([type="checkbox"])')
+    expect(fireEvent.mouseDown(input, { shiftKey: true })).toBe(true)
+  })
+})
