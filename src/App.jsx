@@ -575,6 +575,7 @@ const App = () => {
         includeUninstalled: true,
         installState: 'all',
         updateAvailable: false,
+        excludeUpdateAvailable: false,
         multipleInstalledVersions: false,
         browseDateRange: 'any',
       }),

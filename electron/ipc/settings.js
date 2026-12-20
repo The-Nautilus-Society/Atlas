@@ -57,6 +57,8 @@ const defaultSavedFilterState = {
   tagLogic: 'AND',
   updateAvailable: false,
   favoritesOnly: false,
+  excludeUpdateAvailable: false,
+  excludeFavorites: false,
   wishlistOnly: false,
   personalRatingMin: 0,
   personalRatingStatus: 'any',
@@ -67,6 +69,7 @@ const defaultSavedFilterState = {
   includeUninstalled: false,
   installState: 'installed',
   multipleInstalledVersions: false,
+  minInstalledVersions: 2,
 }
 
 const savedFilterArrayKeys = [
@@ -126,6 +129,11 @@ const normalizeSavedFilterState = (filters = {}) => {
   merged.tagLogic = merged.tagLogic === 'OR' ? 'OR' : 'AND'
   merged.updateAvailable = merged.updateAvailable === true
   merged.favoritesOnly = merged.favoritesOnly === true
+  // Mirrors normalizeFilterState in src/hooks/useFilters.js (#111).
+  merged.excludeUpdateAvailable = merged.excludeUpdateAvailable === true
+  merged.excludeFavorites = merged.excludeFavorites === true
+  if (merged.excludeUpdateAvailable) merged.updateAvailable = false
+  if (merged.excludeFavorites) merged.favoritesOnly = false
   merged.wishlistOnly = merged.wishlistOnly === true
   const personalRatingMin = Number(merged.personalRatingMin)
   merged.personalRatingMin = Number.isFinite(personalRatingMin)
@@ -148,6 +156,11 @@ const normalizeSavedFilterState = (filters = {}) => {
     ? Math.max(0, Math.min(5, Math.round(communityRatingMin * 10) / 10))
     : 0
   merged.multipleInstalledVersions = merged.multipleInstalledVersions === true
+  // Mirrors normalizeFilterState in src/hooks/useFilters.js (#149).
+  const minInstalledVersions = Math.round(Number(merged.minInstalledVersions))
+  merged.minInstalledVersions = Number.isFinite(minInstalledVersions)
+    ? Math.max(2, Math.min(99, minInstalledVersions))
+    : 2
   if (!['installed', 'uninstalled', 'all'].includes(merged.installState)) {
     merged.installState = merged.includeUninstalled ? 'all' : 'installed'
   }
