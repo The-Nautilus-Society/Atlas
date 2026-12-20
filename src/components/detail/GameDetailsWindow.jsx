@@ -144,6 +144,21 @@ const FORM_TO_PAYLOAD = {
 //
 // A field the user has emptied is still "changed", and is sent as '' — the DB
 // layer reads that as "clear this override" and restores the source value.
+// Add Version's import request (#259). The delete flag is only sent for an
+// archive, matching the other install paths: main ignores it for anything else,
+// and a folder is never deleted from this dialog.
+const ADD_VERSION_ARCHIVE_RE = /\.(zip|7z|rar)$/i
+export function addVersionImportParams(recordId, draft = {}) {
+  const sourcePath = String(draft.sourcePath || '')
+  return {
+    recordId,
+    sourcePath,
+    version: String(draft.version || '').trim(),
+    replaceExisting: false,
+    deleteSourceArchiveAfterImport: draft.deleteSource === true && ADD_VERSION_ARCHIVE_RE.test(sourcePath),
+  }
+}
+
 export function buildChangedPayload(current, baseline) {
   const payload = {}
   for (const [formKey, payloadKey] of Object.entries(FORM_TO_PAYLOAD)) {
@@ -667,7 +682,7 @@ const GameDetailWindow = () => {
     // Open the modal first (task: Add should be a modal), then let the user
     // choose the source from within it — rather than jumping straight to the
     // OS file picker before any modal appears.
-    setAddVersionDraft({ sourcePath: '', version: '' })
+    setAddVersionDraft({ sourcePath: '', version: '', deleteSource: false })
     setAddVersionError('')
   }
 
@@ -703,12 +718,7 @@ const GameDetailWindow = () => {
     setAddVersionBusy(true)
     setAddVersionError('')
     try {
-      const result = await window.electronAPI.importLocalGameVersion?.({
-        recordId: game.record_id,
-        sourcePath: addVersionDraft.sourcePath,
-        version,
-        replaceExisting: false,
-      })
+      const result = await window.electronAPI.importLocalGameVersion?.(addVersionImportParams(game.record_id, addVersionDraft))
       if (!result?.success) throw new Error(result?.error || 'Import failed')
       const refreshedGame = await window.electronAPI.getGame(game.record_id)
       if (refreshedGame) refreshFromGame(refreshedGame)
@@ -1186,6 +1196,17 @@ const GameDetailWindow = () => {
                 className="w-full bg-primary border border-border p-2"
               />
             </label>
+            {/\.(zip|7z|rar)$/i.test(addVersionDraft.sourcePath || '') && (
+              <label className="flex items-center gap-2 text-sm mt-3">
+                <input
+                  type="checkbox"
+                  checked={addVersionDraft.deleteSource === true}
+                  onChange={(event) => setAddVersionDraft((current) => ({ ...current, deleteSource: event.target.checked }))}
+                  disabled={addVersionBusy}
+                />
+                Delete source archive after import
+              </label>
+            )}
             {addVersionError && <div className="text-danger text-sm mt-2">{addVersionError}</div>}
             <div className="flex justify-end gap-2 mt-4">
               <button
