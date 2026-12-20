@@ -9,7 +9,7 @@ const { toLocalAssetPath, normalizeMediaStorageMode,
         buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
 const { mapVersionRow, getVersionPathsForRecord } = require('./versions')
 const { collectGameMedia, cleanupGameMedia } = require('./media')
-const { withTransaction } = require('./writeLock')
+const { withTransaction, withWriteLock } = require('./writeLock')
 const { normalizePlaystate } = require('./playstates')
 const { OVERRIDE_FIELDS, OVERRIDE_COLUMNS, extractOverridePatch,
         inheritedSelect, INHERITED_JOINS, sameValue,
@@ -1088,33 +1088,38 @@ const setManualMappings = async (recordId, mappings = {}) => {
   return clean
 }
 
+// Even a single UPDATE joins the active transaction on this connection.
+// Queue the whole user edit, including reads that determine the new values.
+const lockedEdit = edit => (...args) =>
+  withWriteLock('games.' + edit.name, () => edit(...args))
+
 module.exports = {
   replaceGameTags,
   getTagState,
   setTagOverride,
   clearTagOverride,
-  addGame,
-  updateGame,
+  addGame: lockedEdit(addGame),
+  updateGame: lockedEdit(updateGame),
   removeGame,
   countVersions,
   getLibraryStats,
-  deleteVersion,
+  deleteVersion: lockedEdit(deleteVersion),
   deleteGameCompletely,
   getGameRecordIds,
-  recordGameLaunchStarted,
-  recordGamePlaytime,
-  setGameFavorite,
-  setGamePlaystate,
-  setVersionPlaystate,
-  setVersionPlaystateByVersion,
-  setGameNotes,
-  setGamePersonalRatings,
-  mergeGamePersonalRatings,
-  setSelectedGameVersion,
+  recordGameLaunchStarted: lockedEdit(recordGameLaunchStarted),
+  recordGamePlaytime: lockedEdit(recordGamePlaytime),
+  setGameFavorite: lockedEdit(setGameFavorite),
+  setGamePlaystate: lockedEdit(setGamePlaystate),
+  setVersionPlaystate: lockedEdit(setVersionPlaystate),
+  setVersionPlaystateByVersion: lockedEdit(setVersionPlaystateByVersion),
+  setGameNotes: lockedEdit(setGameNotes),
+  setGamePersonalRatings: lockedEdit(setGamePersonalRatings),
+  mergeGamePersonalRatings: lockedEdit(mergeGamePersonalRatings),
+  setSelectedGameVersion: lockedEdit(setSelectedGameVersion),
   getUniqueFilterOptions,
   resetCachedFilterOptions,
   getManualMappings,
-  setManualMappings,
+  setManualMappings: lockedEdit(setManualMappings),
   getGameOverrides,
-  clearGameOverrides,
+  clearGameOverrides: lockedEdit(clearGameOverrides),
 }

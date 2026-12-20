@@ -315,7 +315,10 @@ describe('network gate wiring', () => {
     expect(cond).toMatch(/^\s*await assertLcMediaAllowed\(url\);/m)
     expect(utils.match(/await assertLcMediaAllowed\(url\)/g)).toHaveLength(2)
     const ipcMedia = read('electron/ipc/media.js')
-    expect(ipcMedia.match(/await assertLcMediaAllowed\(url\)/g)).toHaveLength(2)
+    // Both paste handlers share one authenticated request. Gate before any network call.
+    expect(ipcMedia.match(/await fetchCustomImage\(url/g)).toHaveLength(2)
+    expect(ipcMedia.match(/axios\.get\(/g)).toHaveLength(1)
+    expect(ipcMedia).toMatch(/await assertLcMediaAllowed\(address\)\s+return axios\.get\(address,/)
   })
 })
 

@@ -61,16 +61,31 @@ test('taking the write lock serialises the transaction instead', async () => {
   expect(error).toBeNull()
 })
 
-test('every explicit BEGIN in db/index.js is inside a withWriteLock block', () => {
+test('startup rebuilds all use the locked transaction helper', () => {
   const fs = require('fs')
   const path = require('path')
   const source = fs.readFileSync(
     path.join(__dirname, '..', 'electron', 'db', 'index.js'),
     'utf8',
   )
-  const begins = (source.match(/BEGIN TRANSACTION/g) || []).length
-  const locks = (source.match(/withWriteLock\(/g) || []).length
-  expect(begins).toBeGreaterThan(0)
-  // One lock per transactional migration, plus the require line.
-  expect(locks).toBeGreaterThanOrEqual(begins)
+  expect(source).not.toMatch(/BEGIN TRANSACTION/)
+  expect(source.match(/rebuildTable\(db, 'migrate\./g)).toHaveLength(3)
+})
+
+test('#492 a failed migration copy preserves the original rows', async () => {
+  const db = open()
+  const run = runner(db)
+  const { rebuildTable } = require('../electron/db/writeLock')
+  await run('CREATE TABLE original (n INTEGER)')
+  await run('INSERT INTO original VALUES (NULL)')
+  await expect(rebuildTable(db, 'test.rebuild', [
+    'CREATE TABLE staging (n INTEGER NOT NULL)',
+    'INSERT INTO staging SELECT * FROM original',
+    'DROP TABLE original',
+    'ALTER TABLE staging RENAME TO original',
+  ])).rejects.toThrow(/NOT NULL/)
+  await run('CREATE TABLE staging (n INTEGER)')
+  await run('INSERT INTO staging SELECT * FROM original')
+  expect(await new Promise((resolve, reject) => db.get('SELECT * FROM staging', (err, row) =>
+    err ? reject(err) : resolve(row)))).toEqual({ n: null })
 })

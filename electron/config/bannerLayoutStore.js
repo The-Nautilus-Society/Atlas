@@ -20,6 +20,7 @@
 // layout object, so they are not interchangeable. It therefore sits alongside
 // that directory instead.
 
+const { writeConfigAtomic } = require('./writeConfigAtomic')
 const fs = require('fs')
 const path = require('path')
 
@@ -99,7 +100,7 @@ const migrateActiveLayoutToFile = (dataDir, appConfig, configPath, ini) => {
       Appearance: { ...(appConfig.Appearance || {}) },
     }
     delete next.Appearance.customBannerLayout
-    fs.writeFileSync(configPath, ini.stringify(next), 'utf-8')
+    writeConfigAtomic(configPath, next)
 
     report.migrated = true
     report.bytesMoved = String(raw).length

@@ -1,5 +1,6 @@
 'use strict'
 
+const { writeConfigAtomic } = require('../config/writeConfigAtomic')
 const { ipcMain, dialog, BrowserWindow, app } = require('electron')
 const { downloadImages, buildBannerBaseName } = require('../imageUtils')
 const { findNewRemoteUrls, sourceFromRemoteUrl } = require('../db/mediaSources')
@@ -7,7 +8,6 @@ const path = require('path')
 const fs = require('fs')
 const fsp = require('fs').promises
 const cp = require('child_process')
-const ini = require('ini')
 const { Worker } = require('worker_threads')
 const { calculatePathSize } = require('../pathSize')
 const { getImportRecordStatus, getAtlasData, findExistingRecordForImport,
@@ -560,7 +560,7 @@ function saveSevenZipPath(sevenZipPath, currentConfig, currentConfigPath) {
     ...currentConfig,
     Library: { ...(currentConfig?.Library || {}), sevenZipPath },
   };
-  fs.writeFileSync(currentConfigPath, ini.stringify(newConfig));
+  writeConfigAtomic(currentConfigPath, newConfig);
   return newConfig;
 }
 
@@ -762,7 +762,14 @@ function isStrictlyInsidePath(parentPath, childPath) {
     normalizeForPathCompare(parentPath),
     normalizeForPathCompare(childPath),
   );
-  return !!relative && !relative.startsWith("..") && !path.isAbsolute(relative);
+  return !!relative && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+}
+
+// Decide before adding a collision suffix, or a folder already in place moves to (1).
+function libraryMoveDestination(source, destination) {
+  if (normalizeForPathCompare(source) === normalizeForPathCompare(destination) ||
+      isStrictlyInsidePath(source, destination)) return null;
+  return getUniquePath(destination);
 }
 
 function validateSourceCleanupPath(targetPath, sourceRoot) {
@@ -1129,6 +1136,10 @@ async function replaceInstalledVersionAfterImport({
       skipped: true,
       reason: `Replacement path matches the newly imported path: ${resolvedOldPath}`,
     };
+  }
+
+  if (resolvedNewPath && isStrictlyInsidePath(resolvedOldPath, resolvedNewPath)) {
+    return { replaced: false, skipped: true, reason: "New version is inside the old version's folder" };
   }
 
   const hadOldFiles = fs.existsSync(resolvedOldPath);
@@ -1994,7 +2005,7 @@ ipcMain.handle("import-catalog-entry", async (event, payload = {}) => {
           gameFolder: targetLibrary,
         },
       };
-      fs.writeFileSync(configPath, ini.stringify(nextConfig));
+      writeConfigAtomic(configPath, nextConfig);
       ctx.appConfig = nextConfig;
     }
 
@@ -2468,6 +2479,8 @@ ipcMain.handle("import-local-game-version", async (event, payload = {}) => {
       try {
         if (normalizeForPathCompare(oldVersionPath) === normalizeForPathCompare(newVersionPath)) {
           console.log("[LocalImport] Skipping old version cleanup because old and new paths match", { oldVersionPath });
+        } else if (isStrictlyInsidePath(oldVersionPath, newVersionPath)) {
+          oldVersionDeleteError = "New version is inside the old version's folder";
         } else if (!oldVersionExists) {
           console.log("[LocalImport] Skipping old version cleanup because old path no longer exists", { oldVersionPath });
         } else if (!oldVersionAllowed) {
@@ -3431,16 +3444,19 @@ async function runGameImport(event, params, session) {
       // ITSELF held loose launchables: its `folder` is the scan root, which is
       // frequently the library root. Moving or deleting that is never what the
       // user meant, so such a row is imported strictly in place.
+      let destinationPath = null;
       if (moveFoldersToLibrary && targetLibrary && !game.isArchive && !steamImport && !gogImport && !game.externalState && !game.isScanRoot && game.folder) {
-        let destinationPath = buildStructuredImportPath(
-          targetLibrary,
-          destinationFormat,
-          game,
-        );
-        if (fs.existsSync(destinationPath)) {
-          destinationPath = getUniquePath(destinationPath);
+        const plannedPath = buildStructuredImportPath(targetLibrary, destinationFormat, game);
+        destinationPath = libraryMoveDestination(gamePath, plannedPath);
+        if (!destinationPath) {
+          game.inPlace = true;
+          mainWindow.webContents.send("import-progress", {
+            text: "Importing in place because the destination is the source folder or inside it.",
+            progress, total, canCancel: true,
+          });
         }
-
+      }
+      if (destinationPath) {
         const originalSourcePath = gamePath;
         await fsp.mkdir(path.dirname(destinationPath), { recursive: true });
         mainWindow.webContents.send("import-progress", {
@@ -5210,6 +5226,7 @@ ipcMain.handle("downloads-install", async (event, { id, version, onComplete, kee
 // on the exported handler so the default export (registerImporterHandlers) is
 // unchanged. Not for production use.
 module.exports.__testables = {
+  libraryMoveDestination,
   clampInteger,
   getUrlHost,
   sanitizePathSegment,

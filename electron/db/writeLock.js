@@ -3,7 +3,8 @@
 // ── Write lock ───────────────────────────────────────────────────────────────
 //
 // A SQLite connection has exactly ONE transaction. node-sqlite3 serializes
-// individual statements, so single writes are safe — but a logical transaction
+// individual statements, but even a single edit can join an unrelated
+// transaction and be lost if that writer rolls back. A logical transaction
 // spans several `await`s, and anything else issuing BEGIN/COMMIT inside that
 // window operates on the same transaction. The result:
 //
@@ -115,4 +116,10 @@ const withDbTransaction = (label, db, fn) => {
   return withTransaction(label, run, () => fn(run))
 }
 
-module.exports = { withDbTransaction, withWriteLock, withTransaction, isWriteLockBusy, activeWriteLockLabel }
+// Stop on the first failing statement so a failed copy can never reach DROP.
+const rebuildTable = (db, label, statements) =>
+  withDbTransaction(label, db, async run => {
+    for (const sql of statements) await run(sql)
+  })
+
+module.exports = { rebuildTable, withDbTransaction, withWriteLock, withTransaction, isWriteLockBusy, activeWriteLockLabel }

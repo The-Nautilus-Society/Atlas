@@ -8,6 +8,11 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Library edits (#487)** Editing a game or marking it as a favorite now waits for ongoing database transactions so a rollback cannot silently discard the edit.
+- **Imports (#490, #491)** Atlas keeps nested replacement files and skips moving folders onto or into themselves.
+- **Storage (#492, #493)** Failed startup table copies roll back, and settings are saved by replacing the file only after a successful write.
+- **Local files (#494, #495, #504)** Open Folder reveals files safely, local artwork requests stay under the image directory, and pasted image downloads validate the game ID, protocol, size and image format.
+
 - **Downloads (#486)** Atlas checks host filenames and saved paths before writing, resuming or cleaning up downloads.
 - **Database (#487)** Tag edits, deletions, repairs, season merges, store scans and preview changes now take turns with catalog updates. A failed game deletion keeps the media files intact.
 - **Imports (#488, #489)** A failed 7-Zip lookup no longer blocks later imports. Folder matching keeps sequel numbers and years in titles when a version follows.

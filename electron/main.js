@@ -1,5 +1,6 @@
 'use strict'
 
+const { writeConfigAtomic } = require('./config/writeConfigAtomic')
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, session, protocol, desktopCapturer } = require('electron')
 const path = require('path')
 
@@ -17,16 +18,13 @@ protocol.registerSchemesAsPrivileged([
 function mediaContentType(filePath) {
   switch (path.extname(filePath).toLowerCase()) {
     case '.webp': return 'image/webp'
+    case '.jfif':
     case '.jpg':
     case '.jpeg': return 'image/jpeg'
     case '.png': return 'image/png'
     case '.gif': return 'image/gif'
     case '.avif': return 'image/avif'
-    case '.svg': return 'image/svg+xml'
     case '.bmp': return 'image/bmp'
-    case '.mp4': return 'video/mp4'
-    case '.webm': return 'video/webm'
-    case '.m4v': return 'video/x-m4v'
     default: return 'application/octet-stream'
   }
 }
@@ -1341,7 +1339,7 @@ function applySavedWindowBounds(name, defaultOptions, { centerOnMain = false } =
 function writeConfigSafely() {
   if (!appConfig || !configPath) return
   try {
-    fs.writeFileSync(configPath, ini.stringify(appConfig))
+    writeConfigAtomic(configPath, appConfig)
   } catch (err) {
     console.error('Failed to save window bounds:', err)
   }
@@ -2322,20 +2320,14 @@ app.whenReady().then(async () => {
   registerDataLocationHandlers()
 
   // Serve local downloaded media (atlas-media://local/<encoded-abs-path>).
-  // Files are only served from within the app's asset base directory.
+  // Only allow local raster artwork under the active data/images directory.
   protocol.handle('atlas-media', async (request) => {
     try {
       const url = new URL(request.url)
       const decoded = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
-      const resolved = path.resolve(decoded)
       const baseResolved = path.resolve(getAssetBasePath())
-      const withinBase =
-        resolved.toLowerCase() === baseResolved.toLowerCase() ||
-        resolved.toLowerCase().startsWith(baseResolved.toLowerCase() + path.sep)
-      if (!withinBase) {
-        console.warn('atlas-media: blocked out-of-base request:', resolved)
-        return new Response('Forbidden', { status: 403 })
-      }
+      const resolved = url.host === 'local' && await require('./utils/localMedia').localImage(dataDir, decoded)
+      if (!resolved) return new Response('Forbidden', { status: 403 })
       // Earlier downloads of games+ LewdCorner art stay on disk; without
       // games+ access they are not served (see db/gamesPlusGate.js).
       if (!(await isLocalMediaAllowed(path.relative(baseResolved, resolved)))) {
@@ -2346,6 +2338,7 @@ app.whenReady().then(async () => {
         status: 200,
         headers: {
           'Content-Type': mediaContentType(resolved),
+          'X-Content-Type-Options': 'nosniff',
           // The file IS the store: read fresh on every load and delete/re-download
           // cycles stay consistent. No cache layer may retain it — a re-downloaded
           // file reuses the same path.
@@ -2402,7 +2395,7 @@ app.whenReady().then(async () => {
     }
   } else {
     appConfig = { ...defaultConfig }
-    fs.writeFileSync(configPath, ini.stringify(defaultConfig))
+    writeConfigAtomic(configPath, defaultConfig)
     nsfwConfigured = false
   }
 

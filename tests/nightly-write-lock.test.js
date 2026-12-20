@@ -96,3 +96,29 @@ test('#487 failed delete preserves the file and a committed delete removes it', 
   expect((await games.deleteGameCompletely(4, root, false)).success).toBe(true)
   expect(fs.existsSync(file)).toBe(false)
 })
+
+test('#487 ordinary edits survive an unrelated rollback', async () => {
+  const { updateGame, setGameFavorite } = require('../electron/db/games')
+  await run("INSERT INTO games(record_id,title,creator,engine) VALUES (909,'Original','x','e')")
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  let ready
+  const started = new Promise(resolve => { ready = resolve })
+  const holder = withWriteLock('test.rollback', async () => {
+    await run('BEGIN')
+    ready()
+    await gate
+    await run('ROLLBACK')
+  })
+  await started
+  const edits = Promise.all([
+    updateGame({ record_id: 909, title: 'Edited', engine: 'changed', creator: 'x' }),
+    setGameFavorite(909, true),
+  ])
+  await run('SELECT 1')
+  release()
+  await Promise.all([holder, edits])
+  const row = await new Promise((resolve, reject) => db.get('SELECT * FROM games WHERE record_id=909',
+    (err, value) => err ? reject(err) : resolve(value)))
+  expect(row).toMatchObject({ title: 'Edited', engine: 'changed', is_favorite: 1 })
+})

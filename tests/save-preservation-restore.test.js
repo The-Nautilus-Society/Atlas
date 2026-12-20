@@ -160,3 +160,23 @@ describe('replaceInstalledVersionAfterImport - saveBackup scope regression', () 
     expect(stages).toContain('complete')
   })
 })
+
+it('#490 keeps new files nested under the replaced version', async () => {
+  const oldPath = path.join(tmpRoot, 'Game')
+  const newGamePath = path.join(oldPath, 'v2')
+  fs.mkdirSync(newGamePath, { recursive: true })
+  const result = await replaceInstalledVersionAfterImport(baseArgs({
+    newGamePath,
+    oldVersionSnapshot: { version_id: 1, version: '1.0', game_path: oldPath, exec_path: '' },
+  }))
+  expect(fs.existsSync(newGamePath)).toBe(true)
+  expect(result).toMatchObject({ replaced: false, skipped: true })
+})
+
+it('#491 avoids moving a library folder onto or into itself', () => {
+  const src = path.join(tmpRoot, 'Game')
+  expect(T.libraryMoveDestination(src, src)).toBeNull()
+  expect(T.libraryMoveDestination(src, path.join(src, 'v1'))).toBeNull()
+  const sibling = src + '2'
+  expect(T.libraryMoveDestination(src, sibling)).toBe(sibling)
+})
