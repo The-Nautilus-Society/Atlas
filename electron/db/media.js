@@ -366,7 +366,10 @@ const fetchSteamStoreAssetUrls = async (steamId) => {
       header: pick("header", "library_header"),
       hero: pick("library_hero_2x", "library_hero"),
       cover: pick("library_capsule_2x", "library_capsule"),
-      logo: pick("logo_2x", "logo"),
+      // library_logo(_2x) is Steam's current key, with a hashed path. Reading
+      // only logo(_2x) fell through to the flat logo.png, a 404 for newer apps
+      // (#275). Same order as steamscanner.js.
+      logo: pick("library_logo_2x", "library_logo", "logo_2x", "logo"),
     };
   } catch (err) {
     console.warn(`Unable to resolve Steam store assets for ${appid}:`, err?.message || err);
@@ -400,6 +403,16 @@ const selectPreviewUrlsBySource = (entries, rawOrder) => {
 };
 
 const isSteamCapsuleLike = (url) => /library_600x900|library_capsule/i.test(String(url || ""));
+// A stored ".../apps/<id>/logo.png" is the flat convention guess, not an
+// address Steam handed out, and it 404s for newer apps whose logo lives under
+// a hashed path (#275). A logo from GetItems outranks it; any other stored
+// logo keeps priority, as before.
+const pickSteamLogoUrl = (storedLogo, apiLogo, steamId) => {
+  const storedIsGuess = /\/steam\/apps\/\d+\/logo\.png(?:[?#]|$)/i.test(String(storedLogo || ""));
+  const preferred = storedIsGuess ? (apiLogo || storedLogo) : (storedLogo || apiLogo);
+  return preferred || steamCdnAsset(steamId, "logo.png");
+};
+
 const isResolvedSteamAssetUrl = (url) => {
   const value = String(url || "");
   return value && !/\$\{?FILENAME\}?|\$\{?filename\}?/i.test(value);
@@ -480,7 +493,7 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
         add("steam", "steam_header", rowSteamHeader || steamAssets.header || steamCdnAsset(steamId, "header.jpg"), "steam_header", "banner");
         add("steam", "steam_hero", rowSteamHero || steamAssets.hero || steamCdnAsset(steamId, "library_hero.jpg"), "steam_hero");
         add("steam", "steam_cover", steamCoverUrl || steamCdnAsset(steamId, "library_600x900.jpg"), "steam_cover");
-        add("steam", "steam_logo", steamLogoUrl || steamAssets.logo || steamCdnAsset(steamId, "logo.png"), "steam_logo");
+        add("steam", "steam_logo", pickSteamLogoUrl(steamLogoUrl, steamAssets.logo, steamId), "steam_logo");
 
         parseAssetList(row.atlas_legacy_previews).forEach((url, index) =>
           add("atlas", "atlas_preview", url, `atlas_preview_${String(index + 1).padStart(3, "0")}`, "preview"));
@@ -1676,3 +1689,5 @@ module.exports = {
   getMediaSourceCache,
   upsertMediaSourceCache,
 }
+
+module.exports.__testables = { fetchSteamStoreAssetUrls, pickSteamLogoUrl }
