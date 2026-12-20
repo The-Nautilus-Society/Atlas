@@ -8,6 +8,17 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Media (#244)** AVIF images, which F95zone serves even behind .png and .jpg links, are now saved as delivered when they already fit the target size instead of being re-encoded to WebP.
+- **Media (#275)** Steam logos use the current library logo from the Steam store API, so newer titles no longer get a broken logo.png link.
+- **Search (#192, #226)** Underscores and dashes in a search split it into words, so `Temptations_of_Love` finds Temptations of Love in Library and Browse. A leading dash still excludes.
+- **Search (#400)** In the tag filter, tags that start with what you type are listed first, so "male" lists male tags before female ones.
+- **Browse (#196)** Your search text is kept when switching from the Library to Browse.
+- **Navigation (#148)** Escape or Backspace on the Library, Browse or Wishlist grid clears the filters when no text field is focused.
+- **Importer (#119)** Shift+click to select a range of scan rows no longer highlights the text between them.
+- **Imports (#254)** Executables inside a `__MACOSX` folder or macOS `._` metadata files are no longer picked as the game's launcher.
+- **Theme (#228)** Button glow now shows for keyboard focus only, so a clicked button no longer keeps glowing after the window it opened closes.
+- **Linux (#362)** On desktops Chromium does not recognise (Hyprland, Sway, i3), Atlas asks for the system keyring through libsecret, so accounts can be saved.
+
 - **Accounts (#496)** A LewdCorner shop page with no rank cards (an expired session or changed markup) is now treated as inconclusive instead of caching the account as Free for 30 days.
 - **Downloads (#497)** The watch folder no longer hands a file that another queue item is already writing to a waiting item.
 - **Downloads (#498)** Closing the update dialog while a mirror resolves no longer queues that download or advances an Update all run.
