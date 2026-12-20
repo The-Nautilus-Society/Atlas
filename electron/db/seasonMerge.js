@@ -23,6 +23,7 @@
 // - `applySeasonMerge` runs inside a transaction and is idempotent: merging an
 //   already-merged group is a no-op. Per-version playtime is preserved exactly
 //   (rows are moved, not summed). Nothing runs without explicit user action.
+const { withTransaction } = require('./writeLock')
 const dbModule = require('./index')
 const getDb = () => dbModule.db
 
@@ -162,8 +163,7 @@ const applySeasonMerge = async (atlasId, survivorRecordId = null) => {
 
   let movedVersions = 0
 
-  await dbRun('BEGIN IMMEDIATE TRANSACTION')
-  try {
+  await withTransaction('seasonMerge.apply', dbRun, async () => {
     for (const loser of losers) {
       const versions = await dbAll(
         `SELECT rowid AS rowId, version FROM versions WHERE record_id = ?`,
@@ -225,12 +225,7 @@ const applySeasonMerge = async (atlasId, survivorRecordId = null) => {
         )
       }
     }
-
-    await dbRun('COMMIT')
-  } catch (err) {
-    await dbRun('ROLLBACK').catch(() => {})
-    throw err
-  }
+  }, { immediate: true })
 
   return {
     atlasId,

@@ -151,11 +151,12 @@ function parseNameMetadata(rawName) {
     .replace(/\[(.*?)\]/g, "$1")
     .trim();
   const normalized = stripReleaseSuffixes(withoutExt);
+  // A sequel number or year belongs to the title when a stronger version follows.
   const patterns = [
+    /^(.*?)[-_\s]+v(\d+(?:\.\d+)*[a-z]*(?:[-_\s]*(?:part|p)\s*\d+)?)(?:[-_\s].*)?$/i,
+    /^(.*?)[-_\s]+(\d+(?:\.\d+)+[a-z]*(?:[-_\s]*(?:part|p)\s*\d+)?)(?:[-_\s].*)?$/i,
     /^(.*?)[-_\s.]*((?:ep|episode|ch|chapter)\.?\s*[_-]?\d+[a-z]*(?:[-_\s]*(?:part|p)\s*\d+)?)(?:[-_\s].*)?$/i,
-    /^(.*?)[-_\s]+v?(\d+(?:\.\d+)*[a-z]*(?:[-_\s]*(?:part|p)\s*\d+)?)(?:[-_\s].*)?$/i,
-    /^(.*?)[-_\s]+v?(\d+(?:\.\d+)*[a-z]*)(?:[-_\s].*)?$/i,
-    /^(.*?)[-_\s]+(\d+(?:\.\d+)*[a-z]*)(?:[-_\s].*)?$/i,
+    /^(.*?)[-_\s]+(\d+)$/,
   ];
 
   for (const pattern of patterns) {
@@ -983,4 +984,4 @@ async function findGame(
   }
 }
 
-module.exports = { startScan, isScanCanceled, throwIfScanCanceled, ScanCanceledError };
+module.exports = { parseNameMetadata, startScan, isScanCanceled, throwIfScanCanceled, ScanCanceledError };

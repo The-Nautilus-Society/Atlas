@@ -8,7 +8,8 @@ const getDb = () => dbModule.db
 const { toLocalAssetPath, normalizeMediaStorageMode,
         buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
 const { mapVersionRow, getVersionPathsForRecord } = require('./versions')
-const { deleteBanner, deletePreviews, deleteMediaAssets } = require('./media')
+const { collectGameMedia, cleanupGameMedia } = require('./media')
+const { withTransaction } = require('./writeLock')
 const { normalizePlaystate } = require('./playstates')
 const { OVERRIDE_FIELDS, OVERRIDE_COLUMNS, extractOverridePatch,
         inheritedSelect, INHERITED_JOINS, sameValue,
@@ -39,47 +40,17 @@ const parseTagList = (value) => {
 }
 
 const replaceGameTags = (recordId, tags) => {
-  const db = getDb()
   const uniqueTags = Array.from(new Set(parseTagList(tags)))
-  return new Promise((resolve, reject) => {
-    db.serialize(() => {
-      db.run("BEGIN TRANSACTION")
-      db.run("DELETE FROM tag_mappings WHERE record_id = ?", [recordId], (deleteErr) => {
-        if (deleteErr) {
-          db.run("ROLLBACK", () => reject(deleteErr))
-          return
-        }
-        const insertNext = (index) => {
-          if (index >= uniqueTags.length) {
-            db.run("COMMIT", (commitErr) => {
-              if (commitErr) reject(commitErr)
-              else resolve()
-            })
-            return
-          }
-          const tag = uniqueTags[index]
-          db.run("INSERT OR IGNORE INTO tags (tag) VALUES (?)", [tag], (tagErr) => {
-            if (tagErr) {
-              db.run("ROLLBACK", () => reject(tagErr))
-              return
-            }
-            db.run(
-              `INSERT OR IGNORE INTO tag_mappings (record_id, tag_id)
-               SELECT ?, tag_id FROM tags WHERE tag = ?`,
-              [recordId, tag],
-              (mappingErr) => {
-                if (mappingErr) {
-                  db.run("ROLLBACK", () => reject(mappingErr))
-                  return
-                }
-                insertNext(index + 1)
-              },
-            )
-          })
-        }
-        insertNext(0)
-      })
-    })
+  return withTransaction('games.tags', dbRun, async () => {
+    await dbRun("DELETE FROM tag_mappings WHERE record_id = ?", [recordId])
+    for (const tag of uniqueTags) {
+      await dbRun("INSERT OR IGNORE INTO tags (tag) VALUES (?)", [tag])
+      await dbRun(
+        `INSERT OR IGNORE INTO tag_mappings (record_id, tag_id)
+         SELECT ?, tag_id FROM tags WHERE tag = ?`,
+        [recordId, tag],
+      )
+    }
   })
 }
 
@@ -905,27 +876,6 @@ const deleteGameCompletely = async (recordId, appPath, isDev) => {
   const warnings = [];
 
   try {
-    await deleteBanner(recordId, appPath, isDev);
-  } catch (err) {
-    console.warn("deleteGameCompletely banner cleanup warning:", err);
-    warnings.push(`Banner cleanup: ${err.message}`);
-  }
-
-  try {
-    await deletePreviews(recordId, appPath, isDev);
-  } catch (err) {
-    console.warn("deleteGameCompletely preview cleanup warning:", err);
-    warnings.push(`Preview cleanup: ${err.message}`);
-  }
-
-  try {
-    await deleteMediaAssets(recordId, appPath, isDev);
-  } catch (err) {
-    console.warn("deleteGameCompletely media asset cleanup warning:", err);
-    warnings.push(`Media asset cleanup: ${err.message}`);
-  }
-
-  try {
     // FK cascades are dead code (pragma off); record_id reuse would make
     // orphans point at the next game that takes the same id.
     const tables = [
@@ -946,8 +896,8 @@ const deleteGameCompletely = async (recordId, appPath, isDev) => {
       "game_personal_ratings",
     ];
 
-    await dbRun("BEGIN IMMEDIATE TRANSACTION");
-    try {
+    const media = await withTransaction('games.delete', dbRun, async () => {
+      const files = await collectGameMedia(recordId);
       for (const tbl of tables) {
         await dbRun(`DELETE FROM ${tbl} WHERE record_id = ?`, [recordId]);
       }
@@ -956,10 +906,14 @@ const deleteGameCompletely = async (recordId, appPath, isDev) => {
       const gameDelete = await dbRun(`DELETE FROM games WHERE record_id = ?`, [recordId]);
       if (!gameDelete.changes) throw new Error("Game record was not removed");
 
-      await dbRun("COMMIT");
+      return files;
+    }, { immediate: true });
+
+    // Files cannot be rolled back. Cleanup failures must not report a failed SQL delete.
+    try {
+      await cleanupGameMedia(media, appPath, isDev);
     } catch (err) {
-      await dbRun("ROLLBACK").catch(() => {});
-      throw err;
+      warnings.push(`Media cleanup: ${err.message}`);
     }
 
     // The delete committed, so the games row is gone. Clear the deleted record's
@@ -1135,6 +1089,7 @@ const setManualMappings = async (recordId, mappings = {}) => {
 }
 
 module.exports = {
+  replaceGameTags,
   getTagState,
   setTagOverride,
   clearTagOverride,

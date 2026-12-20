@@ -1,4 +1,5 @@
 const fs = require("fs");
+const { withDbTransaction } = require("../db/writeLock");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const os = require("os");
@@ -388,49 +389,29 @@ async function insertGogData(db, data) {
 }
 
 async function insertGogScreens(db, gogId, screens) {
-  return new Promise((resolve, reject) => {
-    db.serialize(() => {
-      db.run("BEGIN TRANSACTION");
-      const stmt = db.prepare(
-        `INSERT OR IGNORE INTO gog_screens (gog_id, screen_url) VALUES (?, ?)`,
-      );
-      for (const url of screens) stmt.run([gogId, url]);
-      stmt.finalize();
-      db.run("COMMIT", (err) => {
-        if (err) reject(err);
-        else resolve();
-      });
-    });
+  return withDbTransaction("insertGogScreens", db, async (run) => {
+    const sql = `INSERT OR IGNORE INTO gog_screens (gog_id, screen_url) VALUES (?, ?)`;
+    for (const url of screens) await run(sql, [gogId, url]);
   });
 }
 
 async function insertGogMovies(db, gogId, movies) {
-  return new Promise((resolve, reject) => {
-    db.serialize(() => {
-      // Defensive create for DBs predating the gog_movies migration.
-      db.run(`
-        CREATE TABLE IF NOT EXISTS gog_movies (
-          gog_id INTEGER REFERENCES gog_data (gog_id),
-          movie_url TEXT NOT NULL,
-          thumbnail TEXT,
-          name TEXT,
-          provider TEXT,
-          UNIQUE (gog_id, movie_url)
-        )
-      `);
-      db.run("BEGIN TRANSACTION");
-      const stmt = db.prepare(
-        `INSERT OR IGNORE INTO gog_movies (gog_id, movie_url, thumbnail, name, provider) VALUES (?, ?, ?, ?, ?)`,
-      );
-      for (const m of movies) {
-        stmt.run([gogId, m.url, m.thumbnail || "", m.name || "", m.provider || "youtube"]);
-      }
-      stmt.finalize();
-      db.run("COMMIT", (err) => {
-        if (err) reject(err);
-        else resolve();
-      });
-    });
+  return withDbTransaction("insertGogMovies", db, async (run) => {
+    // Defensive create for DBs predating the gog_movies migration.
+    await run(`
+      CREATE TABLE IF NOT EXISTS gog_movies (
+        gog_id INTEGER REFERENCES gog_data (gog_id),
+        movie_url TEXT NOT NULL,
+        thumbnail TEXT,
+        name TEXT,
+        provider TEXT,
+        UNIQUE (gog_id, movie_url)
+      )
+    `);
+    const sql = `INSERT OR IGNORE INTO gog_movies (gog_id, movie_url, thumbnail, name, provider) VALUES (?, ?, ?, ?, ?)`;
+    for (const m of movies) {
+      await run(sql, [gogId, m.url, m.thumbnail || "", m.name || "", m.provider || "youtube"]);
+    }
   });
 }
 
