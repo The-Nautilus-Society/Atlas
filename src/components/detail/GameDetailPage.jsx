@@ -8,6 +8,7 @@ import { canEditTags as canEditTagsFor } from '../../utils/tagEditing.js'
 import { useTagState } from '../../hooks/useTagState.js'
 import HeroBanner from './page/HeroBanner.jsx'
 import ActionBar from './page/ActionBar.jsx'
+import LatestVersionToggle from './page/LatestVersionToggle.jsx'
 import InfoPanel from './page/InfoPanel.jsx'
 import PreviewLightbox from './page/PreviewLightbox.jsx'
 import HoverVideo from './page/HoverVideo.jsx'
@@ -197,6 +198,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const [localReplaceExisting, setLocalReplaceExisting] = useState(false)
   const [localReplaceVersionId, setLocalReplaceVersionId] = useState('')
   const [localDeleteSourceArchive, setLocalDeleteSourceArchive] = useState(false)
+  const [localUseLatestVersion, setLocalUseLatestVersion] = useState(false)
   const [showLocalImportPanel, setShowLocalImportPanel] = useState(false)
   const [localArchiveExtensions, setLocalArchiveExtensions] = useState(['zip', '7z', 'rar'])
   const [personalRatingsDraft, setPersonalRatingsDraft] = useState(() => buildPersonalRatingsDraft(game))
@@ -418,6 +420,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     setCatalogImportConflict(null)
     setLocalImportPath('')
     setLocalImportVersion('')
+    setLocalUseLatestVersion(false)
     setLocalImportStatus('')
     setLocalImportError('')
     setLocalImportDragging(false)
@@ -898,6 +901,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       }
     : null
 
+  // The catalog's latest version string, used by the "Use latest version"
+  // toggle (#197) in the Library's Update / Import panel.
+  const latestVersionString = String(game?.latestVersion || game?.latest_version || '').trim()
+
   const chooseDefaultReplaceVersionId = (nextVersion = localImportVersion) => {
     const versions = game.versions || []
     if (versions.length === 0) return ''
@@ -923,7 +930,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
 
   const runLocalImport = async () => {
     const sourcePath = localImportPath
-    const version = String(localImportVersion || inferImportVersion(game, sourcePath)).trim()
+    const version = String(localUseLatestVersion && latestVersionString
+      ? latestVersionString
+      : localImportVersion || inferImportVersion(game, sourcePath)).trim()
     if (!sourcePath) {
       setLocalImportError('Choose a game folder, archive, or executable first.')
       return
@@ -1409,7 +1418,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                 if (importPanelMode === 'catalog') setCatalogImportVersion(event.target.value)
                 else setLocalImportVersion(event.target.value)
               }}
-              disabled={localImportBusy || catalogImportBusy}
+              disabled={localImportBusy || catalogImportBusy || (importPanelMode === 'local' && localUseLatestVersion)}
               className="bg-secondary border border-border p-2"
               placeholder="Version"
             />
@@ -1424,6 +1433,18 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10, flexWrap: 'wrap' }}>
             {importPanelMode === 'local' && (
               <>
+                <LatestVersionToggle
+                  latestVersion={latestVersionString}
+                  checked={localUseLatestVersion}
+                  disabled={localImportBusy}
+                  onChange={(checked, latest) => {
+                    setLocalUseLatestVersion(checked)
+                    if (checked) {
+                      setLocalImportVersion(latest)
+                      if (localReplaceExisting && !localReplaceVersionId) setLocalReplaceVersionId(chooseDefaultReplaceVersionId(latest))
+                    }
+                  }}
+                />
                 <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
                   <input
                     type="checkbox"
