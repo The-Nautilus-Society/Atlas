@@ -225,7 +225,8 @@ test('SearchSidebar shows library-only quick filters in library mode', async () 
   expect(screen.getByText('Library scope')).toBeTruthy()
   expect(screen.getByText('Show only games with updates available')).toBeTruthy()
   expect(screen.getByText('Favorites only')).toBeTruthy()
-  expect(screen.getByText('Show games with multiple installed versions')).toBeTruthy()
+  // The label became a count picker in #149.
+  expect(screen.getByLabelText('Minimum installed versions')).toBeTruthy()
   expect(screen.queryByText('Has Steam mapping')).toBeNull()
 })
 
@@ -248,7 +249,7 @@ test('SearchSidebar shows catalog-only ratings in catalog mode', async () => {
   expect(screen.getByText('Library scope')).toBeTruthy()
   expect(screen.queryByText('Show only games with updates available')).toBeNull()
   expect(screen.queryByText('Favorites only')).toBeNull()
-  expect(screen.queryByText('Show games with multiple installed versions')).toBeNull()
+  expect(screen.queryByLabelText('Minimum installed versions')).toBeNull()
   expect(screen.queryByText('Has Steam mapping')).toBeNull()
 })
 

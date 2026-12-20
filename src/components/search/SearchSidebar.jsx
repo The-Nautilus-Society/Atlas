@@ -4,6 +4,7 @@ import { useDebouncedSearch } from '../../hooks/useDebouncedSearch.js'
 import SavedFiltersPanel from './SavedFiltersPanel.jsx'
 import SearchScopePicker from './SearchScopePicker.jsx'
 import { PLAYSTATE_OPTIONS } from '../../utils/playstates.js'
+import { VERSION_SOURCE_OPTIONS } from '../../utils/versionSources.js'
 import { rankTagMatches } from '../../utils/tagSearch.js'
 
 // Collapsible accordion section — keeps the long filter list scannable so
@@ -880,6 +881,31 @@ const SearchSidebar = ({
             </Collapsible>
           )}
 
+          {/* Version source (#348): where installed versions came from.
+              Library only; Browse rows have no local versions. */}
+          {!isCatalogMode && (
+            <Collapsible
+              title="Version Source"
+              badge={
+                (selectedFilters.versionSources.length || selectedFilters.excludedVersionSources.length)
+                  ? String(selectedFilters.versionSources.length + selectedFilters.excludedVersionSources.length)
+                  : ""
+              }
+            >
+              <div className="border border-border p-2 rounded bg-tertiary">
+                {VERSION_SOURCE_OPTIONS.map((opt) => (
+                  <div
+                    key={opt.value}
+                    className="flex items-center gap-2 py-1 text-sm hover:bg-highlight px-1 rounded"
+                  >
+                    <span className="flex-1">{opt.label}</span>
+                    {renderIncludeExcludeButtons("versionSources", "excludedVersionSources", opt.value)}
+                  </div>
+                ))}
+              </div>
+            </Collapsible>
+          )}
+
           {/* Ratings */}
           {!isCatalogMode && (
             <Collapsible title="Ratings">
@@ -1013,7 +1039,7 @@ const SearchSidebar = ({
                   <input
                     type="checkbox"
                     checked={selectedFilters.updateAvailable || false}
-                    onChange={() => updateFilters({ updateAvailable: !selectedFilters.updateAvailable })}
+                    onChange={() => updateFilters({ updateAvailable: !selectedFilters.updateAvailable, excludeUpdateAvailable: false })}
                     className="accent-accent -webkit-app-region-no-drag"
                   />
                   <span>Show only games with updates available</span>
@@ -1023,11 +1049,33 @@ const SearchSidebar = ({
                 <label className="flex items-center space-x-2 text-sm">
                   <input
                     type="checkbox"
+                    checked={selectedFilters.excludeUpdateAvailable || false}
+                    onChange={() => updateFilters({ excludeUpdateAvailable: !selectedFilters.excludeUpdateAvailable, updateAvailable: false })}
+                    className="accent-accent -webkit-app-region-no-drag"
+                  />
+                  <span>Hide games with updates available</span>
+                </label>
+              )}
+              {!isCatalogMode && (
+                <label className="flex items-center space-x-2 text-sm">
+                  <input
+                    type="checkbox"
                     checked={selectedFilters.favoritesOnly || false}
-                    onChange={() => updateFilters({ favoritesOnly: !selectedFilters.favoritesOnly })}
+                    onChange={() => updateFilters({ favoritesOnly: !selectedFilters.favoritesOnly, excludeFavorites: false })}
                     className="accent-accent -webkit-app-region-no-drag"
                   />
                   <span>Favorites only</span>
+                </label>
+              )}
+              {!isCatalogMode && (
+                <label className="flex items-center space-x-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={selectedFilters.excludeFavorites || false}
+                    onChange={() => updateFilters({ excludeFavorites: !selectedFilters.excludeFavorites, favoritesOnly: false })}
+                    className="accent-accent -webkit-app-region-no-drag"
+                  />
+                  <span>Hide favorites</span>
                 </label>
               )}
               {!isCatalogMode && (
@@ -1038,7 +1086,23 @@ const SearchSidebar = ({
                     onChange={() => updateFilters({ multipleInstalledVersions: !selectedFilters.multipleInstalledVersions })}
                     className="accent-accent -webkit-app-region-no-drag"
                   />
-                  <span>Show games with multiple installed versions</span>
+                  <span>Show games with at least</span>
+                  {/* Editing the count (#149) also turns the filter on, so a
+                      typed number is never silently ignored. Clicking an input
+                      inside a label does not toggle the label's checkbox. */}
+                  <input
+                    type="number"
+                    min={2}
+                    max={99}
+                    aria-label="Minimum installed versions"
+                    value={selectedFilters.minInstalledVersions || 2}
+                    onChange={(event) => {
+                      const value = Math.max(2, Math.min(99, Math.round(Number(event.target.value)) || 2))
+                      updateFilters({ minInstalledVersions: value, multipleInstalledVersions: true })
+                    }}
+                    className="w-12 bg-secondary text-text border border-border rounded-buttonTheme px-1 text-sm -webkit-app-region-no-drag"
+                  />
+                  <span>installed versions</span>
                 </label>
               )}
             </div>

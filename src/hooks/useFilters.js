@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback } from 'react'
 import { getGameTitle, safeText } from '../utils/gameDisplay.js'
 import { effectiveTitlePlaystate } from '../utils/playstates.js'
+import { VERSION_SOURCE_VALUES, versionSourceBucket } from '../utils/versionSources.js'
 import {
   DEFAULT_SEARCH_FIELD_IDS, LEGACY_SEARCH_TYPE_FIELDS, SEARCH_PREFIX_FIELDS,
   normalizeSearchFieldIds,
@@ -82,6 +83,8 @@ export const defaultFilters = {
   excludedTags: [],
   playstates: [],
   excludedPlaystates: [],
+  versionSources: [],
+  excludedVersionSources: [],
   sort: 'name',
   sortDirection: 'asc',
   dateField: 'none',
@@ -95,6 +98,9 @@ export const defaultFilters = {
   tagLogic: 'AND',
   updateAvailable: false,
   favoritesOnly: false,
+  // Exclude sides of the two toggles above (#111).
+  excludeUpdateAvailable: false,
+  excludeFavorites: false,
   // Collection membership. Ids are numeric collection ids, plus the literal
   // 'uncategorized' sentinel for titles that belong to no collection. Empty =
   // no collection constraint. Distinct from `category`, which is the
@@ -112,6 +118,9 @@ export const defaultFilters = {
   includeUninstalled: true,
   installState: 'all',
   multipleInstalledVersions: false,
+  // Threshold for multipleInstalledVersions (#149); 2 keeps the old toggle's
+  // "more than one" meaning for filters saved before the count existed.
+  minInstalledVersions: 2,
   // Which unseen titles to show, resolved in main against the watermark there;
   // the renderer only carries the choice. null = no constraint.
   lastSeen: null,
@@ -131,6 +140,8 @@ const arrayFilterKeys = [
   'excludedTags',
   'playstates',
   'excludedPlaystates',
+  'versionSources',
+  'excludedVersionSources',
 ]
 const searchTypes = ['all', 'title', 'creator', 'atlasId', 'f95Id', 'lewdcornerId', 'steamId', 'anyId']
 const sourceTypes = ['all', 'f95', 'lewdcorner', 'steam', 'atlas']
@@ -255,6 +266,12 @@ export const normalizeFilterState = (filters = {}) => {
   merged.excludedStatuses = merged.excludedStatuses.filter((value) => !includesExact(merged.status, value))
   merged.excludedTags = merged.excludedTags.filter((value) => !includesTag(merged.tags, value))
   merged.excludedPlaystates = merged.excludedPlaystates.filter((value) => !includesExact(merged.playstates, value))
+  // A saved filter is the only way an unknown bucket can arrive; drop it rather
+  // than match nothing. Exclude wins over include, as for the lists above.
+  merged.excludedVersionSources = merged.excludedVersionSources.filter((value) => VERSION_SOURCE_VALUES.includes(value))
+  merged.versionSources = merged.versionSources.filter(
+    (value) => VERSION_SOURCE_VALUES.includes(value) && !merged.excludedVersionSources.includes(value),
+  )
   merged.text = String(merged.text || '').trim()
   merged.type = normalizeSearchType(merged.type)
   // `searchFields` wins when present. When it isn't, this is either a fresh
@@ -297,6 +314,13 @@ export const normalizeFilterState = (filters = {}) => {
   merged.tagLogic = merged.tagLogic === 'OR' ? 'OR' : 'AND'
   merged.updateAvailable = merged.updateAvailable === true
   merged.favoritesOnly = merged.favoritesOnly === true
+  // Include and exclude together match nothing. The sidebar never sets both,
+  // so a pair can only come from an edited saved filter; exclude wins, as it
+  // does for tags (an excluded tag drops out of the included list above).
+  merged.excludeUpdateAvailable = merged.excludeUpdateAvailable === true
+  merged.excludeFavorites = merged.excludeFavorites === true
+  if (merged.excludeUpdateAvailable) merged.updateAvailable = false
+  if (merged.excludeFavorites) merged.favoritesOnly = false
   merged.wishlistOnly = merged.wishlistOnly === true
   const personalRatingMin = Number(merged.personalRatingMin)
   merged.personalRatingMin = Number.isFinite(personalRatingMin)
@@ -320,6 +344,10 @@ export const normalizeFilterState = (filters = {}) => {
     ? Math.max(0, Math.min(5, Math.round(communityRatingMin * 10) / 10))
     : 0
   merged.multipleInstalledVersions = merged.multipleInstalledVersions === true
+  const minInstalledVersions = Math.round(Number(merged.minInstalledVersions))
+  merged.minInstalledVersions = Number.isFinite(minInstalledVersions)
+    ? Math.max(2, Math.min(99, minInstalledVersions))
+    : 2
   if (!['installed', 'uninstalled', 'all'].includes(merged.installState)) {
     merged.installState = merged.includeUninstalled ? 'all' : 'installed'
   }
@@ -1045,6 +1073,14 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
     result = result.filter((game) => game.isFavorite === true || game.is_favorite === 1)
   }
 
+  if (activeFilters.excludeUpdateAvailable) {
+    result = result.filter((game) => game.isUpdateAvailable !== true)
+  }
+
+  if (activeFilters.excludeFavorites) {
+    result = result.filter((game) => !(game.isFavorite === true || game.is_favorite === 1))
+  }
+
   // Collection membership. The lookup is passed in (options.collectionIdsByRecord,
   // a Map of record_id -> [collectionId]) rather than joined onto each game row:
   // getGames already carries a GROUP_CONCAT over tags under a GROUP BY, so a
@@ -1127,6 +1163,17 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
     })
   }
 
+  // Any-version semantics both ways (#348): a title matches an include if one of
+  // its versions came from that source, and an exclude drops it if any did.
+  if (activeFilters.versionSources.length > 0) {
+    result = result.filter((game) =>
+      (game.versions || []).some((version) => activeFilters.versionSources.includes(versionSourceBucket(version.source))))
+  }
+  if (activeFilters.excludedVersionSources.length > 0) {
+    result = result.filter((game) =>
+      !(game.versions || []).some((version) => activeFilters.excludedVersionSources.includes(versionSourceBucket(version.source))))
+  }
+
   if (activeFilters.censored.length > 0) {
     result = result.filter((game) => activeFilters.censored.includes(game.censored))
   }
@@ -1176,7 +1223,7 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
         game.installedVersionCount ??
         game.versionCount ??
         (game.versions || []).filter((version) => version.isInstalled !== false).length
-      return installedCount > 1
+      return installedCount >= (activeFilters.minInstalledVersions || 2)
     })
   }
 
