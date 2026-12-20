@@ -61,6 +61,7 @@ import {
 } from './lib/navigationHistory.js'
 import {
   comboFromEvent, comboFromMouseEvent, readBindings, buildShortcutIndex, settingsPageActionId,
+  shouldClearFiltersOnKey,
 } from './lib/keyboardShortcuts.js'
 import { settingsIcons } from './components/settings/settingsIcons.js'
 
@@ -2317,6 +2318,18 @@ const App = () => {
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [selectedGame, goBackToLibrary])
+
+  // Escape / Backspace on a grid returns to the unfiltered view (#148).
+  // Bubble phase, so overlays and the detail page's back key run first.
+  useEffect(() => {
+    const handleClearKey = (event) => {
+      if (!shouldClearFiltersOnKey(event, { selectedGame, libraryView, isTextInput: isTextInputTarget(event.target) })) return
+      event.preventDefault()
+      resetFilters()
+    }
+    window.addEventListener('keydown', handleClearKey)
+    return () => window.removeEventListener('keydown', handleClearKey)
+  }, [selectedGame, libraryView, resetFilters])
 
   // Bindings arrive at boot and again whenever Settings saves them. The
   // preload subscription returns an unsubscribe scoped to this window.
