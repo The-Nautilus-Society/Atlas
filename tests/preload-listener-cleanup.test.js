@@ -85,3 +85,41 @@ describe('preload onLastTrackedCleared listener cleanup', () => {
     }
   })
 })
+
+describe('renderer bridge lifecycle', () => {
+  // Reevaluate preload with an isolated listener registry for each subscription.
+  const loadBridge = () => {
+    const { captured, restore } = installPreloadStub()
+    try {
+      const preload = require_.resolve('../electron/preload.js')
+      delete require_.cache[preload]
+      require_(preload)
+      return captured
+    } finally { restore() }
+  }
+
+  it.each([
+    ['onCustomMediaProgress', 'custom-media-progress'],
+    ['onGameDetailsImportProgress', 'game-details-import-progress'],
+  ])('#502 %s removes only the subscription that ended', (method, channel) => {
+    const { api, listeners } = loadBridge()
+    const callback = vi.fn()
+    const keep = api[method](callback)
+    for (let visit = 0; visit < 15; visit++) {
+      const off = api[method](callback)
+      off()
+    }
+    expect(listeners[channel]).toHaveLength(1)
+    listeners[channel][0]({}, { progress: 3 })
+    expect(callback).toHaveBeenCalledWith({ progress: 3 })
+    keep()
+    expect(listeners[channel]).toHaveLength(0)
+  })
+
+  it('#505 exposes only the complete game deletion path', () => {
+    const { api } = loadBridge()
+    expect(api.removeGame).toBeUndefined()
+    expect(api.deleteGameCompletely).toBeTypeOf('function')
+    expect(require_('../electron/db/games').removeGame).toBeUndefined()
+  })
+})

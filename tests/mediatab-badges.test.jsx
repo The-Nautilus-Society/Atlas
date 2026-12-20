@@ -33,7 +33,7 @@ const baseProps = {
 
 beforeAll(() => {
   // MediaTab subscribes to custom-media progress on mount; guard it like the app does.
-  window.electronAPI = { onCustomMediaProgress: noop, removeCustomMediaProgressListener: noop }
+  window.electronAPI = { onCustomMediaProgress: noop }
 })
 afterAll(() => {
   delete window.electronAPI

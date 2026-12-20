@@ -347,11 +347,11 @@ const GameDetailWindow = () => {
         setTimeout(() => setImportProgress({ text: '', progress: 0, total: 0 }), 2000)
       }
     }
-    window.electronAPI.onGameDetailsImportProgress(handleImportProgress)
+    const unsubscribeProgress = window.electronAPI.onGameDetailsImportProgress(handleImportProgress)
     const handleTabSelect = (event, tab) => setActiveTab(resolveDetailsTab(`?tab=${tab}`))
     window.electronAPI.onGameDetailsSelectTab(handleTabSelect)
     return () => {
-      window.electronAPI.removeGameDetailsImportProgressListener(handleImportProgress)
+      unsubscribeProgress()
       window.electronAPI.removeGameDetailsSelectTabListener(handleTabSelect)
     }
   }, [])

@@ -197,7 +197,9 @@ export function useGames() {
     ) {
       return
     }
-    catalogPendingOffsetsRef.current.add(offset)
+    // A reset replaces the set. Only release the offset in this request's set.
+    const pending = catalogPendingOffsetsRef.current
+    pending.add(offset)
     setCatalogLoadingMore(true)
     window.electronAPI
       .getCatalogGames({
@@ -223,13 +225,14 @@ export function useGames() {
         console.log(`Fetched AtlasDB catalog page at offset ${offset} (${gamesArray.length} rows)`)
       })
       .catch((error) => {
+        if (catalogLoadTokenRef.current !== token) return
         console.error(`Failed to fetch AtlasDB catalog page at offset ${offset}:`, error)
         setCatalogLoadError(error?.message || String(error))
       })
       .finally(() => {
-        catalogPendingOffsetsRef.current.delete(offset)
+        pending.delete(offset)
         if (catalogLoadTokenRef.current === token) {
-          setCatalogLoadingMore(catalogPendingOffsetsRef.current.size > 0)
+          setCatalogLoadingMore(pending.size > 0)
         }
       })
   }, [])
@@ -287,6 +290,7 @@ export function useGames() {
         return gamesArray
       })
       .catch((error) => {
+        if (catalogLoadTokenRef.current !== token) return []
         console.error('Failed to fetch AtlasDB catalog:', error)
         setCatalogLoadError(error?.message || String(error))
         return []

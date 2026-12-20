@@ -42,7 +42,6 @@
   "electron/ipc/games.js::open-game-image-folder",
   "electron/ipc/games.js::open-game-properties",
   "electron/ipc/games.js::recalculate-version-size",
-  "electron/ipc/games.js::remove-game",
   "electron/ipc/games.js::repair-client-audit-section",
   "electron/ipc/games.js::request-game-data",
   "electron/ipc/games.js::reset-tag-override",

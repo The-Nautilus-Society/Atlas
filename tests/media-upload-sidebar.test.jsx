@@ -31,7 +31,6 @@ const defaultBindings = () => ({
 
 const api = {
   onCustomMediaProgress: noop,
-  removeCustomMediaProgressListener: noop,
   getConfig: vi.fn(async () => defaultBindings()),
   onShortcutsChanged: vi.fn(() => noop),
   pasteImageFromClipboard: vi.fn(async () => ({})),
@@ -56,6 +55,17 @@ afterEach(() => {
 })
 
 describe('MediaTab upload sidebar', () => {
+  it('#502 releases the progress subscription when leaving Media', () => {
+    const off = vi.fn()
+    const previous = api.onCustomMediaProgress
+    api.onCustomMediaProgress = () => off
+    try {
+      const { unmount } = render(<MediaTab {...baseProps} />)
+      unmount()
+      expect(off).toHaveBeenCalledTimes(1)
+    } finally { api.onCustomMediaProgress = previous }
+  })
+
   it('lays out a main column and a 360px sidebar without a FAB or popover', () => {
     const source = readFileSync('src/components/detail/window/MediaTab.jsx', 'utf8')
     expect(source).toContain('flex-1 min-w-0')

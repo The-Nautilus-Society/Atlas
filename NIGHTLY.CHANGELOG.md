@@ -8,6 +8,11 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Importer (#501)** Hide Matches now clears hidden selections so Delete and wishlist changes only affect visible rows.
+- **Game details (#502)** Leaving Media or closing game details now releases the associated progress listeners.
+- **Browse (#503)** Changing searches or filters keeps late errors from the old search out of the new results and avoids duplicate page requests.
+- **Library (#505)** Removed an unused delete command that could leave related records behind.
+
 - **Library edits (#487)** Editing a game or marking it as a favorite now waits for ongoing database transactions so a rollback cannot silently discard the edit.
 - **Imports (#490, #491)** Atlas keeps nested replacement files and skips moving folders onto or into themselves.
 - **Storage (#492, #493)** Failed startup table copies roll back, and settings are saved by replacing the file only after a successful write.
