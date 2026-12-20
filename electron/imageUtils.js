@@ -125,6 +125,17 @@ function hasMultiplePages(metadata) {
 // webp->webp, drops a second generation of lossy quality).
 const ALREADY_COMPRESSED_FORMATS = new Set(["webp", "avif"]);
 
+// libvips names the container, not the codec: AVIF comes back as format
+// "heif" with compression "av1", so checking for "avif" never matched and
+// every F95 image (AVIF behind .png/.jpg URLs) was transcoded to webp (#244).
+// HEIC (compression "hevc") stays on the re-encode path; Chromium cannot
+// display it.
+function compressedFormatOf(meta) {
+  const format = String(meta?.format || "").toLowerCase();
+  if (format === "heif" && String(meta?.compression || "").toLowerCase() === "av1") return "avif";
+  return format;
+}
+
 // Sentinel returned by conditionalFetchImage when the origin says 304 Not
 // Modified, so callers can skip all work for that asset.
 const NOT_MODIFIED = Symbol("not-modified");
@@ -205,7 +216,7 @@ async function encodeToWebp(imageBytes, destPath, targetWidth) {
   let width = null;
   try {
     const meta = await getImageMetadata(imageBytes);
-    format = String(meta?.format || "").toLowerCase();
+    format = compressedFormatOf(meta);
     width = Number(meta?.width) || null;
   } catch {
     /* fall through to a normal encode if metadata can't be read */
@@ -247,7 +258,7 @@ async function encodeToWebpSizes(imageBytes, targets, sharedMeta = null) {
   let width = null;
   try {
     const meta = sharedMeta || (await getImageMetadata(imageBytes));
-    format = String(meta?.format || "").toLowerCase();
+    format = compressedFormatOf(meta);
     width = Number(meta?.width) || null;
   } catch {
     /* fall through */
@@ -938,3 +949,5 @@ module.exports = {
   normalizeImageSource,
   getMediaAssetMaxWidth,
 }
+
+module.exports.__testables = { encodeToWebp, encodeToWebpSizes }
