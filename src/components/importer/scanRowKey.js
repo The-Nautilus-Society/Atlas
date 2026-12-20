@@ -79,3 +79,11 @@ export function hasStableScanKey(game) {
 }
 
 export default getScanGameKey
+
+// Bulk actions must lose hidden rows even when the underlying scan is unchanged.
+export function visibleScanSelection(rows, selected) {
+  if (!selected.size) return selected
+  const visible = new Set(rows.map(({ game }) => getScanGameKey(game)))
+  const next = new Set([...selected].filter(key => visible.has(key)))
+  return next.size === selected.size ? selected : next
+}

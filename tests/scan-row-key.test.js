@@ -140,3 +140,15 @@ describe('hasStableScanKey', () => {
     expect(hasStableScanKey({ folder: '/g' })).toBe(true)
   })
 })
+
+it('#501 drops hidden selections and keeps the visible row after sorting', async () => {
+  const { visibleScanSelection, getScanGameKey } = await import('../src/components/importer/scanRowKey.js')
+  const matched = { folder: '/games/A' }
+  const other = { folder: '/games/B' }
+  const selected = new Set([getScanGameKey(matched), getScanGameKey(other)])
+  const rows = [{ game: other, originalIndex: 1 }]
+  const remaining = visibleScanSelection(rows, selected)
+  expect([...remaining]).toEqual([getScanGameKey(other)])
+  expect(visibleScanSelection([...rows, { game: matched }], remaining)).toBe(remaining)
+  expect(visibleScanSelection([], remaining).size).toBe(0)
+})

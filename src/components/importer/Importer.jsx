@@ -5,7 +5,7 @@ import SteamLibraryStep from './steps/SteamLibraryStep.jsx'
 import ManualAddStep from './steps/ManualAddStep.jsx'
 import ExternalLibraryStep from './steps/ExternalLibraryStep.jsx'
 import ImportPlanModal from './ImportPlanModal.jsx'
-import { getScanGameKey, hasStableScanKey } from './scanRowKey.js'
+import { getScanGameKey, hasStableScanKey, visibleScanSelection } from './scanRowKey.js'
 import { EXTERNAL_LIBRARY_SOURCE_IDS, normalizeImporterSource } from './importerSources.js'
 import { buildFolderRegex } from './folderRegex.js'
 import WindowTitleBar from '../ui/WindowTitleBar.jsx'
@@ -503,13 +503,10 @@ const Importer = () => {
   const badScanRowCount = useMemo(() => gamesList.filter(isBadScanRow).length, [gamesList])
 
   useEffect(() => {
-    const visibleKeys = new Set(gamesList.map(getScanGameKey))
-    setSelectedScanRowKeys((prev) => {
-      const next = new Set([...prev].filter((key) => visibleKeys.has(key)))
-      return next.size === prev.size ? prev : next
-    })
-    setLastSelectedScanRowKey((prev) => (prev && visibleKeys.has(prev) ? prev : ''))
-  }, [gamesList])
+    setSelectedScanRowKeys(prev => visibleScanSelection(sortedRows, prev))
+    setLastSelectedScanRowKey(prev =>
+      prev && sortedRows.some(({ game }) => getScanGameKey(game) === prev) ? prev : '')
+  }, [sortedRows])
 
   const clearScanRowSelection = useCallback(() => {
     setSelectedScanRowKeys(new Set())

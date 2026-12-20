@@ -73,7 +73,7 @@ const {
 } = require('./db/repair')
 
 const {
-  addGame, updateGame, removeGame, deleteGameCompletely,
+  addGame, updateGame, deleteGameCompletely,
   getGameRecordIds, countVersions, deleteVersion,
   getUniqueFilterOptions, recordGameLaunchStarted, recordGamePlaytime,
   setGameFavorite, setGamePersonalRatings, setGamePlaystate, setVersionPlaystate,
@@ -2009,7 +2009,7 @@ function buildCtx() {
     addGame, updateGame, addVersion, upsertVersion, updateVersion,
     recordGameLaunchStarted, recordGamePlaytime, setGameFavorite, setGamePersonalRatings, setGamePlaystate, setVersionPlaystate,
     addAtlasMapping, getGame, getGames, getCatalogGames, getGameRecordIds,
-    removeGame, checkDbUpdates, updateFolderSize,
+    checkDbUpdates, updateFolderSize,
     addWishlistEntry, removeWishlistEntry, toggleWishlistEntry, isWishlistEntry,
     getWishlistEntries, getWishlistEntryIdentities,
     getBannerUrl, getScreensUrlList, getRemoteBannerUrl, getRemotePreviewUrls, getSteamMovieThumbnails,

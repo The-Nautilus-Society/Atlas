@@ -288,7 +288,7 @@ function registerGamesHandlers(ctx) {
     gameDetailsRecordMap,
     getMetadataSourceOrder,
     // db functions
-    addGame, getGame, getGames, getCatalogGames, getGameRecordIds, removeGame, updateGame,
+    addGame, getGame, getGames, getCatalogGames, getGameRecordIds, updateGame,
     addWishlistEntry, removeWishlistEntry, toggleWishlistEntry, isWishlistEntry,
     getWishlistEntries, getWishlistEntryIdentities,
     upsertVersion, updateVersion, deleteGameCompletely, getUniqueFilterOptions,
@@ -594,10 +594,6 @@ function registerGamesHandlers(ctx) {
       }
     })
     return { success: true }
-  })
-
-  ipcMain.handle('remove-game', async (event, record_id) => {
-    return await removeGame(record_id, getAssetBasePath(), process.defaultApp)
   })
 
   ipcMain.handle('get-unique-filter-options', async () => {

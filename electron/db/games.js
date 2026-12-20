@@ -805,15 +805,6 @@ const getGameRecordIds = () => {
   });
 };
 
-const removeGame = async (record_id) => {
-  return new Promise((resolve, reject) => {
-    getDb().run("DELETE FROM games WHERE record_id = ?", [record_id], (err) => {
-      if (err) reject(err);
-      else resolve({ success: true });
-    });
-  });
-};
-
 // Count versions for a game
 
 // Cheap library-wide totals, used so the UI can tell "still loading" apart from
@@ -1100,7 +1091,6 @@ module.exports = {
   clearTagOverride,
   addGame: lockedEdit(addGame),
   updateGame: lockedEdit(updateGame),
-  removeGame,
   countVersions,
   getLibraryStats,
   deleteVersion: lockedEdit(deleteVersion),
