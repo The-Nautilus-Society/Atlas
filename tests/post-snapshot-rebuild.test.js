@@ -34,7 +34,9 @@ test('the full-snapshot branch fires the rebuild, not awaited', () => {
   expect(snapshotBranch).not.toMatch(/await\s+runBackgroundCatalogIndexRebuild/)
 })
 
-test('the delta branch does not fire the full rebuild', () => {
+// A normal delta stays incremental. Only when the refresh reports that provider
+// rows lost their title (#499) does it fall back to the full rebuild.
+test('the delta branch fires the full rebuild only when the refresh asks for one', () => {
   const source = read('electron', 'db', 'updates.js')
   const deltaAt = source.indexOf('else if (touchedAtlasIds')
   const catchAt = source.indexOf('} catch (indexErr)', deltaAt)
@@ -42,5 +44,9 @@ test('the delta branch does not fire the full rebuild', () => {
   expect(catchAt).toBeGreaterThan(deltaAt)
 
   const deltaBranch = source.slice(deltaAt, catchAt)
-  expect(deltaBranch).not.toContain('runBackgroundCatalogIndexRebuild')
+  const guardAt = deltaBranch.indexOf('if (needsRebuild)')
+  const rebuildAt = deltaBranch.indexOf('runBackgroundCatalogIndexRebuild')
+  expect(guardAt).toBeGreaterThan(-1)
+  expect(rebuildAt).toBeGreaterThan(guardAt)
+  expect(deltaBranch).not.toMatch(/await\s+runBackgroundCatalogIndexRebuild/)
 })

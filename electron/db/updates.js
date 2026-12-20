@@ -560,8 +560,16 @@ const checkDbUpdates = async (updatesDir, mainWindow) => {
           console.warn("background catalog_index rebuild after snapshot failed:", err.message);
         });
       } else if (touchedAtlasIds.size > 0) {
-        const { refreshed } = await refreshCatalogIndexForAtlasIds([...touchedAtlasIds]);
+        const { refreshed, needsRebuild } = await refreshCatalogIndexForAtlasIds([...touchedAtlasIds]);
         console.log(`catalog_index: refreshed ${refreshed} of ${touchedAtlasIds.size} touched entries`);
+        // A deleted title or unlinked Steam appid leaves provider rows without a
+        // tile, and only the full rebuild projects those (#499).
+        if (needsRebuild) {
+          await markCatalogIndexStale("provider rows lost their title");
+          runBackgroundCatalogIndexRebuild().catch((err) => {
+            console.warn("background catalog_index rebuild after sync failed:", err.message);
+          });
+        }
       }
     } catch (indexErr) {
       console.warn("catalog_index refresh after update failed:", indexErr.message);
