@@ -623,9 +623,12 @@ const BannerLayoutRenderer = ({ game, layout, onSelect, onContextMenu, onOpenUpd
     )
   }
 
+  // The fallback colour is painted by the image region below, not here: the
+  // outer box also sits behind the side panels, and painting it would turn a
+  // translucent panel background into a solid dark box (#261).
   return (
     <div
-      className={`relative cursor-pointer overflow-hidden box-border ${fallbackClass} banner-root`}
+      className="relative cursor-pointer overflow-hidden box-border banner-root"
       data-hover={hoverEffect}
       style={{
         width: totalSize.width,
