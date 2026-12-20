@@ -955,6 +955,10 @@ function registerGamesHandlers(ctx) {
         try { await addGogMapping(recordId, gogId) } catch (e) { console.warn('addGogMapping (manual) failed:', e.message) }
         try { await fetchAndStoreGogData(null, gogId) } catch (e) { console.warn('fetchAndStoreGogData (manual) failed:', e.message) }
       }
+      // A new id brings new remote art; fetch what is not stored yet (#84).
+      // Read from ctx at call time: importer.js publishes it after this
+      // handler group is registered.
+      ctx.startBackgroundMediaFill?.(recordId, 'set-manual-mappings')
       return { success: true, mappings: saved }
     } catch (err) {
       console.error('set-manual-mappings error:', err)
