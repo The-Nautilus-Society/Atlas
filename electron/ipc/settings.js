@@ -1,9 +1,9 @@
 'use strict'
 
+const { writeConfigAtomic } = require('../config/writeConfigAtomic')
 const { ipcMain, BrowserWindow } = require('electron')
 const fs = require('fs')
 const path = require('path')
-const ini = require('ini')
 const { BROWSE_MODE_ENABLED } = require('../features')
 const { LEGACY_SEARCH_TYPE_FIELDS, normalizeSearchFieldIds } = require('../db/searchFields')
 // Shared with electron/main.js. These used to be duplicated here and had
@@ -230,7 +230,7 @@ module.exports = function registerSettingsHandlers(ctx) {
             : value
       }
       ctx.appConfig = nextSettings
-      fs.writeFileSync(ctx.configPath, ini.stringify(nextSettings))
+      writeConfigAtomic(ctx.configPath, nextSettings)
 
       // Theme changes need to apply live across every open window (main
       // library, settings, importer, game details) since each is its own
@@ -332,7 +332,7 @@ module.exports = function registerSettingsHandlers(ctx) {
       }
       ctx.appConfig = nextSettings
       ctx.nsfwConfigured = true
-      fs.writeFileSync(ctx.configPath, ini.stringify(nextSettings))
+      writeConfigAtomic(ctx.configPath, nextSettings)
       BrowserWindow.getAllWindows().forEach((win) => {
         if (!win.isDestroyed()) win.webContents.send('nsfw-changed', { enabled: nextEnabled })
       })
@@ -426,7 +426,7 @@ module.exports = function registerSettingsHandlers(ctx) {
         ...current,
         Library: { ...(current.Library || {}), sevenZipPath: detected },
       }
-      fs.writeFileSync(ctx.configPath, ini.stringify(ctx.appConfig))
+      writeConfigAtomic(ctx.configPath, ctx.appConfig)
       return { success: true, path: detected }
     } catch (err) {
       console.error('detect-seven-zip error:', err)

@@ -25,6 +25,7 @@
 // a startup toast: it is information about the user's own file, and they should
 // be able to look at it on their own schedule instead of having it flash past.
 
+const { writeConfigAtomic } = require('./writeConfigAtomic')
 const fs = require('fs')
 const path = require('path')
 const {
@@ -171,7 +172,7 @@ const sanitizeConfigFile = (configPath, ini, dataDir = '') => {
       return report
     }
 
-    fs.writeFileSync(configPath, ini.stringify(config), 'utf-8')
+    writeConfigAtomic(configPath, config)
 
     const removedCount = report.removedKeys.length
     const sectionCount = report.removedSections.length

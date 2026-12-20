@@ -1,5 +1,6 @@
 'use strict'
 
+const { writeConfigAtomic } = require('../config/writeConfigAtomic')
 const { ipcMain, BrowserWindow, shell } = require('electron')
 const { BROWSE_MODE_ENABLED } = require('../features')
 const path = require('path')
@@ -663,10 +664,9 @@ function registerGamesHandlers(ctx) {
   })
 
   ipcMain.handle('set-default-game-folder', async (event, newPath) => {
-    const ini = require('ini')
     const currentConfig = ctx.appConfig || appConfig || {}
     const newConfig = { ...currentConfig, Library: { ...currentConfig.Library, gameFolder: newPath } }
-    fs.writeFileSync(configPath, ini.stringify(newConfig))
+    writeConfigAtomic(configPath, newConfig)
     ctx.appConfig = newConfig
     return { success: true }
   })
@@ -809,10 +809,8 @@ function registerGamesHandlers(ctx) {
     return { success: true }
   })
 
-  ipcMain.handle('open-directory', async (event, dirPath) => {
-    await shell.openPath(dirPath)
-    return { success: true }
-  })
+  // Import rows can supply a file. Reveal it without launching its default application.
+  ipcMain.handle('open-directory', (event, dirPath) => require('../utils/localMedia').openDirectory(shell, dirPath))
 
   // ── Browse catalog index ──────────────────────────────────────────────────
   // Browse filters and sorts against catalog_index rather than the four-branch

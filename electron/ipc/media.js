@@ -1,10 +1,12 @@
 'use strict'
 
+const { writeConfigAtomic } = require('../config/writeConfigAtomic')
 const { ipcMain, BrowserWindow, dialog, session, app, clipboard } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
 const axios = require('axios')
+const { fetchImageBytes, validRecordId } = require('../utils/imageDownload')
 // Carries the project URL so a site operator seeing this traffic can find out
 // what it is. Derived from package.json's publish config (see config/appRepo.js)
 // rather than written out, so it follows the repo when the project changes hands.
@@ -188,10 +190,9 @@ module.exports = function registerMediaHandlers(ctx) {
         }
       }
       // Drop the legacy key now that presets live in files.
-      const ini = require('ini')
       const newConfig = { ...ctx.appConfig, Appearance: { ...ctx.appConfig.Appearance } }
       delete newConfig.Appearance.userBannerLayouts
-      fs.writeFileSync(configPath, ini.stringify(newConfig))
+      writeConfigAtomic(configPath, newConfig)
       ctx.appConfig = newConfig
       console.log('Migrated user banner layouts from config.ini to templates/banner-layout/')
     } catch (err) {
@@ -220,14 +221,13 @@ module.exports = function registerMediaHandlers(ctx) {
   // This merges into the live config and supports deleting a key (undefined),
   // which is how customBannerLayout is retired once it lives in a file.
   const persistAppearance = (patch) => {
-    const ini = require('ini')
     const appearance = { ...(ctx.appConfig?.Appearance || {}) }
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) delete appearance[key]
       else appearance[key] = value
     }
     const next = { ...(ctx.appConfig || {}), Appearance: appearance }
-    fs.writeFileSync(configPath, ini.stringify(next))
+    writeConfigAtomic(configPath, next)
     ctx.appConfig = next
   }
 
@@ -1028,7 +1028,7 @@ module.exports = function registerMediaHandlers(ctx) {
   ipcMain.handle('convert-and-save-banner', async (event, { recordId, filePath, progressId }) => {
     console.log('Handling convert-and-save-banner for recordId:', recordId)
     try {
-      if (!recordId) throw new Error('Missing recordId')
+      if (!validRecordId(recordId)) throw new Error('Missing recordId')
       if (!filePath || typeof filePath !== 'string') throw new Error('No banner file selected')
       const sourcePath = path.resolve(filePath)
       if (!fs.existsSync(sourcePath)) throw new Error(`Selected banner does not exist: ${sourcePath}`)
@@ -1132,7 +1132,7 @@ module.exports = function registerMediaHandlers(ctx) {
   // them as custom previews so the Media tab can display and sort them without
   // an external download step.
   ipcMain.handle('add-custom-previews', async (event, { recordId, items }) => {
-    if (!recordId || !Array.isArray(items) || items.length === 0) {
+    if (!validRecordId(recordId) || !Array.isArray(items) || items.length === 0) {
       return { success: false, error: 'Invalid request' }
     }
     const results = []
@@ -1174,14 +1174,22 @@ module.exports = function registerMediaHandlers(ctx) {
     return results
   })
 
+  // Use the same entitlement check and authenticated request for both paste paths.
+  const fetchCustomImage = (url, progress) => fetchImageBytes(url, async (address, options) => {
+    await assertLcMediaAllowed(address)
+    return axios.get(address, {
+      ...options,
+      headers: withMediaAuthHeaders(address, { 'User-Agent': ATLAS_USER_AGENT }),
+    })
+  }, progress)
+
   // Fetches an image from a user-supplied URL, saves it as a custom preview,
   // and reports download progress so the Media tab can show a live progress bar.
   ipcMain.handle('add-custom-preview-from-url', async (event, { recordId, id, url }) => {
-    if (!recordId || !id || !url) {
+    if (!validRecordId(recordId) || !id || !url) {
       return { success: false, error: 'Invalid request' }
     }
     let destPath = null
-    let writeStream = null
     try {
       // http(s) only. axios will happily follow a file:// or data: URL, which
       // would turn a paste box into a way to copy arbitrary local files into
@@ -1205,58 +1213,25 @@ module.exports = function registerMediaHandlers(ctx) {
       if (!ext) {
         throw new Error(`That URL does not point at an image. Supported: ${CUSTOM_IMAGE_EXTENSION_LIST}`)
       }
+      let lastEmit = 0
+      const { bytes, ext: imageExt, total } = await fetchCustomImage(url, (size, length) => {
+        const now = Date.now()
+        if (now - lastEmit >= CUSTOM_PROGRESS_INTERVAL_MS) {
+          lastEmit = now
+          emitPreviewProgress(event, id, size, length)
+        }
+      })
       const imageDir = path.join(dataDir, 'images', String(recordId))
       await fs.promises.mkdir(imageDir, { recursive: true })
       let fileName
       let relPath
       do {
-        fileName = `preview_custom_${randomBase36Suffix(6)}${ext}`
+        fileName = `preview_custom_${randomBase36Suffix(6)}${imageExt}`
         relPath = path.join('data', 'images', String(recordId), fileName)
       } while (await previewIdentifierExists(recordId, relPath))
-      destPath = path.join(imageDir, fileName)
-
-      // Pasted URLs go through the games+ gate like every other download.
-      await assertLcMediaAllowed(url)
-      const response = await axios.get(url, {
-        responseType: 'stream',
-        maxRedirects: 5,
-        // A preview is an image. Without a cap a mistyped URL pointing at a
-        // disk image would fill the drive.
-        maxContentLength: CUSTOM_PREVIEW_MAX_BYTES,
-        headers: withMediaAuthHeaders(url, {
-          'User-Agent': ATLAS_USER_AGENT,
-        }),
-      })
-
-      const totalLength = Number(response.headers?.['content-length']) || 0
-      if (totalLength > CUSTOM_PREVIEW_MAX_BYTES) {
-        throw new Error('That image is too large (limit 64 MB)')
-      }
-      let downloaded = 0
-      // Throttled to match downloadManager's PROGRESS_INTERVAL_MS. Emitting per
-      // chunk sends thousands of IPC messages for one image and starves the
-      // renderer of the frames it needs to draw the bar.
-      let lastEmit = 0
-      writeStream = fs.createWriteStream(destPath)
-      await new Promise((resolve, reject) => {
-        response.data.on('data', (chunk) => {
-          downloaded += chunk.length
-          if (downloaded > CUSTOM_PREVIEW_MAX_BYTES) {
-            reject(new Error('That image is too large (limit 64 MB)'))
-            response.data.destroy()
-            return
-          }
-          const now = Date.now()
-          if (now - lastEmit >= CUSTOM_PROGRESS_INTERVAL_MS) {
-            lastEmit = now
-            emitPreviewProgress(event, id, downloaded, totalLength)
-          }
-        })
-        response.data.pipe(writeStream)
-        writeStream.on('finish', resolve)
-        writeStream.on('error', reject)
-        response.data.on('error', reject)
-      })
+      const file = path.join(imageDir, fileName)
+      await fs.promises.writeFile(file, bytes, { flag: 'wx' })
+      destPath = file
 
       // relPath computed above (with collision-checked unique id)
       await updatePreviews(recordId, relPath, url, true)
@@ -1265,14 +1240,10 @@ module.exports = function registerMediaHandlers(ctx) {
       await insertPreviewSortRow(recordId, url, -1)
       const absolutePath = normalizePath(path.join(getAssetBasePath(), relPath))
       const displayUrl = `atlas-media://local/${encodeURIComponent(absolutePath)}`
-      emitPreviewProgress(event, id, downloaded, totalLength, true, displayUrl)
+      emitPreviewProgress(event, id, bytes.length, total, true, displayUrl)
       BrowserWindow.getAllWindows().forEach((win) => { if (!win.isDestroyed()) win.webContents.send('game-updated', recordId) })
       return { id, url: displayUrl }
     } catch (err) {
-      // Close the stream and remove the partial file. Without this a failed
-      // fetch leaks the descriptor and leaves a truncated image on disk that
-      // nothing references and nothing will ever clean up.
-      try { writeStream?.destroy() } catch { /* already closed */ }
       if (destPath) {
         try { await fs.promises.unlink(destPath) } catch { /* never created */ }
       }
@@ -1284,7 +1255,7 @@ module.exports = function registerMediaHandlers(ctx) {
   // Paste has no file picker, so the PNG bytes come straight from Electron and
   // are written like a local file import.
   ipcMain.handle('paste-image-from-clipboard', async (event, { recordId, id } = {}) => {
-    if (!recordId || !id) {
+    if (!validRecordId(recordId) || !id) {
       return { success: false, error: 'Invalid request' }
     }
     try {
@@ -1324,21 +1295,12 @@ module.exports = function registerMediaHandlers(ctx) {
   // Downloads an image from a URL and converts it into the custom banner
   // sizes, emitting progress so the caller can update the Media tab UI.
   ipcMain.handle('convert-and-save-banner-from-url', async (event, { recordId, id, url }) => {
-    if (!recordId || !id || !url) {
+    if (!validRecordId(recordId) || !id || !url) {
       return { success: false, error: 'Invalid request' }
     }
     try {
-      await assertLcMediaAllowed(url)
-      const response = await axios.get(url, {
-        responseType: 'arraybuffer',
-        maxRedirects: 5,
-        headers: withMediaAuthHeaders(url, {
-          'User-Agent': ATLAS_USER_AGENT,
-        }),
-      })
-      const totalLength = Number(response.headers?.['content-length']) || response.data?.length || 0
-      emitPreviewProgress(event, id, totalLength, totalLength, false)
-      const imageBytes = Buffer.from(response.data)
+      const { bytes: imageBytes, total } = await fetchCustomImage(url)
+      emitPreviewProgress(event, id, imageBytes.length, total, false)
       const displayUrl = await saveCustomBannerFromBuffer(recordId, imageBytes, event, id)
       return { id, url: displayUrl }
     } catch (err) {
