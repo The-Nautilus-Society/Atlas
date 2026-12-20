@@ -26,7 +26,50 @@ const {
 } = require('../db/media')
 const dbIndexForMedia = require('../db/index')
 const { assertLcMediaAllowed } = require('../db/gamesPlusGate')
+const { withDbTransaction } = require('../db/writeLock')
 const liveMediaDb = () => dbIndexForMedia.db
+
+// Content-dedupe downloaded preview files for a record: hash each existing
+// local preview file, and for any hash seen more than once delete the extra
+// DB rows (and their files). Keeps the first occurrence.
+const dedupeLocalPreviews = (recordId, base) => new Promise((resolve, reject) => {
+  const db = liveMediaDb()
+  if (!db) { resolve(0); return }
+  db.all(`SELECT rowid, path FROM previews WHERE record_id = ?`, [recordId], (err, rows) => {
+    if (err || !Array.isArray(rows) || rows.length === 0) { resolve(0); return }
+    const seen = new Map() // hash -> rowid kept
+    const dupRowids = []
+    const dupFiles = []
+    for (const r of rows) {
+      if (!r.path) continue
+      // Resolve to an absolute file path (previews store a relative asset path).
+      let abs = r.path
+      try { abs = path.isAbsolute(r.path) ? r.path : path.join(base, r.path) } catch { /* keep */ }
+      let hash = ''
+      try {
+        const buf = fs.readFileSync(abs)
+        hash = crypto.createHash('md5').update(buf).digest('hex')
+      } catch {
+        // File missing/unreadable — leave the row alone.
+        continue
+      }
+      if (seen.has(hash)) {
+        dupRowids.push(r.rowid)
+        dupFiles.push(abs)
+      } else {
+        seen.set(hash, r.rowid)
+      }
+    }
+    if (dupRowids.length === 0) { resolve(0); return }
+    withDbTransaction('media.dedupePreviews', db, async (run) => {
+      for (const id of dupRowids) await run('DELETE FROM previews WHERE rowid = ? AND record_id = ?', [id, recordId])
+    }).then(() => {
+      // Best-effort file cleanup only after the rows are committed.
+      for (const f of dupFiles) { try { fs.unlinkSync(f) } catch { /* ignore */ } }
+      resolve(dupRowids.length)
+    }, reject)
+  })
+})
 
 const isVideoUrl = (url) => /\.(mp4|webm|m4v|mpd)(\?|#|$)/i.test(String(url || ''))
 
@@ -607,7 +650,7 @@ module.exports = function registerMediaHandlers(ctx) {
     // network. Upstream steam_screens dedup prevents new dupes; this cleans up
     // ones already downloaded. Keeps the first file per hash.
     try {
-      await dedupeLocalPreviews(recordId)
+      await dedupeLocalPreviews(recordId, getAssetBasePath())
     } catch (e) {
       console.warn('local preview dedupe failed:', e.message)
     }
@@ -628,54 +671,6 @@ module.exports = function registerMediaHandlers(ctx) {
     try {
       liveMediaDb().get(sql, params, (err, row) => resolve(err ? null : row || null))
     } catch { resolve(null) }
-  })
-
-  // Content-dedupe downloaded preview files for a record: hash each existing
-  // local preview file, and for any hash seen more than once delete the extra
-  // DB rows (and their files). Keeps the first occurrence.
-  const dedupeLocalPreviews = (recordId) => new Promise((resolve) => {
-    const db = liveMediaDb()
-    if (!db) { resolve(0); return }
-    db.all(`SELECT rowid, path FROM previews WHERE record_id = ?`, [recordId], (err, rows) => {
-      if (err || !Array.isArray(rows) || rows.length === 0) { resolve(0); return }
-      const base = getAssetBasePath()
-      const seen = new Map() // hash -> rowid kept
-      const dupRowids = []
-      const dupFiles = []
-      for (const r of rows) {
-        if (!r.path) continue
-        // Resolve to an absolute file path (previews store a relative asset path).
-        let abs = r.path
-        try { abs = path.isAbsolute(r.path) ? r.path : path.join(base, r.path) } catch { /* keep */ }
-        let hash = ''
-        try {
-          const buf = fs.readFileSync(abs)
-          hash = crypto.createHash('md5').update(buf).digest('hex')
-        } catch {
-          // File missing/unreadable — leave the row alone.
-          continue
-        }
-        if (seen.has(hash)) {
-          dupRowids.push(r.rowid)
-          dupFiles.push(abs)
-        } else {
-          seen.set(hash, r.rowid)
-        }
-      }
-      if (dupRowids.length === 0) { resolve(0); return }
-      db.serialize(() => {
-        db.run('BEGIN TRANSACTION')
-        const stmt = db.prepare(`DELETE FROM previews WHERE rowid = ?`)
-        for (const id of dupRowids) stmt.run([id])
-        stmt.finalize()
-        db.run('COMMIT', () => {
-          // Best-effort file cleanup after the rows are gone.
-          for (const f of dupFiles) { try { fs.unlinkSync(f) } catch { /* ignore */ } }
-          console.log(`Deduped local previews for record ${recordId}: removed ${dupRowids.length}`)
-          resolve(dupRowids.length)
-        })
-      })
-    })
   })
 
   const hasLocalBanner = async (recordId) => {
@@ -954,37 +949,16 @@ module.exports = function registerMediaHandlers(ctx) {
     }
 
     // Replace all prior sort positions for this record in a single transaction.
-    await new Promise((resolve, reject) => {
-      db.serialize(() => {
-        db.run('BEGIN TRANSACTION')
-        db.run(`DELETE FROM preview_sort WHERE record_id = ?`, [recordId])
-        const stmt = db.prepare(
-          `INSERT INTO preview_sort (record_id, identifier, position, created_at) VALUES (?, ?, ?, ?)`
+    await withDbTransaction('media.reorderPreviews', db, async (run) => {
+      await run('DELETE FROM preview_sort WHERE record_id = ?', [recordId])
+      for (const identifier of orderedIdentifiers) {
+        // Preserve the secondary sort order across drags.
+        const createdAt = oldCreatedAtMap.get(identifier) ?? nextCreatedAt()
+        await run(
+          'INSERT INTO preview_sort (record_id, identifier, position, created_at) VALUES (?, ?, ?, ?)',
+          [recordId, identifier, newPositions.get(identifier), createdAt],
         )
-        orderedIdentifiers.forEach((identifier) => {
-          const pos = newPositions.get(identifier)
-          // Preserve the row's original created_at so the secondary sort
-          // order is stable across drags; assign a fresh monotonic timestamp
-          // only when the identifier had no prior sort row.
-          const createdAt = oldCreatedAtMap.has(identifier)
-            ? oldCreatedAtMap.get(identifier)
-            : nextCreatedAt()
-          stmt.run(recordId, identifier, pos, createdAt)
-        })
-        stmt.finalize((err) => {
-          if (err) {
-            db.run('ROLLBACK', () => reject(err))
-          } else {
-            db.run('COMMIT', (commitErr) => {
-              if (commitErr) {
-                db.run('ROLLBACK', () => reject(commitErr))
-              } else {
-                resolve()
-              }
-            })
-          }
-        })
-      })
+      }
     })
     return { success: true }
   })
@@ -1028,31 +1002,25 @@ module.exports = function registerMediaHandlers(ctx) {
     // Reset to natural order: custom uploads (is_custom=1) move back to the
     // front (-1) and keep their created_at; non-custom rows are removed so
     // getPreviews keeps natural order for items without a preview_sort row.
-    // Both steps run in one transaction
-    // (node-sqlite3 serializes statements on the connection) and any failure
-    // rolls everything back. Does NOT touch the previews table itself.
-    const run = (sql, params = []) =>
-      new Promise((resolve, reject) => db.run(sql, params, (err) => (err ? reject(err) : resolve())))
     try {
-      await run('BEGIN TRANSACTION')
-      await run(
-        `UPDATE preview_sort SET position = -1
-         WHERE record_id = ? AND identifier IN (
-           SELECT REPLACE(COALESCE(remote_url, path), '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
-         )`,
-        [recordId, recordId],
-      )
-      await run(
-        `DELETE FROM preview_sort
-         WHERE record_id = ? AND identifier NOT IN (
-           SELECT REPLACE(COALESCE(remote_url, path), '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
-         )`,
-        [recordId, recordId],
-      )
-      await run('COMMIT')
+      await withDbTransaction('media.clearPreviewSort', db, async (run) => {
+        await run(
+          `UPDATE preview_sort SET position = -1
+           WHERE record_id = ? AND identifier IN (
+             SELECT REPLACE(COALESCE(remote_url, path), '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
+           )`,
+          [recordId, recordId],
+        )
+        await run(
+          `DELETE FROM preview_sort
+           WHERE record_id = ? AND identifier NOT IN (
+             SELECT REPLACE(COALESCE(remote_url, path), '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
+           )`,
+          [recordId, recordId],
+        )
+      })
       return { success: true }
     } catch (err) {
-      await run('ROLLBACK').catch(() => {})
       return { success: false, error: err.message }
     }
   })
@@ -1379,3 +1347,5 @@ module.exports = function registerMediaHandlers(ctx) {
     }
   })
 }
+
+module.exports.dedupeLocalPreviews = dedupeLocalPreviews

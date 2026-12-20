@@ -1206,6 +1206,46 @@ const getBanner = (recordId, appPath, isDev, type, mediaStorageMode = "stream") 
   });
 };
 
+// A full game delete removes all three sets of rows in one transaction.
+// Capture their filenames first, without touching the filesystem until commit.
+const collectGameMedia = (recordId) => dbAll(
+  `SELECT path FROM banners WHERE record_id = ?
+   UNION SELECT path FROM previews WHERE record_id = ? AND is_custom = 0
+   UNION SELECT path FROM media_assets WHERE record_id = ?`,
+  [recordId, recordId, recordId],
+)
+
+// A second title may share a cached file. Recheck references after commit and
+// never run a second record-based DELETE here as the id could be reused.
+const cleanupGameMedia = async (files, appPath, isDev) => {
+  const base = getAssetBasePath(appPath, isDev)
+  const errors = []
+  for (const row of files) {
+    const raw = String(row.path || '').replace(/^file:\/\//, '')
+    if (!raw) continue
+    try {
+      const refs = await dbAll(
+        `SELECT 1 FROM banners WHERE path = ?
+         UNION ALL SELECT 1 FROM previews WHERE path = ?
+         UNION ALL SELECT 1 FROM media_assets WHERE path = ? LIMIT 1`,
+        [row.path, row.path, row.path],
+      )
+      if (refs.length) continue
+      const file = path.resolve(base, raw)
+      if (!fs.existsSync(file)) continue
+      await deletePathWithElevationFallback(file, {
+        containmentRoot: path.resolve(base, 'data', 'images'),
+        description: 'Delete game media',
+        recursive: false,
+        force: true,
+      })
+    } catch (err) {
+      errors.push(err.message)
+    }
+  }
+  if (errors.length) throw new Error(errors.join('; '))
+}
+
 // Removes a record's cached banner files from disk, banners table rows, and
 // any media_assets rows whose asset_type contains "banner" (e.g. steam_header,
 // f95_banner, lewdcorner_banner). Files are deleted before DB rows are cleared.
@@ -1626,6 +1666,8 @@ module.exports = {
   getBanners,
   getRemoteBannerUrl,
   getBanner,
+  collectGameMedia,
+  cleanupGameMedia,
   deleteBanner,
   deletePreviews,
   deleteCustomPreviews,

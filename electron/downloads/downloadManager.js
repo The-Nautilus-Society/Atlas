@@ -147,7 +147,10 @@ const setState = async (id, state, patch = {}) => {
 const sanitizeFileName = (value) => {
   const base = String(value || "").trim().replace(/[\\/:*?"<>|\x00-\x1f]/g, "_");
   // Long names blow past path limits once joined to a nested library folder.
-  return base.slice(0, 180) || "download";
+  const name = base.replace(/^[. ]+/, "").slice(0, 180).replace(/[. ]+$/, "");
+  if (!name) throw new Error("Empty download filename");
+  // Windows treats device names as special even with an extension.
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? "_" + name : name;
 };
 
 // Prefer the server's filename, then the URL's last segment, then the title.
@@ -230,6 +233,24 @@ const requestWithRedirects = (url, { headers = {}, redirectsLeft = MAX_REDIRECTS
     });
   });
 
+// All host adapters and saved queue entries converge here before any file is opened.
+const downloadPath = async (downloadsDir, probe, item, response, finalUrl) => {
+  const fileName = probe.fileName || item.fileName || deriveFileName(item, response, finalUrl);
+  return uniquePath(path.join(downloadsDir, sanitizeFileName(fileName)));
+};
+
+// Resumes reuse a persisted path, including entries created before #486.
+const assertDownloadPath = async (downloadsDir, filePath) => {
+  const relative = path.relative(path.resolve(downloadsDir), path.resolve(filePath));
+  if (!relative || relative === ".." || path.isAbsolute(relative) || /[\\/:]/.test(relative)) {
+    throw new Error("Download path is outside the downloads folder");
+  }
+  const stat = await fsp.lstat(filePath).catch((err) => {
+    if (err.code !== "ENOENT") throw err;
+  });
+  if (stat && (!stat.isFile() || stat.nlink > 1)) throw new Error("Unsafe download target");
+};
+
 const startTransfer = async (item) => {
   const downloadsDir = getDownloadsDir();
   if (!downloadsDir) {
@@ -245,6 +266,7 @@ const startTransfer = async (item) => {
     // Resume when we already have bytes on disk and the file is still there.
     let existingBytes = 0;
     if (item.filePath) {
+      await assertDownloadPath(downloadsDir, item.filePath);
       existingBytes = await fsp
         .stat(item.filePath)
         .then((stat) => stat.size)
@@ -358,7 +380,7 @@ const startTransfer = async (item) => {
       // anything guessable from the URL, and the size gives an honest
       // progress bar instead of an indeterminate one.
       await downloadsDb.updateDownload(item.id, {
-        ...(probe.fileName && !item.fileName ? { fileName: probe.fileName } : {}),
+        ...(probe.fileName && !item.fileName ? { fileName: sanitizeFileName(probe.fileName) } : {}),
         ...(probe.fileSize ? { totalBytes: probe.fileSize } : {}),
         // Keep the real hostname. Overwriting it with the plugin id
         // ("pixeldrain" rather than "pixeldrain.com") broke the favicon lookup
@@ -398,9 +420,7 @@ const startTransfer = async (item) => {
     if (!filePath || !isResume) {
       // Plugin-reported name wins: it is the uploader's actual filename,
       // where deriveFileName can only guess from headers or the url path.
-      const fileName = probe.fileName || item.fileName
-        || deriveFileName(item, response, finalUrl);
-      filePath = await uniquePath(path.join(downloadsDir, fileName));
+      filePath = await downloadPath(downloadsDir, probe, item, response, finalUrl);
       await downloadsDb.updateDownload(item.id, {
         filePath,
         fileName: path.basename(filePath),
@@ -413,8 +433,9 @@ const startTransfer = async (item) => {
     });
     await publish(item.id);
 
+    await assertDownloadPath(downloadsDir, filePath);
     const fileStream = fs.createWriteStream(filePath, {
-      flags: isResume ? "a" : "w",
+      flags: isResume ? "a" : "wx",
     });
     controller.stream = fileStream;
 
@@ -500,6 +521,7 @@ const startTransfer = async (item) => {
     await downloadsDb.updateDownload(item.id, { receivedBytes: received });
     await finishFile(item.id, filePath, received);
   } catch (err) {
+    controller.response?.destroy?.();
     const controllerState = active.get(item.id);
     if (controllerState?.canceled) {
       await setState(item.id, "canceled");
@@ -672,6 +694,16 @@ const resume = async (id) => {
   return { success: true };
 };
 
+// Retrying an old unsafe queue entry must not delete the path we refused to resume.
+const discardPartial = async (filePath) => {
+  const dir = getDownloadsDir();
+  if (!dir || !filePath) return;
+  try {
+    await assertDownloadPath(dir, filePath);
+    await fsp.rm(filePath, { force: true });
+  } catch { /* Keep unverified files and let the queue entry be cleared. */ }
+};
+
 const cancel = async (id) => {
   cancelRetry(id);
   attempts.delete(id);
@@ -684,7 +716,7 @@ const cancel = async (id) => {
   }
   const item = await downloadsDb.getDownload(id);
   if (!item) return { success: false, error: "Download not found" };
-  if (item.filePath) await fsp.rm(item.filePath, { force: true }).catch(() => {});
+  await discardPartial(item.filePath);
   await setState(id, "canceled", { receivedBytes: 0 });
   return { success: true };
 };
@@ -697,7 +729,7 @@ const retry = async (id) => {
   if (!item) return { success: false, error: "Download not found" };
   // A failed partial may be corrupt, so a retry starts clean rather than trying
   // to resume onto a file we no longer trust.
-  if (item.filePath) await fsp.rm(item.filePath, { force: true }).catch(() => {});
+  await discardPartial(item.filePath);
   await downloadsDb.updateDownload(id, { receivedBytes: 0, filePath: "", error: "" });
   return resume(id);
 };
@@ -706,7 +738,7 @@ const remove = async (id, { deleteFile = false } = {}) => {
   await cancel(id).catch(() => {});
   const item = await downloadsDb.getDownload(id);
   if (deleteFile && item?.filePath) {
-    await fsp.rm(item.filePath, { force: true }).catch(() => {});
+    await discardPartial(item.filePath);
   }
   await downloadsDb.removeDownload(id);
   emit("download-removed", { id });
@@ -846,6 +878,8 @@ const start = async () => {
 };
 
 module.exports = {
+  downloadPath,
+  assertDownloadPath,
   configure,
   setItemState,
   start,

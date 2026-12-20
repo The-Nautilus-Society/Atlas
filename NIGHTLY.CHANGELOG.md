@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Downloads (#486)** Atlas checks host filenames and saved paths before writing, resuming or cleaning up downloads.
+- **Database (#487)** Tag edits, deletions, repairs, season merges, store scans and preview changes now take turns with catalog updates. A failed game deletion keeps the media files intact.
+- **Imports (#488, #489)** A failed 7-Zip lookup no longer blocks later imports. Folder matching keeps sequel numbers and years in titles when a version follows.
+
 - **changed**: Atlas now publishes and checks for updates directly at The Nautilus Society. The installed app identity and data paths are unchanged.
 
 - **fix**: The packaged app could not read its own update repository. electron-builder strips the `build` field from the package.json inside `app.asar`, so the value was only ever present in dev; packaged builds silently fell back to `app-update.yml`. It now ships in `build.extraMetadata.atlasRepo`, which survives packaging, and `npm run check` fails if that drifts from `build.publish`.

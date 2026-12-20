@@ -1,0 +1,92 @@
+import { expect, test, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import Module from 'node:module'
+
+test.each([
+  ['Futanari Quest 2 v0.5', 'Futanari Quest 2', '0.5'],
+  ['Summer Days 2 - 0.4.1', 'Summer Days 2', '0.4.1'],
+  ['Hotel 69 v1.0', 'Hotel 69', '1.0'],
+  ['Game Name 2023 v0.3', 'Game Name 2023', '0.3'],
+  ['Being a DIK v0.8.2', 'Being a DIK', '0.8.2'],
+  ['Title 3 Chapter 4', 'Title 3', 'Chapter4'],
+  ['Title 3 Deluxe', 'Title 3 Deluxe', 'Unknown'],
+  ['Demo_Game_12', 'Demo Game', '12'],
+  ['Title 2 v1.5b Part 2-PC.zip', 'Title 2', '1.5bPart2'],
+])('#489 keeps the actual title of %s', (name, title, version) => {
+  const { parseNameMetadata } = require('../electron/scanners/f95scanner')
+  expect(parseNameMetadata(name)).toEqual({ title, lookupTitle: title, version })
+})
+
+test.each([
+  ['pixeldrain', 'https://pixeldrain.com/u/abc123'],
+  ['gofile', 'https://gofile.io/d/AbCdEfGh'],
+  ['buzzheavier', 'https://buzzheavier.com/abc123'],
+])('#486 %s probe and queued names stay in the download folder', async (host, url) => {
+  const { downloadPath } = require('../electron/downloads/downloadManager')
+  const plugin = require('../electron/downloads/hosts/' + host)
+  const dir = path.resolve('downloads')
+  try {
+    for (const name of ['../outside.zip', '..\\outside.zip', 'C:\\outside.zip', '...hidden.zip']) {
+      // Exercise each adapter's actual metadata / URL decoding without contacting a file host.
+      vi.stubGlobal('fetch', async request => {
+        if (host === 'pixeldrain') return Response.json({ id: 'abc123', name, size: 123 })
+        if (host === 'buzzheavier') return new Response('', {
+          headers: { 'hx-redirect': 'https://cdn.buzzheavier.com/f/' + encodeURIComponent(name) },
+        })
+        if (String(request).includes('wt.obf.js')) return new Response('salt="bb22cc33dd44ee"')
+        if (String(request).includes('/accounts')) return Response.json({ status: 'ok', data: { token: 'guest', id: 'user' } })
+        const file = { type: 'file', name, size: 123, link: 'https://store1.gofile.io/download/web/u/test.zip' }
+        return Response.json({ status: 'ok', data: { children: { file } } })
+      })
+      const probe = await plugin.probe(url)
+      expect(probe.fileName).toBe(name)
+      for (const result of [await downloadPath(dir, probe, {}), await downloadPath(dir, {}, { fileName: name })]) {
+        expect(path.dirname(result)).toBe(dir)
+        expect(path.basename(result)).not.toMatch(/^[.]|[\\/:]/)
+      }
+    }
+  } finally { vi.unstubAllGlobals() }
+})
+
+test('#486 reject empty names and keep ordinary archive names', async () => {
+  const { downloadPath } = require('../electron/downloads/downloadManager')
+  const dir = path.resolve('downloads')
+  await expect(downloadPath(dir, { fileName: '...' }, {})).rejects.toThrow()
+  expect(await downloadPath(dir, { fileName: 'Game v2.zip' }, {})).toBe(path.join(dir, 'Game v2.zip'))
+})
+
+test('#486 resume rejects outside paths and sibling folders with the same prefix', async () => {
+  const { assertDownloadPath } = require('../electron/downloads/downloadManager')
+  await expect(assertDownloadPath('dl', 'dl-other/old.zip')).rejects.toThrow(/outside/i)
+})
+
+test('#488 cancelling a missing 7-Zip prompt leaves the next import usable', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-import-'))
+  const handlers = new Map()
+  const ctx = { dataDir, mainWindow: { webContents: { send() {} } },
+    appConfig: { Library: { gameFolder: dataDir, libraryFolderStructure: 'test' } } }
+  const load = Module._load
+  // Replace only Electron and local executable detection, leaving the IPC handler intact.
+  Module._load = function (request, ...args) {
+    if (request === 'electron') return {
+      ipcMain: { handle: (key, handler) => handlers.set(key, handler) },
+      dialog: { showOpenDialog: async () => ({ canceled: true }) },
+      app: { getPath: () => dataDir, getAppPath: () => dataDir },
+    }
+    if (request.endsWith('/sevenZipDetect')) return { canRunSevenZip: async () => false, buildSevenZipCandidates: () => [] }
+    return load.call(this, request, ...args)
+  }
+  try {
+    require('../electron/ipc/importer')(ctx)
+    const run = handlers.get('import-games')
+    await expect(run(null, { games: [{ isArchive: true }] })).rejects.toThrow(/7-Zip executable not found/)
+    expect(ctx.activeImportSession).toBeNull()
+    expect(await run(null, { games: [] })).toEqual([])
+    expect(ctx.activeImportSession).toBeNull()
+  } finally {
+    Module._load = load
+    fs.rmSync(dataDir, { recursive: true, force: true })
+  }
+})

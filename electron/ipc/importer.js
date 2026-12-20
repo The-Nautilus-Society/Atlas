@@ -3241,6 +3241,19 @@ ipcMain.handle("import-games", async (event, params) => {
     };
   }
 
+  // Own the session through setup as well as extraction. A missing 7-Zip
+  // executable or a failed progress notification must not strand the lock.
+  const session = { cancelRequested: false, progress: 0, total: 0, cleanupPaths: [], currentExtractionWorker: null };
+  ctx.activeImportSession = session;
+  try {
+    return await runGameImport(event, params, session);
+  } finally {
+    ctx.activeImportSession = null;
+  }
+});
+
+// Keep early exits within the lifetime of the IPC handler's session.
+async function runGameImport(event, params, session) {
   const {
     games: submittedGames,
     sourceRoot,
@@ -3305,14 +3318,7 @@ ipcMain.handle("import-games", async (event, params) => {
 
   const total = games.length;
   let progress = 0;
-  const session = {
-    cancelRequested: false,
-    progress,
-    total,
-    cleanupPaths: [],
-    currentExtractionWorker: null,
-  };
-  ctx.activeImportSession = session;
+  session.total = total;
 
   if (total === 0) {
     mainWindow.webContents.send("import-progress", {
@@ -3321,7 +3327,6 @@ ipcMain.handle("import-games", async (event, params) => {
       total,
     });
     mainWindow.webContents.send("import-complete");
-    ctx.activeImportSession = null;
     return [];
   }
 
@@ -3342,7 +3347,6 @@ ipcMain.handle("import-games", async (event, params) => {
       total,
       canCancel: false,
     });
-    ctx.activeImportSession = null;
     return { success: false, error: "Default library folder is not set" };
   }
   if (!targetLibrary || !fs.existsSync(targetLibrary)) targetLibrary = null;
@@ -4062,7 +4066,6 @@ ipcMain.handle("import-games", async (event, params) => {
 
   if (session.cancelRequested) {
     mainWindow.webContents.send("import-complete");
-    ctx.activeImportSession = null;
     return results;
   }
 
@@ -4524,9 +4527,8 @@ ipcMain.handle("import-games", async (event, params) => {
   } catch (err) {
     console.warn("Failed to send import-complete:", err.message || err)
   }
-  ctx.activeImportSession = null;
   return results;
-});
+}
 
 ipcMain.handle("start-steam-scan", async (event, params) => {
   return await startSteamScan(db, params, event);
