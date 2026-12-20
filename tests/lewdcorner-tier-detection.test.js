@@ -155,7 +155,8 @@ describe('scrapeLcTierFromProfile', () => {
   test('a renamed card and button on the site no longer match the shipped selectors', async () => {
     // The selectors ship with the parser (electron/config/lcTier.json), so a
     // rename on the site is a code change, not a user setting. Until that lands
-    // the page parses as unowned rather than guessing.
+    // no rank card matches, which is inconclusive: answering 'Free' here cached
+    // a Plus user as Free for 30 days (#496).
     const html = `
       <article class="lc-rank-card">
         <form action="/economy/purchase" method="post">
@@ -164,7 +165,7 @@ describe('scrapeLcTierFromProfile', () => {
         </form>
       </article>`
     mockGet(() => ({ status: 200, data: html }))
-    expect(await scrapeLcTierFromProfile(DUMMY_COOKIES)).toBe('Free')
+    expect(await scrapeLcTierFromProfile(DUMMY_COOKIES)).toBeNull()
   })
 })
 
