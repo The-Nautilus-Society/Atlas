@@ -180,7 +180,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
 
   // Resolving opens a real browser window where the user clears F95's gate
   // themselves. Atlas reads the destination and queues it.
-  const queueDownload = async (link, url, host) => {
+  const queueDownload = async (link, url, host, stale = () => false) => {
     const queued = await window.electronAPI.downloadsEnqueue?.({
         // Every browse row already knows whether it is in the library:
         // local_record_id is projected as localRecordId in all four branches of
@@ -226,6 +226,9 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
         // library record, which keeps that rule in one place.
         onComplete: 'replace',
       })
+      // Closed while the enqueue was in flight: the item is queued, but a run
+      // the user already stopped must not be stepped forward by it.
+      if (stale()) return
       if (queued?.success) {
         setFolderChoices(null)
         onQueued?.(queued.item)
@@ -238,7 +241,12 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
       }
   }
 
+  // The resolve can wait minutes on a gate window, and closing the dialog does
+  // not cancel it in the main process. Every await is followed by an epoch
+  // check so a resolve that outlives its dialog queues nothing (#498).
   const choose = async (link) => {
+    const epoch = loadEpoch.current
+    const stale = () => epoch !== loadEpoch.current
     setResolvingUrl(link.url)
     setActiveError('')
     setFolderChoices(null)
@@ -247,6 +255,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
         url: link.url,
         title,
       })
+      if (stale()) return
       if (!resolved?.ok) {
         if (!resolved?.canceled) {
           setActiveError(resolved?.error || 'Could not get the download link')
@@ -255,12 +264,13 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
       }
       // Only folder hosts get a listing. The rest queue the resolved URL.
       if (!FOLDER_PICKER_HOST.test(link.host || '')) {
-        await queueDownload(link, resolved.url, resolved.host || link.host)
+        await queueDownload(link, resolved.url, resolved.host || link.host, stale)
         return
       }
       // The listing decides: choices present means pick, anything else queues.
       // Hosts with no plugin fall through to the queue instead of erroring.
       const folder = await window.electronAPI.downloadsListFolder?.({ url: resolved.url })?.catch(() => null)
+      if (stale()) return
       if (folder?.ok && folder.choices?.length) {
         setFolderChoices({ linkUrl: link.url, link, resolved, choices: folder.choices })
         return
@@ -269,25 +279,28 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
         setActiveError(folder.error || 'Could not read this folder')
         return
       }
-      await queueDownload(link, folder?.directUrl || resolved.url, resolved.host || link.host)
+      await queueDownload(link, folder?.directUrl || resolved.url, resolved.host || link.host, stale)
     } catch (err) {
-      setActiveError(err.message || 'Could not start this download')
+      if (!stale()) setActiveError(err.message || 'Could not start this download')
     } finally {
-      setResolvingUrl('')
+      if (!stale()) setResolvingUrl('')
     }
   }
 
+  // Same epoch rule as choose(): only the enqueue is awaited here.
   const chooseFile = async (choice) => {
     const picked = folderChoices
     if (!picked) return
+    const epoch = loadEpoch.current
+    const stale = () => epoch !== loadEpoch.current
     setResolvingUrl(picked.linkUrl)
     setActiveError('')
     try {
-      await queueDownload(picked.link, choice.directUrl, picked.resolved.host || picked.link.host)
+      await queueDownload(picked.link, choice.directUrl, picked.resolved.host || picked.link.host, stale)
     } catch (err) {
-      setActiveError(err.message || 'Could not start this download')
+      if (!stale()) setActiveError(err.message || 'Could not start this download')
     } finally {
-      setResolvingUrl('')
+      if (!stale()) setResolvingUrl('')
     }
   }
 
