@@ -231,7 +231,10 @@ test('the catalog_index path does not route a URL embedded in longer text', () =
   const params = buildIndexWhere(
     { text: 'Half-Life 2 store.steampowered.com/app/220/', fields: ['title'] }, {}).params
   expect(params).not.toEqual(['%220%'])
-  expect(params.some((p) => p.includes('half-life'))).toBe(true)
+  // Still a text search. Dashes split terms since #226, so "Half-Life" is
+  // searched as "half" and "life".
+  expect(params.some((p) => p.includes('half'))).toBe(true)
+  expect(params.some((p) => p.includes('life'))).toBe(true)
 })
 
 // getCatalogGamesFromUnion is not exported, so Browse keeps a text guard. It

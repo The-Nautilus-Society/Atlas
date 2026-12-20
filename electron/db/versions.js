@@ -1402,10 +1402,12 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
       searchText = urlId.query;
     }
     const buildLikeTerm = (value) => `%${escapeLike(value).toLowerCase()}%`;
+    // Same splitting as catalogIndex.js and the renderer (#192, #226).
     const searchTerms = searchText
       .split(/\s+/)
       .map((term) => term.trim())
-      .filter((term) => term && !term.startsWith('-'));
+      .filter((term) => term && !term.startsWith('-'))
+      .flatMap((term) => term.split(/[_-]+/).filter(Boolean));
     const searchParams = [];
     // A steamId search also reaches through atlas_external_steam, which holds
     // EVERY appid for a game rather than the single MIN(steam_id) the tile
