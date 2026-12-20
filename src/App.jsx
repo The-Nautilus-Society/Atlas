@@ -39,7 +39,7 @@ import { useGames } from './hooks/useGames.js'
 import {
   defaultFilters, filterGamesWithState, normalizeFilterState, useFilters,
   setDefaultSearchFieldIds, resolveSearchFieldIds,
-  makeCatalogSearch, catalogParamsKey,
+  makeCatalogSearch, catalogParamsKey, browseEntryFilters,
 } from './hooks/useFilters.js'
 import { DEFAULT_SEARCH_FIELD_IDS, normalizeSearchFieldIds } from './utils/searchFields.js'
 import { resolveMetadataSearch, resolveSearchTarget } from './utils/metadataSearch.js'
@@ -1298,11 +1298,8 @@ const App = () => {
       // state, so a future restore-remembered-filters here must not run
       // after an explicit detail jump.
       setActiveSavedFilterId('')
-      const browseFilters = normalizeFilterState({
-        ...defaultFilters,
-        includeUninstalled: true,
-        installState: 'all',
-      })
+      // The search text and fields are kept (#196); see browseEntryFilters.
+      const browseFilters = browseEntryFilters(catalogQueryFilters)
       // Built by the SAME helper the debounced reset effect uses. Hand-rolling
       // `{text, type}` here left out `fields`, so the pre-marked key never
       // matched the one the effect computed, the guard below never fired, and
