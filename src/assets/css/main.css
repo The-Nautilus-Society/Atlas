@@ -408,12 +408,13 @@ html[data-nav-icon-glow="on"] .nav-icon-fx.selected {
    hover/focus/active — there is no bare ".btn-glow { box-shadow: ... }"
    rule, by design, so it can never become an always-on effect by
    accident. Both are safe no-ops on any theme that hasn't enabled them,
-   same as .nav-glow. */
+   same as .nav-glow. :focus-visible rather than :focus, or a clicked
+   button keeps glowing after the window it opened closes (#228). */
 .btn-shadow {
   box-shadow: var(--button-shadow);
 }
 .btn-glow:hover,
-.btn-glow:focus,
+.btn-glow:focus-visible,
 .btn-glow.active {
   box-shadow: var(--button-glow);
 }
