@@ -117,6 +117,13 @@ const IMAGE_PREVIEW_EXTENSIONS = /\.(jpe?g|png|webp|gif|avif|bmp)$/i
 const isImagePreview = (url) =>
   typeof url === 'string' && IMAGE_PREVIEW_EXTENSIONS.test(url.split(/[?#]/)[0])
 
+// The banner fallback (#206) is not limited to IMAGE_PREVIEW_EXTENSIONS:
+// LewdCorner attachment URLs carry no extension at all, and they are exactly
+// the case the fallback exists for. Only obvious video files are skipped.
+const VIDEO_PREVIEW_EXTENSIONS = /\.(mp4|webm|mkv|mov|m4v)$/i
+const isStillPreview = (url) =>
+  typeof url === 'string' && url !== '' && !VIDEO_PREVIEW_EXTENSIONS.test(url.split(/[?#]/)[0])
+
 const getBadgeStyle = (fieldId, value) => {
   if (fieldId === 'engine') return { backgroundColor: getEngineBackgroundColor(value) }
   if (fieldId === 'status') return { backgroundColor: getStatusBackgroundColor(value) }
@@ -486,7 +493,36 @@ const BannerLayoutRenderer = ({ game, layout, onSelect, onContextMenu, onOpenUpd
     cycleEnabled && isHovering && cycleActive && cyclePreviews.length > 0
       ? cyclePreviews[cycleIndex % cyclePreviews.length]
       : null
-  const displaySrc = cyclingSrc || game.banner_url
+  // Banner -> first preview fallback (#206). LewdCorner in particular often
+  // fails to serve a thread's main banner while its attachments load fine, so
+  // a failed banner is swapped for the first still preview. One attempt per
+  // banner: a failing preview must not start a fetch loop.
+  const [bannerFallbackSrc, setBannerFallbackSrc] = React.useState(null)
+  const bannerFallbackTriedRef = React.useRef(false)
+  React.useEffect(() => {
+    setBannerFallbackSrc(null)
+    bannerFallbackTriedRef.current = false
+  }, [game.banner_url, game.record_id])
+  const handleImageError = React.useCallback((failedSrc) => {
+    console.error(`Failed to load banner image for recordId ${game.record_id}: ${failedSrc}`)
+    if (failedSrc !== game.banner_url || bannerFallbackTriedRef.current) return
+    bannerFallbackTriedRef.current = true
+    const api = typeof window !== 'undefined' ? window.electronAPI : null
+    const request = isCatalog && typeof api?.getBrowsePreviewUrls === 'function'
+      ? api.getBrowsePreviewUrls(game)
+      : typeof api?.getPreviews === 'function' && game.record_id
+        ? api.getPreviews(game.record_id)
+        : null
+    if (!request) return
+    Promise.resolve(request)
+      .then((urls) => {
+        const first = (Array.isArray(urls) ? urls : []).find((url) => isStillPreview(url) && url !== game.banner_url)
+        if (first) setBannerFallbackSrc(first)
+      })
+      .catch(() => { /* keep the empty tile; the next banner change retries */ })
+  }, [game, isCatalog])
+
+  const displaySrc = cyclingSrc || bannerFallbackSrc || game.banner_url
 
   // Split fields into those overlaid on the image (region 'image', placed by
   // corner slot) and those living in a side panel (region top/right/bottom/
@@ -634,11 +670,7 @@ const BannerLayoutRenderer = ({ game, layout, onSelect, onContextMenu, onOpenUpd
               }}
               fallbackMode="transparent"
               fallbackContent={false}
-              onError={() =>
-                console.error(
-                  `Failed to load banner image for recordId ${game.record_id}: ${displaySrc}`,
-                )
-              }
+              onError={() => handleImageError(displaySrc)}
             />
           </>
         ) : imageVisible && displaySrc ? (
@@ -649,11 +681,7 @@ const BannerLayoutRenderer = ({ game, layout, onSelect, onContextMenu, onOpenUpd
             style={{ objectPosition: objectPositionByImagePosition[imageConfig.position] || 'center' }}
             fallbackMode="transparent"
             fallbackContent={false}
-            onError={() =>
-              console.error(
-                `Failed to load banner image for recordId ${game.record_id}: ${displaySrc}`,
-              )
-            }
+            onError={() => handleImageError(displaySrc)}
           />
         ) : null}
       </div>
