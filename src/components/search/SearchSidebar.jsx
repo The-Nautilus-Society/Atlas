@@ -4,6 +4,7 @@ import { useDebouncedSearch } from '../../hooks/useDebouncedSearch.js'
 import SavedFiltersPanel from './SavedFiltersPanel.jsx'
 import SearchScopePicker from './SearchScopePicker.jsx'
 import { PLAYSTATE_OPTIONS } from '../../utils/playstates.js'
+import { rankTagMatches } from '../../utils/tagSearch.js'
 
 // Collapsible accordion section — keeps the long filter list scannable so
 // the panel isn't one endless scroll (matches the grouped/accordion layout
@@ -375,9 +376,8 @@ const SearchSidebar = ({
     [options.tags],
   );
 
-  const filteredTags = sortedTags.filter((tag) =>
-    tag.toLowerCase().includes(tagSearch.toLowerCase()),
-  );
+  // Prefix matches first (#400); see rankTagMatches.
+  const filteredTags = rankTagMatches(sortedTags, tagSearch);
 
   const dateFieldOptions = isCatalogMode
     ? [
