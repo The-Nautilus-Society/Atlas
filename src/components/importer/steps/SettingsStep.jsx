@@ -1,4 +1,4 @@
-import { buildFolderRegex } from '../folderRegex.js'
+import { buildFolderRegex, JDOWNLOADER_F95_REGEX } from '../folderRegex.js'
 import EditablePathField from '../../ui/EditablePathField.jsx'
 
 // Checkbox + label row used throughout the settings form. Defined at module
@@ -37,9 +37,14 @@ export default function SettingsStep({
   // "Auto detect" (unstructured name guessing) has been removed for now, so the
   // dropdown only offers real schemes plus Custom. A stored scheme that isn't one
   // of the presets shows as "Custom".
-  const presetValue = formatPresets.some((preset) => preset.value === customFormat)
-    ? customFormat
-    : 'custom'
+  // The JDownloader preset is a regex, not a template, so it is recognised by
+  // the active regex rather than by customFormat.
+  const jdownloaderActive = useCustomRegex && customRegex === JDOWNLOADER_F95_REGEX
+  const presetValue = jdownloaderActive
+    ? 'jdownloader'
+    : formatPresets.some((preset) => preset.value === customFormat)
+      ? customFormat
+      : 'custom'
 
   // Destination (library) folder structure — reuses the same presets as the
   // scan scheme. Only relevant when files are actually placed into the library
@@ -82,11 +87,23 @@ export default function SettingsStep({
             onChange={(event) => {
               const value = event.target.value
               setUseUnstructured(false)
+              if (value === 'jdownloader') {
+                // The scanner only consults the regex when a format is set; one
+                // segment keeps the scan depth at the package folder.
+                setCustomFormat('{title}')
+                setUseCustomRegex(true)
+                setCustomRegex(JDOWNLOADER_F95_REGEX)
+                return
+              }
               if (value !== 'custom') setCustomFormat(value)
+              // Leaving the JDownloader preset must not leave its regex
+              // overriding the template the user just picked.
+              if (jdownloaderActive) setUseCustomRegex(false)
             }}
             className="sm:ml-2 bg-secondary text-text border border-border rounded-buttonTheme p-1 focus:outline-none focus:ring-1 focus:ring-accent"
           >
             {formatPresets.map((preset) => <option key={preset.value} value={preset.value}>{preset.label}</option>)}
+            <option value="jdownloader">JDownloader 2 (F95 package names)</option>
             <option value="custom">Custom</option>
           </select>
           <input
