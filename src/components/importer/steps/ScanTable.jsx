@@ -324,6 +324,12 @@ export default function ScanTable({
               key={gameKey}
               className={rowClassName}
               aria-selected={isSelected}
+              // A shift-mousedown also extends the browser's text selection,
+              // highlighting every cell in the range (#119). Cancel it for row
+              // shift-clicks only, so plain drags and inputs still select text.
+              onMouseDown={(event) => {
+                if (event.shiftKey && !isInteractiveTarget(event.target)) event.preventDefault()
+              }}
               onClick={(event) => {
                 if (isInteractiveTarget(event.target)) return
                 handleRowSelection(event, gameKey, { replaceOnPlainClick: true })
