@@ -104,6 +104,18 @@ export function comboFromEvent(event) {
   return [...mods, keyPart].join('+')
 }
 
+// Escape or Backspace on a grid clears the filters (#148). Both keys already
+// have owners, which get them first: overlays spend Escape in the capture phase
+// (useEscapeKey sets defaultPrevented), Backspace on an open detail page goes
+// back to the grid, and text fields keep both for editing. Modified presses
+// are left alone so a bound combo never doubles as a reset.
+export function shouldClearFiltersOnKey(event, { selectedGame, libraryView, isTextInput }) {
+  if (!event || event.defaultPrevented || event.repeat) return false
+  if (event.key !== 'Escape' && event.key !== 'Backspace') return false
+  if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false
+  return !selectedGame && libraryView === 'grid' && !isTextInput
+}
+
 export function comboFromMouseEvent(event) {
   if (!event) return null
   if (event.button === 3) return 'Mouse3'
