@@ -173,9 +173,9 @@ function lcConfigWithDefaults(cfg) {
 }
 
 // Scrape the LewdCorner economy shop page to determine which ranks the user
-// owns. Returns 'VIP' if any Plus-granting rank is owned, 'Free' if the page
-// loads but no Plus rank is found, and null if no page loads at all (so the
-// caller can fall back to the thread probe).
+// owns. Returns 'VIP' if any Plus-granting rank is owned, 'Free' if rank cards
+// were parsed and none is owned, and null if no page loads or it holds no rank
+// card (so the caller can fall back to the thread probe).
 // The site contract — URL, card class, buy-button class, owned text — comes from
 // config/lcTier.json. Each rank card carries a hidden item_id input; ownership
 // is on the buy button — owned ranks render a disabled button whose text is
@@ -252,11 +252,13 @@ async function scrapeLcTierFromProfile(cookieArray) {
     // "Not enough funds" and "Out of stock" both fail that test, as they
     // should.
     let cardMatch
+    let rankCardsSeen = 0
     while ((cardMatch = lcCardRegex.exec(html)) !== null) {
       const card = cardMatch[0]
       const idMatch = lcItemIdRegex.exec(card)
       if (!idMatch) continue
       if (!LC_RANK_IDS.has(Number(idMatch[1]))) continue
+      rankCardsSeen++
       const btnMatch = lcButtonRegex.exec(card)
       if (!btnMatch) continue
       const btnText = btnMatch[1]
@@ -266,7 +268,11 @@ async function scrapeLcTierFromProfile(cookieArray) {
         .toLowerCase()
       if (lcLowerOwnedText && btnText === lcLowerOwnedText) return 'VIP'
     }
-    // Shop page loaded but no Plus rank found → Free.
+    // 'Free' is cached for lcTierRecheckDays, so it has to be a real answer.
+    // No rank card at all means we did not see the shop -- an expired session
+    // serves the login page with a 200, and a markup change matches nothing --
+    // so that stays inconclusive rather than locking a Plus user out (#496).
+    if (rankCardsSeen === 0) return null
     return 'Free'
   } catch (err) {
     // Network failure — inconclusive, so the caller falls back to the probe.
