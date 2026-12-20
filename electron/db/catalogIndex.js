@@ -516,7 +516,13 @@ const bootstrapLastSeenWatermarks = async () => {
   return { seen, tracked }
 }
 
+// Bumped by every markCatalogIndexStale(). A full rebuild notes it at the start
+// and clears `stale` only if nothing re-marked the index while it ran: a sync
+// that lands between chunks may have changed rows already indexed (#500).
+let _staleGeneration = 0
+
 const markCatalogIndexStale = async (reason = 'unspecified') => {
+  _staleGeneration += 1
   try {
     await setMeta('stale', '1')
     await setMeta('stale_reason', reason)
@@ -749,15 +755,23 @@ const _doRebuildCatalogIndex = async ({ onProgress, chunkSize = CHUNK_SIZE } = {
   await dbRun('DELETE FROM catalog_index_tags')
   await setMeta('stale', '1')
   await setMeta('stale_reason', 'rebuild in progress')
+  const staleGenerationAtStart = _staleGeneration
 
   const nowMs = Date.now()
   let processed = 0
 
-  for (let offset = 0; offset < total; offset += chunkSize) {
+  // Paged by key, not OFFSET: the lock is released between chunks, and a row
+  // deleted below an OFFSET cursor shifts every later row back by one, so the
+  // row at the boundary was never indexed (#500).
+  let afterId = null
+  for (;;) {
     const rows = await dbAll(
-      `${ATLAS_SOURCE_QUERY} GROUP BY a.atlas_id ORDER BY a.atlas_id LIMIT ? OFFSET ?`,
-      [chunkSize, offset])
+      afterId === null
+        ? `${ATLAS_SOURCE_QUERY} GROUP BY a.atlas_id ORDER BY a.atlas_id LIMIT ?`
+        : `${ATLAS_SOURCE_QUERY} WHERE a.atlas_id > ? GROUP BY a.atlas_id ORDER BY a.atlas_id LIMIT ?`,
+      afterId === null ? [chunkSize] : [afterId, chunkSize])
     if (rows.length === 0) break
+    afterId = rows[rows.length - 1].atlas_id
 
     const projected = rows.map((row) => projectAtlasRow(row, nowMs))
     // One transaction PER CHUNK, taken under the shared write lock. The lock is
@@ -774,14 +788,19 @@ const _doRebuildCatalogIndex = async ({ onProgress, chunkSize = CHUNK_SIZE } = {
       message: `Indexing catalog (${processed.toLocaleString()} of ${total.toLocaleString()})…`,
     })
     await yieldToLoop()
+    if (rows.length < chunkSize) break
   }
 
   const orphans = await rebuildOrphanBranches({ onProgress: report, chunkSize, nowMs })
 
   await setMeta('version', CATALOG_INDEX_VERSION)
   await setMeta('built_at', Date.now())
-  await setMeta('stale', '0')
-  await setMeta('stale_reason', null)
+  // A stale mark set while this ran keeps its flag and reason; the caller that
+  // set it queues the rebuild that will clear it.
+  if (_staleGeneration === staleGenerationAtStart) {
+    await setMeta('stale', '0')
+    await setMeta('stale_reason', null)
+  }
 
   // The planner has no stats for a table that did not exist a moment ago, and
   // browse mixes an indexed ORDER BY with optional LIKE predicates — exactly
@@ -831,13 +850,19 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs }) => {
 
   const counts = { steamRows: 0, gogRows: 0, lewdcornerRows: 0 }
 
-  const runBranch = async (label, countSql, pageSql, project, key) => {
+  // Keyset-paged for the same reason as the atlas loop (#500). pageSql(true)
+  // adds the `key > ?` bound; keyColumn names the row field holding that key.
+  const runBranch = async (label, countSql, pageSql, keyColumn, project, key) => {
     const totalRow = await dbGet(countSql)
     const total = totalRow?.c || 0
     let done = 0
-    for (let offset = 0; offset < total; offset += chunkSize) {
-      const rows = await dbAll(pageSql, [chunkSize, offset])
+    let after = null
+    for (;;) {
+      const rows = after === null
+        ? await dbAll(pageSql(false), [chunkSize])
+        : await dbAll(pageSql(true), [after, chunkSize])
       if (rows.length === 0) break
+      after = rows[rows.length - 1][keyColumn]
       const projected = rows.map((row) => project(row, nowMs))
       await withTransaction(`catalogIndex.${label}`, dbRun, async () => {
         await insertProjectedRows(projected)
@@ -846,6 +871,7 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs }) => {
       done += rows.length
       report({ phase: label, processed: done, total, message: `Indexing ${label} entries…` })
       await yieldToLoop()
+      if (rows.length < chunkSize) break
     }
     counts[key] = done
   }
@@ -863,11 +889,12 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs }) => {
     // steam_data has no `status` or `rating` column: the thread/release status is
     // `release_state` (matching `steam_data.release_state as status` in the union
     // query this mirrors), and there is no rating at all.
-    `SELECT sd.steam_id, sd.title, sd.developer, sd.publisher, sd.engine,
+    (after) => `SELECT sd.steam_id, sd.title, sd.developer, sd.publisher, sd.engine,
             sd.release_state AS status,
             sd.category, sd.censored, sd.language, sd.tags, sd.release_date,
             (SELECT MIN(sm.record_id) FROM steam_mappings sm WHERE sm.steam_id = sd.steam_id) AS local_record_id
-     ${STEAM_WHERE} ORDER BY sd.steam_id LIMIT ? OFFSET ?`,
+     ${STEAM_WHERE} ${after ? 'AND sd.steam_id > ?' : ''} ORDER BY sd.steam_id LIMIT ?`,
+    'steam_id',
     (row, now) => {
       const releaseMs = parseDateToMs(row.release_date)
       const title = row.title == null ? null : String(row.title)
@@ -887,16 +914,17 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs }) => {
   const GOG_WHERE = `
     FROM gog_data gd
     LEFT JOIN atlas_data a ON gd.atlas_id = a.atlas_id
-    WHERE gd.atlas_id IS NULL OR a.atlas_id IS NULL`
+    WHERE (gd.atlas_id IS NULL OR a.atlas_id IS NULL)`
 
   await runBranch('gog',
     `SELECT COUNT(*) AS c ${GOG_WHERE}`,
     // Same as steam: release_state, and no rating column.
-    `SELECT gd.gog_id, gd.title, gd.developer, gd.publisher, gd.engine, gd.category,
+    (after) => `SELECT gd.gog_id, gd.title, gd.developer, gd.publisher, gd.engine, gd.category,
             gd.release_state AS status,
             gd.censored, gd.language, gd.tags, gd.release_date, gd.store_url,
             (SELECT MIN(gm.record_id) FROM gog_mappings gm WHERE gm.gog_id = gd.gog_id) AS local_record_id
-     ${GOG_WHERE} ORDER BY gd.gog_id LIMIT ? OFFSET ?`,
+     ${GOG_WHERE} ${after ? 'AND gd.gog_id > ?' : ''} ORDER BY gd.gog_id LIMIT ?`,
+    'gog_id',
     (row, now) => {
       const releaseMs = parseDateToMs(row.release_date)
       const title = row.title == null ? null : String(row.title)
@@ -916,14 +944,15 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs }) => {
   const LC_WHERE = `
     FROM lewdcorner_data ld
     LEFT JOIN atlas_data a ON ld.atlas_id = a.atlas_id
-    WHERE ld.atlas_id IS NULL OR a.atlas_id IS NULL`
+    WHERE (ld.atlas_id IS NULL OR a.atlas_id IS NULL)`
 
   await runBranch('lewdcorner',
     `SELECT COUNT(*) AS c ${LC_WHERE}`,
-    `SELECT ld.lc_id, ld.tags, ld.prefixes, ld.rating, ld.likes, ld.site_url,
+    (after) => `SELECT ld.lc_id, ld.tags, ld.prefixes, ld.rating, ld.likes, ld.site_url,
             ld.thread_updated, ld.register_date,
             (SELECT MIN(lm.record_id) FROM lewdcorner_mappings lm WHERE lm.lc_id = ld.lc_id) AS local_record_id
-     ${LC_WHERE} ORDER BY ld.lc_id LIMIT ? OFFSET ?`,
+     ${LC_WHERE} ${after ? 'AND ld.lc_id > ?' : ''} ORDER BY ld.lc_id LIMIT ?`,
+    'lc_id',
     (row, now) => {
       // MUST equal what lewdcorner_branch_base renders: this index is what gets
       // searched and that query is what gets shown, so a drift between them
@@ -956,11 +985,15 @@ const refreshCatalogIndexForAtlasIds = async (atlasIds = []) => {
     (Array.isArray(atlasIds) ? atlasIds : [atlasIds])
       .map((id) => Number.parseInt(id, 10))
       .filter((id) => Number.isInteger(id))))
-  if (ids.length === 0) return { refreshed: 0 }
+  if (ids.length === 0) return { refreshed: 0, needsRebuild: false }
 
   await ensureCatalogIndexSchema()
   const nowMs = Date.now()
   let refreshed = 0
+  // A deleted title or an unlinked appid frees provider rows that need their
+  // own tiles back. Only the full rebuild projects those, so the caller is
+  // told to run one rather than this duplicating the orphan branches (#499).
+  let needsRebuild = false
 
   for (let i = 0; i < ids.length; i += 400) {
     const slice = ids.slice(i, i + 400)
@@ -970,8 +1003,40 @@ const refreshCatalogIndexForAtlasIds = async (atlasIds = []) => {
       slice)
     const found = new Set(rows.map((row) => row.atlas_id))
     const missing = slice.filter((id) => !found.has(id))
+    if (missing.length > 0) needsRebuild = true
+
+    // atlas_external_steam backs appid/DLC search and the Steam orphan
+    // exclusion. The full rebuild was its only writer, so a synced title's
+    // links were missing until the next one (#499).
+    const externalRows = await dbAll(
+      `SELECT atlas_id, external_ids FROM atlas_data WHERE atlas_id IN (${placeholders})`, slice)
+    const steamPairs = []
+    for (const row of externalRows) {
+      for (const entry of extractSteamAppIds(row.external_ids)) {
+        steamPairs.push([entry.appid, row.atlas_id, entry.isDlc ? 1 : 0, entry.parentAppId])
+      }
+    }
+    const newAppIds = new Set(steamPairs.map((pair) => pair[0]))
+    const oldLinks = await dbAll(
+      `SELECT steam_appid FROM atlas_external_steam WHERE atlas_id IN (${placeholders})`, slice)
+    if (oldLinks.some((row) => !newAppIds.has(row.steam_appid))) needsRebuild = true
 
     await withTransaction('catalogIndex.refresh', dbRun, async () => {
+      await dbRun(`DELETE FROM atlas_external_steam WHERE atlas_id IN (${placeholders})`, slice)
+      for (let j = 0; j < steamPairs.length; j += 200) {
+        const pairs = steamPairs.slice(j, j + 200)
+        await dbRun(
+          `INSERT OR IGNORE INTO atlas_external_steam
+             (steam_appid, atlas_id, is_dlc, parent_appid) VALUES ${pairs.map(() => '(?, ?, ?, ?)').join(', ')}`,
+          pairs.flat())
+      }
+      // A Steam row now rolled up under a title must not keep its own tile.
+      if (newAppIds.size > 0) {
+        const steamKeys = [...newAppIds].map((appid) => `steam:${appid}`)
+        const keyPlaceholders = steamKeys.map(() => '?').join(', ')
+        await dbRun(`DELETE FROM catalog_index WHERE catalog_key IN (${keyPlaceholders})`, steamKeys)
+        await dbRun(`DELETE FROM catalog_index_tags WHERE catalog_key IN (${keyPlaceholders})`, steamKeys)
+      }
       if (missing.length > 0) {
         const missingKeys = missing.map((id) => `atlas:${id}`)
         await dbRun(
@@ -994,7 +1059,7 @@ const refreshCatalogIndexForAtlasIds = async (atlasIds = []) => {
     refreshed += rows.length
     await yieldToLoop()
   }
-  return { refreshed }
+  return { refreshed, needsRebuild }
 }
 
 // A local import/delete changes is_installed and local_record_id for whichever
