@@ -783,10 +783,23 @@ const scoreFileAgainstItem = (fileName, item) => {
   return score;
 };
 
+// Windows paths compare case-insensitively; elsewhere case is significant.
+const samePath = (a, b) => {
+  const norm = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+  return norm(a) === norm(b);
+};
+
 const adoptFile = async (filePath) => {
   const candidates = await downloadsDb.listAwaitingFile();
   if (candidates.length === 0) return null;
   const fileName = path.basename(filePath);
+
+  // The watched folder is also where Atlas writes its own downloads, under
+  // their final names. A file some row already points at is that row's, even
+  // half-written or paused; handing it to a title-matched waiting item gave one
+  // file two owners, and removing either deleted the other's data (#497).
+  const rows = await downloadsDb.listDownloads({ includeFinished: true });
+  if (rows.some((row) => row.filePath && samePath(row.filePath, filePath))) return null;
 
   let best = null;
   let bestScore = 0;
