@@ -77,11 +77,14 @@ async function findExecutables(dir, extensions) {
       for (const item of items) {
         const fullPath = path.join(current, item.name);
 
+        // Mac-zipped archives carry __MACOSX full of AppleDouble `._<name>`
+        // metadata that reuses the launcher's name. The install scans before
+        // it deletes __MACOSX, so one of those used to be mapped (#254).
         if (item.isDirectory()) {
-          nextLevel.push(fullPath);
+          if (item.name !== "__MACOSX") nextLevel.push(fullPath);
           continue;
         }
-        if (!item.isFile()) continue;
+        if (!item.isFile() || item.name.startsWith("._")) continue;
 
         const ext = path.extname(item.name).toLowerCase().slice(1);
         if (!allowed.has(ext)) continue;
