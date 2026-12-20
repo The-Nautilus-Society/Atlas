@@ -19,6 +19,13 @@ const TOKEN_GROUP = {
   atlas: 'atlasid',
 }
 
+// JDownloader 2 names F95 packages "Prefix - Title [Version] [Creator]",
+// with any number of status/engine prefixes (#207). No token template can
+// express the bracket pairs, so this preset ships as a ready-made regex. The
+// source's (?i:) inline flag is dropped: the scanner compiles every custom
+// regex with the "i" flag, and inline modifiers need a newer V8.
+export const JDOWNLOADER_F95_REGEX = String.raw`^(?:(?:(?:Others|Completed|On ?Hold|Abandoned|VN|SiteRip|Collection|ADRIFT|Flash|Godot|HTML|Java|QSP|RAGS|RPGM|Ren'?Py|Tads|Unity|Unreal ?Engine|WebGL|Wolf ?RPG)\s*-\s+)*)(?<title>.+?)\s*\[\s*(?<version>[^\]]+?)\s*\]\s*\[\s*(?<creator>[^\]]+?)\s*\]\s*$`
+
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const normalizeToken = (raw) =>
