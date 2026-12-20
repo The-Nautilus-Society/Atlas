@@ -8,6 +8,12 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Accounts (#496)** A LewdCorner shop page with no rank cards (an expired session or changed markup) is now treated as inconclusive instead of caching the account as Free for 30 days.
+- **Downloads (#497)** The watch folder no longer hands a file that another queue item is already writing to a waiting item.
+- **Downloads (#498)** Closing the update dialog while a mirror resolves no longer queues that download or advances an Update all run.
+- **Browse (#499)** A catalog sync now records Steam app and DLC links for the titles it touched, and hides the matching standalone Steam tile. When a sync removes a title, Atlas rebuilds the catalog index in the background so linked store entries get their own tiles back.
+- **Browse (#500)** A catalog index rebuild that overlaps a sync no longer skips titles or reports the index as ready when the sync marked it stale.
+
 - **Importer (#501)** Hide Matches now clears hidden selections so Delete and wishlist changes only affect visible rows.
 - **Game details (#502)** Leaving Media or closing game details now releases the associated progress listeners.
 - **Browse (#503)** Changing searches or filters keeps late errors from the old search out of the new results and avoids duplicate page requests.
