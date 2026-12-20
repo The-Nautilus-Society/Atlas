@@ -276,6 +276,33 @@ const applyFullSnapshotPrune = async (db, data, snapshotDate, trusted) => {
   return summary;
 };
 
+// Deletes .update packages older than an applied full snapshot (#232). Which
+// packages have been applied lives in the `updates` table, so nothing re-
+// downloads them, and the snapshot supersedes their content. The snapshot and
+// newer packages stay: they are what a later re-read would start from.
+const pruneUpdateFilesBefore = async (updatesDir, snapshotDate) => {
+  const cutoff = Number(snapshotDate);
+  if (!Number.isFinite(cutoff) || cutoff <= 0) return 0;
+  let names;
+  try {
+    names = await fs.promises.readdir(updatesDir);
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of names) {
+    const match = /^(\d+)\.update$/.exec(name);
+    if (!match || Number(match[1]) >= cutoff) continue;
+    try {
+      await fs.promises.unlink(path.join(updatesDir, name));
+      removed++;
+    } catch (err) {
+      console.warn(`Unable to remove superseded update file ${name}:`, err.message);
+    }
+  }
+  return removed;
+};
+
 const checkDbUpdates = async (updatesDir, mainWindow) => {
   const axios = require("axios");
   const fs = require("fs");
@@ -288,6 +315,10 @@ const checkDbUpdates = async (updatesDir, mainWindow) => {
   // date incrementally instead of rebuilt from scratch after every sync.
   const touchedAtlasIds = new Set();
   let snapshotApplied = false;
+  // Newest package explicitly flagged as a full snapshot in this run. Only a
+  // trusted flag counts: an unflagged package is assumed to be a snapshot for
+  // pruning rows, but deleting files on a guess is not worth the risk.
+  let trustedSnapshotDate = 0;
 
   // Reuse a single keep-alive connection for the manifest and every package
   // download. Without this, axios opens a fresh TCP + TLS connection per
@@ -519,6 +550,10 @@ const checkDbUpdates = async (updatesDir, mainWindow) => {
         );
       });
 
+      // Only once the package is recorded as applied, so a failed insert never
+      // leads to deleting the packages it was meant to supersede.
+      if (isSnapshot && trusted) trustedSnapshotDate = Math.max(trustedSnapshotDate, Number(date) || 0);
+
       processed++;
       mainWindow.webContents.send("db-update-progress", {
         text: `Processed Update ${processed}/${total}`,
@@ -543,6 +578,11 @@ const checkDbUpdates = async (updatesDir, mainWindow) => {
         });
         continue;
       }
+    }
+
+    if (trustedSnapshotDate > 0) {
+      const removed = await pruneUpdateFilesBefore(updatesDir, trustedSnapshotDate);
+      if (removed > 0) console.log(`Removed ${removed} update file(s) superseded by snapshot ${trustedSnapshotDate}`);
     }
 
     // Bring the browse index in line with what just landed. Incremental for a
@@ -597,3 +637,4 @@ const checkDbUpdates = async (updatesDir, mainWindow) => {
 module.exports = {
   checkDbUpdates,
 }
+module.exports.__testables = { pruneUpdateFilesBefore }
