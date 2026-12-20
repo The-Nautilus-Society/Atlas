@@ -1499,6 +1499,69 @@ module.exports = function registerImporterHandlers(ctx) {
   } = ctx
   ownerMainWindow = mainWindow
 
+  // Background media fill for download mode, shared by the Browse install and
+  // by mapping changes (#84): a newly linked Steam/F95/LC/Atlas id brings new
+  // remote art, and without this it only arrived on a manual Refresh Media.
+  // downloadMediaForInstalledGame fetches only URLs not already stored, so
+  // calling this after any mapping save is cheap and never duplicates a
+  // gallery. Fire and forget: a failed download never fails the caller.
+  const startBackgroundMediaFill = (recordId, label = "media-fill") => {
+    if (!recordId || getMediaStorageMode() !== "download") return;
+    (async () => {
+    // Sync-safe lookup: a synchronous throw must not kill the fill.
+    let atlasId = null;
+    try {
+      atlasId = await GetAtlasIDbyRecord(recordId).catch(() => null);
+    } catch {
+      atlasId = null;
+    }
+    const sendToAllWindows = (channel, payload) => {
+      BrowserWindow.getAllWindows().forEach((win) => {
+        if (!win.isDestroyed()) win.webContents.send(channel, payload);
+      });
+    };
+    // Paced like every other download path. Without the configured delay
+    // this fires one game of unpaced requests, which is what gets a source
+    // rate-limited. The block set and toast match import and refresh runs.
+    const installMediaSettings = getMediaPerformanceSettings(getLiveConfig());
+    const installBlockedSources = new Set();
+    await downloadMediaForInstalledGame({
+      recordId,
+      atlasId: atlasId || recordId,
+      dataDir,
+      sourceOrder: getMetadataSourceOrder(),
+      getRemoteBannerUrl,
+      getRemotePreviewUrls,
+      getStoredBannerUrls,
+      getStoredPreviewUrls,
+      updateBanners,
+      updatePreviews,
+      inferSource: sourceFromRemoteUrl,
+      isVideoUrl,
+      requestDelayMs: installMediaSettings.mediaRequestDelayMs,
+      blockedSources: installBlockedSources,
+      onRateLimited: (source, retryAfterMs) => {
+        sendToAllWindows("media-rate-limited", { source, retryAfterMs });
+      },
+      onProgress: (current, total) => {
+        sendToAllWindows("game-details-import-progress", {
+          text: `Downloading images ${current}/${total}`,
+          progress: current,
+          total,
+        });
+      },
+      onDone: () => {
+        sendToAllWindows("game-updated", recordId);
+      },
+    });
+    })().catch((err) => {
+      console.warn(`[${label}] background media download failed:`, err?.message || err);
+    });
+  };
+  // Other handler groups (games.js set-manual-mappings) reach this through
+  // ctx at call time; see the ctx destructuring trap in CLAUDE.md.
+  ctx.startBackgroundMediaFill = startBackgroundMediaFill;
+
   // Database access for library/catalogRecord.js, injected rather than imported
   // so the resolution order can be asserted in tests without sqlite. Read
   // through dbModule at CALL time: db/index exposes `db` as a getter populated
@@ -3212,7 +3275,10 @@ ipcMain.handle("search-atlas-by-lewdcorner-id", async (event, lcId) => {
 
 ipcMain.handle("add-atlas-mapping", async (event, { recordId, atlasId }) => {
   try {
-    return await addAtlasMapping(recordId, atlasId);
+    const result = await addAtlasMapping(recordId, atlasId);
+    // A remap points the title at different art (#84).
+    startBackgroundMediaFill(recordId, "add-atlas-mapping");
+    return result;
   } catch (err) {
     console.error("Error in add-atlas-mapping:", err);
     return [];
@@ -5127,60 +5193,8 @@ ipcMain.handle("downloads-install", async (event, { id, version, onComplete, kee
 
     notify("", 100);
     // Background media fill for download mode. Fire and forget. The install
-    // result below returns now, images land as they finish. A failed
-    // download never fails the install.
-    if (getMediaStorageMode() === "download") {
-      (async () => {
-        // Sync-safe lookup: a synchronous throw must not kill the fill.
-        let atlasId = null;
-        try {
-          atlasId = await GetAtlasIDbyRecord(recordId).catch(() => null);
-        } catch {
-          atlasId = null;
-        }
-        const sendToAllWindows = (channel, payload) => {
-          BrowserWindow.getAllWindows().forEach((win) => {
-            if (!win.isDestroyed()) win.webContents.send(channel, payload);
-          });
-        };
-        // Paced like every other download path. Without the configured delay
-        // this fires one game of unpaced requests, which is what gets a source
-        // rate-limited. The block set and toast match import and refresh runs.
-        const installMediaSettings = getMediaPerformanceSettings(getLiveConfig());
-        const installBlockedSources = new Set();
-        await downloadMediaForInstalledGame({
-          recordId,
-          atlasId: atlasId || recordId,
-          dataDir,
-          sourceOrder: getMetadataSourceOrder(),
-          getRemoteBannerUrl,
-          getRemotePreviewUrls,
-          getStoredBannerUrls,
-          getStoredPreviewUrls,
-          updateBanners,
-          updatePreviews,
-          inferSource: sourceFromRemoteUrl,
-          isVideoUrl,
-          requestDelayMs: installMediaSettings.mediaRequestDelayMs,
-          blockedSources: installBlockedSources,
-          onRateLimited: (source, retryAfterMs) => {
-            sendToAllWindows("media-rate-limited", { source, retryAfterMs });
-          },
-          onProgress: (current, total) => {
-            sendToAllWindows("game-details-import-progress", {
-              text: `Downloading images ${current}/${total}`,
-              progress: current,
-              total,
-            });
-          },
-          onDone: () => {
-            sendToAllWindows("game-updated", recordId);
-          },
-        });
-      })().catch((err) => {
-        console.warn("[downloads-install] background media download failed:", err?.message || err);
-      });
-    }
+    // result below returns now, images land as they finish.
+    startBackgroundMediaFill(recordId, "downloads-install");
     // A declined replace is reported back so the renderer can say so. The new
     // version IS installed either way, so this is a notice rather than an error
     // — but the user asked for the old build to go, and silence about it not
