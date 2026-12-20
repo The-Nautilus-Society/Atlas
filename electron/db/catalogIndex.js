@@ -1214,7 +1214,10 @@ const buildIndexWhere = (search = {}, filters = {}) => {
     fields = [urlId.field]
     text = urlId.query
   }
+  // Underscores and dashes inside a term split it, as in the renderer's
+  // parseTextTerms (#192, #226). Leading-dash exclusions are dropped here.
   const terms = text.split(/\s+/).map((t) => t.trim()).filter((t) => t && !t.startsWith('-'))
+    .flatMap((t) => t.split(/[_-]+/).filter(Boolean))
   if (terms.length > 0) {
     // search_text is a precomputed concatenation of title, short_name, creator,
     // engine, status and category. It stays a fast path, but ONLY when the

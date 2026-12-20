@@ -332,6 +332,19 @@ export const normalizeFilterState = (filters = {}) => {
   return merged
 }
 
+// Browse opens unfiltered so it never starts narrowed to "your library", but
+// the search box is what the user is looking for, not a filter: dropping it on
+// the way into Browse (while Library kept it on the way back) was #196.
+export const browseEntryFilters = (current = {}) =>
+  normalizeFilterState({
+    ...defaultFilters,
+    includeUninstalled: true,
+    installState: 'all',
+    text: current?.text || '',
+    type: current?.type ?? defaultFilters.type,
+    searchFields: Array.isArray(current?.searchFields) ? current.searchFields : defaultFilters.searchFields,
+  })
+
 const parseMetric = (value) => {
   if (typeof value === 'number') return value
   const normalized = String(value || '')
@@ -657,6 +670,11 @@ const includesTag = (values, value) => {
 const hasAnyTag = (values, excludedValues) =>
   excludedValues.some((value) => includesTag(values, value))
 
+// Titles are often typed the way file and folder names spell them, so an
+// underscore or dash inside a positive term splits it (#192, #226). A leading
+// dash still marks an exclusion. Mirrored in electron/db/catalogIndex.js and
+// electron/db/versions.js; all three must split identically or Browse and
+// Library disagree about the same query.
 const parseTextTerms = (query) => {
   const positive = []
   const negative = []
@@ -665,7 +683,7 @@ const parseTextTerms = (query) => {
     if (token.startsWith('-') && token.length > 1) {
       negative.push(cleanSearchText(token.slice(1)))
     } else {
-      positive.push(cleanSearchText(token))
+      positive.push(...token.split(/[_-]+/).filter(Boolean).map(cleanSearchText))
     }
   }
   return { positive, negative }
