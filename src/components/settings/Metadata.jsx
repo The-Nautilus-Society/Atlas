@@ -1,8 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 
 // Catalog of every metadata source Atlas knows how to pull art/previews from.
-// Only f95 + steam are wired up today; add new entries here as they come online
-// and they'll automatically appear in the ordering UI.
+// Used both for the priority list and for optional extra artwork downloads.
 const AVAILABLE_SOURCES = [
   { id: 'f95', label: 'F95Zone' },
   { id: 'lewdcorner', label: 'LewdCorner' },
@@ -121,6 +120,8 @@ const formatBytes = (value) => {
 const Metadata = () => {
   const [mediaStorageMode, setMediaStorageMode] = useState('stream')
   const [downloadPreviews, setDownloadPreviews] = useState(false)
+  const [archiveSources, setArchiveSources] = useState([])
+  const archiveSave = useRef(Promise.resolve())
   const [sourceOrder, setSourceOrder] = useState(['f95', 'lewdcorner', 'steam', 'gog'])
   const [steamAssetSourceOrder] = useState(['getitems', 'fastly', 'akamaihd']) // fixed default; no longer user-configurable
   const [mediaDownloadConcurrency, setMediaDownloadConcurrency] = useState(3)
@@ -161,6 +162,7 @@ const Metadata = () => {
       setMediaStorageMode(metadataSettings.mediaStorageMode || 'stream')
       setImageCacheSizeMB(clampInteger(metadataSettings.imageCacheSizeMB, 1024, 128, 16384))
       setDownloadPreviews(toBoolean(metadataSettings.downloadPreviews, false))
+      setArchiveSources(parseOrder(metadataSettings.archiveArtworkSources))
       const parsed = parseOrder(metadataSettings.sourceOrder)
       setSourceOrder(metadataSettings.sourceOrder === undefined || metadataSettings.sourceOrder === null
         ? ['f95', 'lewdcorner', 'steam', 'gog']
@@ -209,6 +211,13 @@ const Metadata = () => {
     const mb = clampInteger(e.target.value, 1024, 128, 16384)
     setImageCacheSizeMB(mb)
     saveSettings({ imageCacheSizeMB: mb })
+  }
+
+  // A blank selection inherits the normal preferred-source download behavior.
+  const toggleArchiveSource = (id, enabled) => {
+    const next = enabled ? [...archiveSources, id] : archiveSources.filter(source => source !== id)
+    setArchiveSources(next)
+    archiveSave.current = archiveSave.current.then(() => saveSettings({ archiveArtworkSources: next.join(',') }))
   }
 
   const handleDownloadPreviewsChange = (e) => {
@@ -262,6 +271,21 @@ const Metadata = () => {
         Streaming uses less disk space. Downloading saves durable banner and
         preview files in Atlas data storage.
       </p>
+
+      <fieldset className="mb-4 space-y-2 rounded border border-border p-3" disabled={mediaStorageMode !== 'download'}>
+        <legend className="px-1 text-sm font-semibold">Also download artwork from</legend>
+        <p className="text-xs text-muted">
+          Applies when downloading media for Library titles. Leave all unchecked to use the normal preferred source.
+          Selected sources add locally saved artwork and screenshots to the same gallery and may use more disk space.
+        </p>
+        {AVAILABLE_SOURCES.map(({ id, label }) => (
+          <label key={id} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={archiveSources.includes(id)}
+              onChange={event => toggleArchiveSource(id, event.target.checked)} />
+            {label}
+          </label>
+        ))}
+      </fieldset>
 
       <div className="flex items-center mb-2">
         <label className="flex-1">

@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Media** Choose extra artwork sources in Settings → Metadata to save F95Zone, LewdCorner, Steam, and GOG artwork alongside the preferred source in Download mode. Screenshots share one gallery; leaving all boxes unchecked preserves the default.
+
 - **Database** Asset Processing distinguishes a read-only format scan from repair and shows progress through saved artwork and the refresh queue.
 
 - **Updates (#34)** The in-app changelog shows one card per published release, with a date, channel, installed badge, GitHub link, and a filter for notes from the installed version onward.

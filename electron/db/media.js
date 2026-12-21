@@ -421,6 +421,7 @@ const isResolvedSteamAssetUrl = (url) => {
 const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
   return new Promise((resolve, reject) => {
     const includeVideos = options.downloadVideos === true;
+    const archiveSources = options.archiveSources;
     const isVideo = (url) => /\.(mp4|webm|m4v|mpd)(\?|#|$)/i.test(String(url || ""));
     getDb().get(
       `SELECT
@@ -445,8 +446,12 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
        FROM games
        LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
        LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
-       LEFT JOIN f95_zone_data ON atlas_mappings.atlas_id = f95_zone_data.atlas_id
-       LEFT JOIN lewdcorner_data ON atlas_mappings.atlas_id = lewdcorner_data.atlas_id
+       LEFT JOIN f95_zone_data ON ${archiveSources
+         ? "f95_zone_data.f95_id = COALESCE((SELECT f95_id FROM f95_zone_mappings WHERE record_id = games.record_id LIMIT 1), (SELECT f95_id FROM f95_zone_data f95 WHERE f95.atlas_id = atlas_mappings.atlas_id LIMIT 1))"
+         : "atlas_mappings.atlas_id = f95_zone_data.atlas_id"}
+       LEFT JOIN lewdcorner_data ON ${archiveSources
+         ? "lewdcorner_data.lc_id = COALESCE((SELECT lc_id FROM lewdcorner_mappings WHERE record_id = games.record_id LIMIT 1), (SELECT lc_id FROM lewdcorner_data lc WHERE lc.atlas_id = atlas_mappings.atlas_id LIMIT 1))"
+         : "atlas_mappings.atlas_id = lewdcorner_data.atlas_id"}
        LEFT JOIN steam_mappings ON games.record_id = steam_mappings.record_id
        LEFT JOIN steam_data ON steam_mappings.steam_id = steam_data.steam_id
          OR (steam_mappings.steam_id IS NULL AND atlas_mappings.atlas_id IS NOT NULL AND steam_data.atlas_id = atlas_mappings.atlas_id)
@@ -467,6 +472,7 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
         const entries = [];
         const add = (source, assetType, url, preferredFilename, targetKind = "asset") => {
           const value = String(url || "").trim();
+          if (archiveSources && !archiveSources.includes(source)) return;
           if (withholdLc && (source === "lewdcorner" || isLcMediaUrl(value))) return;
           if (!isRemoteHttpUrl(value)) return;
           if (!includeVideos && isVideo(value)) return;
@@ -483,7 +489,8 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
 
         const steamId = row.steam_id || resolveSteamAppId(row, parseExternalIds(row.external_ids));
         // No steam id -> no network round-trip to the Steam store API at all.
-        const steamAssets = steamId ? await fetchSteamStoreAssetUrls(steamId) : {};
+        const steamAssets = steamId && (!archiveSources || archiveSources.includes("steam"))
+          ? await fetchSteamStoreAssetUrls(steamId) : {};
         const rowSteamHeader = isResolvedSteamAssetUrl(row.steam_header) ? row.steam_header : "";
         const rowSteamHero = isResolvedSteamAssetUrl(row.steam_hero) ? row.steam_hero : "";
         const rowSteamCover = isResolvedSteamAssetUrl(row.steam_cover) ? row.steam_cover : "";
@@ -494,6 +501,13 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
         add("steam", "steam_hero", rowSteamHero || steamAssets.hero || steamCdnAsset(steamId, "library_hero.jpg"), "steam_hero");
         add("steam", "steam_cover", steamCoverUrl || steamCdnAsset(steamId, "library_600x900.jpg"), "steam_cover");
         add("steam", "steam_logo", pickSteamLogoUrl(steamLogoUrl, steamAssets.logo, steamId), "steam_logo");
+
+        // Archive previews are gathered separately from the all-source gallery
+        // query, which also covers GOG and manually linked titles.
+        if (archiveSources) {
+          resolve(dedupeAssetEntries(entries));
+          return;
+        }
 
         parseAssetList(row.atlas_legacy_previews).forEach((url, index) =>
           add("atlas", "atlas_preview", url, `atlas_preview_${String(index + 1).padStart(3, "0")}`, "preview"));
@@ -759,8 +773,10 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
          SELECT 'f95' AS source, f95_zone_screens.screen_url AS url, 1 AS sort_order, NULL AS steam_ref
         FROM f95_zone_screens
         JOIN f95_zone_data ON f95_zone_screens.f95_id = f95_zone_data.f95_id
-        JOIN atlas_mappings ON f95_zone_data.atlas_id = atlas_mappings.atlas_id
-        WHERE atlas_mappings.record_id = ?
+        JOIN games ON games.record_id = ?
+        LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
+        WHERE f95_zone_data.atlas_id = atlas_mappings.atlas_id
+           ${options.allSourceEntries === true ? "OR f95_zone_data.f95_id IN (SELECT f95_id FROM f95_zone_mappings WHERE record_id = games.record_id)" : ""}
         UNION
          SELECT 'lewdcorner' AS source, NULL AS url, 1 AS sort_order, NULL AS steam_ref
         FROM lewdcorner_mappings
@@ -839,7 +855,9 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
         `SELECT f95_zone_data.screens AS f95_screens, lewdcorner_data.screens AS lewdcorner_screens
          FROM games
          LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
-         LEFT JOIN f95_zone_data ON f95_zone_data.atlas_id = atlas_mappings.atlas_id
+         LEFT JOIN f95_zone_data ON ${options.allSourceEntries === true
+           ? "f95_zone_data.f95_id = COALESCE((SELECT f95_id FROM f95_zone_mappings WHERE record_id = games.record_id LIMIT 1), (SELECT f95_id FROM f95_zone_data f95 WHERE f95.atlas_id = atlas_mappings.atlas_id LIMIT 1))"
+           : "f95_zone_data.atlas_id = atlas_mappings.atlas_id"}
          LEFT JOIN lewdcorner_mappings ON games.record_id = lewdcorner_mappings.record_id
          LEFT JOIN lewdcorner_data ON lewdcorner_data.lc_id = lewdcorner_mappings.lc_id
            OR (lewdcorner_mappings.lc_id IS NULL AND lewdcorner_data.atlas_id = atlas_mappings.atlas_id)
@@ -863,6 +881,10 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
           // screenshots from lower-priority sources.
           const trailerUrls = new Set(previewEntries.filter((entry) => isPreviewVideo(entry.url)).map((entry) => entry.url));
           const screenshots = [...previewEntries, ...legacyEntries].filter((entry) => !isPreviewVideo(entry.url));
+          if (options.allSourceEntries === true) {
+            resolve(screenshots);
+            return;
+          }
           const chosen = selectPreviewUrlsBySource(screenshots, options.sourceOrder);
           resolve([...trailerUrls, ...chosen]);
         },

@@ -15,6 +15,7 @@ const {
   downloadImages, withMediaAuthHeaders, buildBannerBaseName,
 } = require('../imageUtils')
 const { orderPreviewsBySource } = require('../db/mediaSources')
+const { archiveArtworkSources, archiveArtworkForDownload } = require('../db/artworkArchive')
 const { getSteamIDbyRecord } = require('../db/steam')
 const { fetchAndStoreSteamData } = require('../scanners/steamscanner')
 const { getGogIDbyRecord } = require('../db/gog')
@@ -545,6 +546,8 @@ module.exports = function registerMediaHandlers(ctx) {
   //             (false). Determined by the mediaStorageMode setting.
   const refreshOneGame = async (recordId, { mode = 'all', download = false, onProgress, blockedSources, onRateLimited } = {}) => {
     const missingOnly = mode === 'missing'
+    const archiveSources = download ? archiveArtworkSources(ctx.appConfig) : []
+    const activeBlockedSources = blockedSources || new Set()
 
     // 0) Resolve every source's id up front (cheap DB reads, run in parallel).
     //    A source with no id gets skipped entirely below — we never fetch its
@@ -612,7 +615,7 @@ module.exports = function registerMediaHandlers(ctx) {
       // In 'missing' mode, skip the download when the banner + previews are
       // already present on disk for this record.
       let doDownload = true
-      if (missingOnly) {
+      if (missingOnly && !archiveSources.length) {
         const hasBanner = await hasLocalBanner(recordId)
         const hasPreviews = await hasLocalPreviews(recordId)
         doDownload = !hasBanner || !hasPreviews
@@ -620,6 +623,16 @@ module.exports = function registerMediaHandlers(ctx) {
       if (doDownload) {
         const additionalAssets = (await getAllDownloadableAssetUrlsForRecord(recordId, { downloadVideos: false, sourceOrder }))
           .filter((asset) => asset.targetKind !== 'preview' && asset.url !== bannerUrl)
+        // Keep the preferred path as-is; selected providers only add assets.
+        if (archiveSources.length) {
+          const extras = await archiveArtworkForDownload({ recordId, dataDir, sources: archiveSources,
+            claimed: [bannerUrl, ...screenUrls.map(item => item.url), ...additionalAssets.map(item => item.url)],
+            coveredSources: additionalAssets.map(item => item.source), blockedSources: activeBlockedSources }).catch(err => {
+            console.warn('Optional artwork archive inventory failed:', err.message)
+            return []
+          })
+          additionalAssets.push(...extras)
+        }
         await downloadImages(
           recordId,
           atlasId || steamId || gogId || recordId,
@@ -639,7 +652,7 @@ module.exports = function registerMediaHandlers(ctx) {
             upsertMediaAsset,
             getMediaSourceCache,
             upsertMediaSourceCache,
-            blockedSources,
+            blockedSources: activeBlockedSources,
             onRateLimited,
           },
         )
@@ -651,7 +664,7 @@ module.exports = function registerMediaHandlers(ctx) {
     // network. Upstream steam_screens dedup prevents new dupes; this cleans up
     // ones already downloaded. Keeps the first file per hash.
     try {
-      await dedupeLocalPreviews(recordId, getAssetBasePath())
+      if (!archiveSources.length) await dedupeLocalPreviews(recordId, getAssetBasePath())
     } catch (e) {
       console.warn('local preview dedupe failed:', e.message)
     }
