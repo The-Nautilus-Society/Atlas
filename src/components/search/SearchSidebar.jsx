@@ -103,6 +103,8 @@ const SearchSidebar = ({
   isWishlistMode = false,
   userSavedFilters = [],
   onSavedFilterSaved,
+  onSortChange,
+  onSaveViewDefault,
   onSearchChange,
   onFilterChange,
   onResetFilters,
@@ -172,11 +174,12 @@ const SearchSidebar = ({
     onFilterChange?.({ ...selectedFilters, ...changes });
   };
 
+  const setSort = onSortChange ?? updateFilters;
   const handleSortClick = (value) => {
     if (selectedFilters.sort === value) {
-      updateFilters({ sortDirection: selectedFilters.sortDirection === "asc" ? "desc" : "asc" });
+      setSort({ sortDirection: selectedFilters.sortDirection === "asc" ? "desc" : "asc" });
     } else {
-      updateFilters({ sort: value, sortDirection: getDefaultSortDirectionForSort(value) });
+      setSort({ sort: value, sortDirection: getDefaultSortDirectionForSort(value) });
     }
   };
 
@@ -191,10 +194,10 @@ const SearchSidebar = ({
   const catalogSortDirection = catalogActiveSort && catalogActiveSort.asc === selectedFilters.browseSort ? "asc" : "desc";
   const handleCatalogSortClick = (opt) => {
     if (catalogActiveSort?.key === opt.key) {
-      updateFilters({ browseSort: catalogSortDirection === "asc" ? opt.desc : opt.asc });
+      setSort({ browseSort: catalogSortDirection === "asc" ? opt.desc : opt.asc });
     } else {
       // Title reads most naturally A→Z; everything else defaults newest-first.
-      updateFilters({ browseSort: opt.key === "title" ? opt.asc : opt.desc });
+      setSort({ browseSort: opt.key === "title" ? opt.asc : opt.desc });
     }
   };
 
@@ -498,6 +501,16 @@ const SearchSidebar = ({
       <div className="h-[calc(100%-52px)] overflow-y-auto -webkit-app-region-no-drag">
         {showSavedView ? (
           <div className="p-1">
+            {onSaveViewDefault && <div className="p-2 border-b border-border">
+              <div className="text-sm text-text">{isCatalogMode ? "Browse" : isWishlistMode ? "Wishlist" : "Library"} default</div>
+              <p className="text-xs text-muted mb-2">The default remembers changes to sorting. Other filters are saved only when you choose to save them.</p>
+              <div className="flex gap-2 flex-wrap">
+                <button type="button" className="px-2 py-1 rounded text-xs bg-tertiary hover:bg-highlight"
+                  onClick={() => { onResetFilters?.(); setShowSavedView(false); }}>Load default</button>
+                <button type="button" className="px-2 py-1 rounded text-xs bg-tertiary hover:bg-highlight"
+                  onClick={() => { if (onSaveViewDefault(null)) setShowSavedView(false); }}>Clear default criteria</button>
+              </div>
+            </div>}
             <SavedFiltersPanel
               userSavedFilters={userSavedFilters}
               activeSavedFilterId={activeSavedFilterId}
@@ -1151,6 +1164,11 @@ const SearchSidebar = ({
           />
           {saveError && <div className="text-xs text-danger mt-2">{saveError}</div>}
           <div className="flex justify-end gap-2 mt-4">
+            {onSaveViewDefault && <button type="button" disabled={saveBusy}
+              className="px-3 py-1.5 rounded text-sm bg-tertiary hover:bg-highlight disabled:opacity-50"
+              onClick={() => {
+                if (onSaveViewDefault({ ...selectedFilters, text: debouncedSearchText })) closeSaveForm();
+              }}>Save as default</button>}
             <button onClick={closeSaveForm} disabled={saveBusy} className="px-3 py-1.5 rounded text-sm bg-tertiary hover:bg-highlight disabled:opacity-50">Cancel</button>
             {saveError === "A saved filter with this name already exists." && (
               <button onClick={() => handleSaveCurrentFilter({ overwrite: true })} disabled={saveBusy} className="px-3 py-1.5 rounded text-sm bg-tertiary hover:bg-highlight disabled:opacity-50">Overwrite</button>
