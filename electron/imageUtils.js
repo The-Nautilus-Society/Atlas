@@ -207,11 +207,17 @@ async function conditionalFetchImage(url, { cache, extraHeaders } = {}) {
   };
 }
 
-// Decide how to get the source bytes onto disk as `destPath`. If the source is
-// already webp/avif and no wider than targetWidth, we write the original bytes
-// unchanged (no re-encode). Otherwise we resize (and, for already-webp sources,
-// re-encode near-losslessly to avoid a visible second-generation quality hit).
-async function encodeToWebp(imageBytes, destPath, targetWidth) {
+// Prefer a correctly named derivative, but read existing .webp cache entries
+// (including old AVIF passthrough files) without rewriting the user's cache.
+function findStillImage(basePath) {
+  const avifPath = `${basePath}.avif`;
+  const webpPath = `${basePath}.webp`;
+  return fs.existsSync(avifPath) ? avifPath : fs.existsSync(webpPath) ? webpPath : null;
+}
+
+// Writes one or more still sizes from the same source. Use detected bytes,
+// not the source URL extension, to choose the name for the unchanged original.
+async function writeStillImages(imageBytes, targets) {
   let format = null;
   let width = null;
   try {
@@ -222,74 +228,24 @@ async function encodeToWebp(imageBytes, destPath, targetWidth) {
     /* fall through to a normal encode if metadata can't be read */
   }
 
-  const alreadyCompressed = ALREADY_COMPRESSED_FORMATS.has(format);
-  const withinTarget = width != null && width <= targetWidth;
-
-  // Best case: already an efficiently-compressed format at an acceptable size,
-  // so persist the bytes verbatim. Note the on-disk name still ends in .webp
-  // for avif sources, but the bytes are the original avif; sharp/renderer read
-  // by content, not extension, so this is safe and avoids a needless transcode.
-  if (alreadyCompressed && withinTarget) {
-    await fs.promises.writeFile(destPath, imageBytes);
-    return { reencoded: false };
-  }
-
-  const pipeline = sharp(imageBytes).resize({ width: targetWidth, withoutEnlargement: true });
-  if (format === "webp") {
-    // webp -> webp: near-lossless keeps the recompression from stacking loss.
-    await pipeline.webp({ nearLossless: true, quality: 90 }).toFile(destPath);
-  } else {
-    await pipeline.webp({ quality: 90 }).toFile(destPath);
-  }
-  return { reencoded: true };
-}
-
-// Encode the SAME source into multiple sizes while decoding it only once.
-// `targets` is an array of { destPath, targetWidth, skip }. Sharp lets us reuse
-// one decoded instance for many .resize().toFile() calls (via .clone()), so a
-// banner's _mc (1260) and _sc (600) no longer pay for two full decodes.
-// `skip:true` targets are left untouched (already-on-disk case). Falls back to
-// per-size encodeToWebp when the shared decode can't read the image.
-async function encodeToWebpSizes(imageBytes, targets, sharedMeta = null) {
-  const pending = targets.filter((t) => t && !t.skip);
-  if (pending.length === 0) return;
-
-  let format = null;
-  let width = null;
-  try {
-    const meta = sharedMeta || (await getImageMetadata(imageBytes));
-    format = compressedFormatOf(meta);
-    width = Number(meta?.width) || null;
-  } catch {
-    /* fall through */
-  }
-  const alreadyCompressed = ALREADY_COMPRESSED_FORMATS.has(format);
-
-  // One decoded pipeline, cloned per output size.
-  let base;
-  try {
-    base = sharp(imageBytes);
-  } catch (err) {
-    // Decode failed up front — fall back to independent encodes so each target
-    // gets its own error handling.
-    for (const t of pending) await encodeToWebp(imageBytes, t.destPath, t.targetWidth);
-    return;
-  }
-
-  for (const t of pending) {
-    // Verbatim fast path per-size: already-compressed source within this
-    // target's width doesn't need a re-encode.
-    if (alreadyCompressed && width != null && width <= t.targetWidth) {
-      await fs.promises.writeFile(t.destPath, imageBytes);
+  const outputs = [];
+  const source = sharp(imageBytes);
+  for (const { basePath, targetWidth, existingPath } of targets) {
+    if (existingPath) {
+      outputs.push(existingPath);
       continue;
     }
-    const clone = base.clone().resize({ width: t.targetWidth, withoutEnlargement: true });
-    if (format === "webp") {
-      await clone.webp({ nearLossless: true, quality: 90 }).toFile(t.destPath);
+    const passthrough = ALREADY_COMPRESSED_FORMATS.has(format) && width != null && width <= targetWidth;
+    const filePath = `${basePath}.${passthrough ? format : "webp"}`;
+    if (passthrough) {
+      await fs.promises.writeFile(filePath, imageBytes);
     } else {
-      await clone.webp({ quality: 90 }).toFile(t.destPath);
+      const clone = source.clone().resize({ width: targetWidth, withoutEnlargement: true });
+      await clone.webp(format === "webp" ? { nearLossless: true, quality: 90 } : { quality: 90 }).toFile(filePath);
     }
+    outputs.push(filePath);
   }
+  return outputs;
 }
 
 
@@ -458,8 +414,9 @@ async function downloadImages(
       // whether the source changed; a 304 lets us skip the whole asset. If a
       // derivative is missing we must fetch bytes regardless, so we don't send
       // validators in that case (they could yield a bodyless 304).
-      const bannerDerivativesPresent =
-        fs.existsSync(`${imagePath}_mc.webp`) && fs.existsSync(`${imagePath}_sc.webp`);
+      const existingHighRes = findStillImage(`${imagePath}_mc`);
+      const existingLowRes = findStillImage(`${imagePath}_sc`);
+      const bannerDerivativesPresent = existingHighRes && existingLowRes;
       let imageBytes;
       let downloaded = false;
       let bannerNotModified = false;
@@ -561,30 +518,28 @@ async function downloadImages(
         }
       }
 
-      const highResPath = `${imagePath}_mc.webp`;
-      const highResExisted = fs.existsSync(highResPath);
-      const lowResPath = `${imagePath}_sc.webp`;
-      const lowResExisted = fs.existsSync(lowResPath);
-      if (!highResExisted || !lowResExisted) {
+      let highResPath = existingHighRes;
+      let lowResPath = existingLowRes;
+      if (!bannerDerivativesPresent) {
         await loadImageBytes();
-        // Decode the source once, emit both banner sizes from it.
-        await encodeToWebpSizes(imageBytes, [
-          { destPath: highResPath, targetWidth: 1260, skip: highResExisted },
-          { destPath: lowResPath, targetWidth: 600, skip: lowResExisted },
+        [highResPath, lowResPath] = await writeStillImages(imageBytes, [
+          { basePath: `${imagePath}_mc`, targetWidth: 1260, existingPath: existingHighRes },
+          { basePath: `${imagePath}_sc`, targetWidth: 600, existingPath: existingLowRes },
         ]);
       }
-      await verifyTrackedFile(highResPath, highResExisted);
-      await updateBanners(recordId, `${relativePath}_mc.webp`, "small", bannerUrl);
+      const highResRelative = `${relativePath}_mc${path.extname(highResPath)}`;
+      const lowResRelative = `${relativePath}_sc${path.extname(lowResPath)}`;
+      await verifyTrackedFile(highResPath, !!existingHighRes);
+      await updateBanners(recordId, highResRelative, "small", bannerUrl);
       result.bannerRowsWritten++;
-      result.localBannerPath = `${relativePath}_mc.webp`;
+      result.localBannerPath = highResRelative;
       result.downloaded++;
       imageProgress++;
       reportProgress();
 
-      await verifyTrackedFile(lowResPath, lowResExisted);
-      await updateBanners(recordId, `${relativePath}_sc.webp`, "large", bannerUrl);
+      await verifyTrackedFile(lowResPath, !!existingLowRes);
+      await updateBanners(recordId, lowResRelative, "large", bannerUrl);
       result.bannerRowsWritten++;
-      if (!result.localBannerPath) result.localBannerPath = `${relativePath}_sc.webp`;
       result.downloaded++;
       imageProgress++;
       reportProgress();
@@ -665,13 +620,13 @@ async function downloadImages(
 
       // Only send validators when the plain preview derivative already exists;
       // a missing derivative must fetch bytes unconditionally.
-      const previewDerivativePresent = fs.existsSync(`${imagePath}_pr.webp`);
+      const existingPreview = findStillImage(`${imagePath}_pr`);
       let imageBytes;
       let downloaded = false;
       let previewNotModified = false;
       const loadImageBytes = async () => {
         if (!imageBytes && !previewNotModified) {
-          const cache = (getMediaSourceCache && previewDerivativePresent)
+          const cache = (getMediaSourceCache && existingPreview)
             ? await getMediaSourceCache(recordId, url)
             : null;
           const res = await conditionalFetchImage(url, {
@@ -762,17 +717,17 @@ async function downloadImages(
         }
       }
 
-      const targetPath = `${imagePath}_pr.webp`;
-      const targetExisted = fs.existsSync(targetPath);
-      if (!targetExisted) {
+      let targetPath = existingPreview;
+      if (!targetPath) {
         await loadImageBytes();
-        await encodeToWebp(imageBytes, targetPath, 1260);
+        [targetPath] = await writeStillImages(imageBytes, [{ basePath: `${imagePath}_pr`, targetWidth: 1260 }]);
       }
-      await verifyTrackedFile(targetPath, targetExisted);
+      await verifyTrackedFile(targetPath, !!existingPreview);
       if (!animatedPreviewSaved) {
-        await updatePreviews(recordId, `${relativePath}_pr.webp`, url);
+        const previewRelative = `${relativePath}_pr${path.extname(targetPath)}`;
+        await updatePreviews(recordId, previewRelative, url);
         result.previewRowsWritten++;
-        result.localPreviewPaths.push(`${relativePath}_pr.webp`);
+        result.localPreviewPaths.push(previewRelative);
         result.downloaded++;
       }
       imageProgress++;
@@ -844,9 +799,8 @@ async function downloadImages(
         }
         await verifyTrackedFile(localPath, existedBefore);
       } else if (!isVideo) {
-        localPath = `${imagePath}.webp`;
-        relativeAssetPath = `${relativePath}.webp`;
-        const existedBefore = fs.existsSync(localPath);
+        localPath = findStillImage(imagePath);
+        const existedBefore = !!localPath;
         if (!existedBefore) {
           // Derivative is absent, so fetch unconditionally (no validators) and
           // record fresh validators for next time.
@@ -857,7 +811,9 @@ async function downloadImages(
             markSourceRateLimited(assetSource, res.retryAfterMs);
             throw new RateLimitError(assetSource, res.retryAfterMs);
           }
-          await encodeToWebp(Buffer.from(res.bytes), localPath, getMediaAssetMaxWidth(asset.assetType));
+          [localPath] = await writeStillImages(Buffer.from(res.bytes), [
+            { basePath: imagePath, targetWidth: getMediaAssetMaxWidth(asset.assetType) },
+          ]);
           if (upsertMediaSourceCache && res.validators) {
             await upsertMediaSourceCache({
               recordId,
@@ -869,6 +825,7 @@ async function downloadImages(
             });
           }
         }
+        relativeAssetPath = `${relativePath}${path.extname(localPath)}`;
         await verifyTrackedFile(localPath, existedBefore);
         try {
           const metadata = await sharp(localPath).metadata();
@@ -950,4 +907,4 @@ module.exports = {
   getMediaAssetMaxWidth,
 }
 
-module.exports.__testables = { encodeToWebp, encodeToWebpSizes }
+module.exports.__testables = { writeStillImages }
