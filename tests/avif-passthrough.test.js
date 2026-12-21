@@ -54,36 +54,43 @@ describe('AVIF sources are stored verbatim with a matching suffix (#244)', () =>
   })
 
   it('records the actual paths of downloaded banners, previews and additional assets', async () => {
-    const bytes = await image('avif', 900)
-    const get = vi.spyOn(axios, 'get').mockResolvedValue({ status: 200, data: bytes, headers: {} })
+    const bytes = await image('avif', 1800)
+    const jpeg = await image('jpeg', 1800)
+    const webp = await image('webp', 1800)
+    const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
+      status: 200,
+      data: url.endsWith('/preview.png') ? jpeg : url.endsWith('/asset.jpeg') ? webp : bytes,
+      headers: {},
+    }))
     const banner = vi.fn()
     const preview = vi.fn()
     const asset = vi.fn()
     const download = () => downloadImages(
       1, 1, () => {}, true, true, 'Unlimited', false, dir,
-      async () => 'https://example.test/banner.png',
-      async () => ['https://example.test/preview.jpg'],
+      async () => 'https://attachments.f95zone.to/banner.jpg',
+      async () => ['https://attachments.f95zone.to/preview.png'],
       banner, preview, {
         source: 'f95',
-        additionalAssets: [{ source: 'f95', assetType: 'media_asset', url: 'https://example.test/asset.jpeg' }],
+        additionalAssets: [{ source: 'f95', assetType: 'media_asset', url: 'https://attachments.f95zone.to/asset.jpeg' }],
         upsertMediaAsset: asset,
       },
     )
     try {
       const result = await download()
       expect(result.success).toBe(true)
-      expect(banner.mock.calls.map(([, relative]) => path.extname(relative))).toEqual(['.avif', '.webp'])
-      expect(path.extname(preview.mock.calls[0][1])).toBe('.avif')
-      expect(path.extname(asset.mock.calls[0][0].path)).toBe('.avif')
-      for (const relative of [result.localBannerPath, ...result.localPreviewPaths, ...result.localMediaAssetPaths]) {
-        expect(fs.readFileSync(path.join(dir, 'images', '1', path.basename(relative))).equals(bytes)).toBe(true)
-      }
+      expect(banner.mock.calls.map(([, relative]) => path.extname(relative))).toEqual(['.avif', '.avif'])
+      expect(path.extname(preview.mock.calls[0][1])).toBe('.jpg')
+      expect(path.extname(asset.mock.calls[0][0].path)).toBe('.webp')
+      const stored = (relative) => fs.readFileSync(path.join(dir, 'images', '1', path.basename(relative)))
+      for (const [, relative] of banner.mock.calls) expect(stored(relative).equals(bytes)).toBe(true)
+      expect(stored(result.localPreviewPaths[0]).equals(jpeg)).toBe(true)
+      expect(stored(result.localMediaAssetPaths[0]).equals(webp)).toBe(true)
       expect(get).toHaveBeenCalledTimes(3)
 
       // Existing derivatives should not be downloaded again. Also exercise a
-      // legacy .webp-named AVIF, which must remain readable without migration.
+      // legacy .webp-named file, which must remain readable without migration.
       const originalPreview = path.join(dir, 'images', '1', path.basename(result.localPreviewPaths[0]))
-      fs.renameSync(originalPreview, originalPreview.replace(/\.avif$/, '.webp'))
+      fs.renameSync(originalPreview, originalPreview.replace(/\.jpg$/, '.webp'))
       get.mockClear()
       const cached = await download()
       expect(cached.filesExisting).toBe(4)
