@@ -360,17 +360,56 @@ export const normalizeFilterState = (filters = {}) => {
   return merged
 }
 
-// Browse opens unfiltered so it never starts narrowed to "your library", but
-// the search box is what the user is looking for, not a filter: dropping it on
-// the way into Browse (while Library kept it on the way back) was #196.
-export const browseEntryFilters = (current = {}) =>
+const viewDefaultKey = (mode) => `atlas.defaultFilter.${mode}`
+
+// Defaults are local to this profile and view, separate from the named filters.
+const readStoredViewDefault = (mode, storage) => {
+  try {
+    return JSON.parse((storage ?? globalThis.localStorage)?.getItem(viewDefaultKey(mode))) ?? {}
+  } catch {
+    return {}
+  }
+}
+
+export const loadViewDefault = (mode, storage) => {
+  const { filters, sorting } = readStoredViewDefault(mode, storage)
+  return normalizeFilterState({ ...defaultFilters, ...filters, ...sorting })
+}
+
+const writeViewDefault = (mode, value, storage) => {
+  try {
+    const target = storage ?? globalThis.localStorage
+    if (!target) return false
+    target.setItem(viewDefaultKey(mode), JSON.stringify(value))
+    return true
+  } catch {
+    return false
+  }
+}
+
+const defaultSorting = (mode, filters) => mode === 'catalog'
+  ? { browseSort: filters.browseSort }
+  : { sort: filters.sort, sortDirection: filters.sortDirection }
+
+// Persist only deliberate sort clicks on the default, not preset application,
+// reset, or ordinary edits to the active search.
+export const rememberDefaultSort = (mode, activeSavedFilterId, filters, storage) => {
+  if (activeSavedFilterId) return true
+  const { filters: saved } = readStoredViewDefault(mode, storage)
+  return writeViewDefault(mode, { filters: saved, sorting: defaultSorting(mode, filters) }, storage)
+}
+
+// Saving snapshots the current criteria; clearing leaves the remembered sort.
+export const saveViewDefault = (mode, filters, storage) => filters
+  ? writeViewDefault(mode, { filters: normalizeFilterState(filters) }, storage)
+  : writeViewDefault(mode, { sorting: defaultSorting(mode, loadViewDefault(mode, storage)) }, storage)
+
+// An explicit Browse default supplies the criteria, but a live search still
+// follows the user from the previous view (#196).
+export const browseEntryFilters = (current = {}, defaults = defaultFilters) =>
   normalizeFilterState({
-    ...defaultFilters,
-    includeUninstalled: true,
-    installState: 'all',
-    text: current?.text || '',
-    type: current?.type ?? defaultFilters.type,
-    searchFields: Array.isArray(current?.searchFields) ? current.searchFields : defaultFilters.searchFields,
+    ...defaults,
+    ...(current?.text ? { text: current.text, type: current.type, searchFields: current.searchFields } : {}),
   })
 
 const parseMetric = (value) => {
@@ -1352,7 +1391,7 @@ export const builtInSavedFilters = [
 // `filterOptions` carries lookups that can't live on the game rows themselves —
 // currently just collectionIdsByRecord (see filterGamesWithState).
 export function useFilters(games, includeUninstalledRef, fetchGames, setSelectedGame, filterOptions = {}) {
-  const [activeFilters, setActiveFilters] = useState(() => normalizeFilterState(defaultFilters))
+  const [activeFilters, setActiveFilters] = useState(() => loadViewDefault('local'))
 
   const handleFilterChange = useCallback(
     (filters) => {
@@ -1384,25 +1423,6 @@ export function useFilters(games, includeUninstalledRef, fetchGames, setSelected
     [activeFilters, includeUninstalledRef, fetchGames, setSelectedGame]
   )
 
-  const handleResetFilters = useCallback(() => {
-    const nextFilters = normalizeFilterState(defaultFilters)
-    const nextIncludeUninstalled =
-      nextFilters.includeUninstalled === true ||
-      ['all', 'uninstalled'].includes(nextFilters.installState)
-    const prev = includeUninstalledRef.current
-    includeUninstalledRef.current = nextIncludeUninstalled
-    setActiveFilters(nextFilters)
-    if (prev !== nextIncludeUninstalled) {
-      fetchGames(nextIncludeUninstalled).then(() => {
-        if (!nextIncludeUninstalled) {
-          setSelectedGame((current) =>
-            current?.hasInstalledVersion === false ? null : current
-          )
-        }
-      })
-    }
-  }, [includeUninstalledRef, fetchGames, setSelectedGame])
-
   const collectionIdsByRecord = filterOptions?.collectionIdsByRecord
   const filteredGames = useMemo(() => {
     return filterGamesWithState(games, activeFilters, { collectionIdsByRecord })
@@ -1418,7 +1438,6 @@ export function useFilters(games, includeUninstalledRef, fetchGames, setSelected
     activeFilters,
     setActiveFilters,
     handleFilterChange,
-    handleResetFilters,
     filteredGames,
     installedGameCount,
     uninstalledGameCount,
