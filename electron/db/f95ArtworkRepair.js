@@ -247,7 +247,11 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
   const report = { checked: 0, avif: 0, candidates: 0, titles: titles.length, refreshed: 0,
     replaced: 0, kept: 0, added: 0, cleanup: 0, limited: false, blocked: false }
   const seen = new Set()
-  for (const row of rows) {
+  const scanProgress = (processed) => onProgress({ phase: 'scan', processed, total: rows.length })
+  scanProgress(0)
+  for (const [i, row] of rows.entries()) {
+    // Count examined rows (including skipped duplicates) and batch IPC updates.
+    if (i && i % 25 === 0) scanProgress(i)
     const url = f95Url(row.url)
     const title = byTitle.get(row.record_id)
     if (!url || !title) continue
@@ -264,13 +268,14 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     title.assets.push({ row, local, url })
     report.candidates++
   }
+  scanProgress(rows.length)
   if (!repair) return report
 
   let processed = 0
   const refreshedThreads = new Map()
   for (const [recordId, { threadId, assets, known }] of byTitle) {
     if (report.limited || report.blocked) break
-    onProgress({ processed, total: report.titles })
+    onProgress({ phase: 'refresh', processed, total: report.titles })
     let urls
     try {
       if (/^\d+$/.test(String(threadId))) {
@@ -293,9 +298,10 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
       if (!byUrl.has(asset.url)) byUrl.set(asset.url, [])
       byUrl.get(asset.url).push(asset)
     }
-    for (const url of urls || []) {
+    const pending = [...(urls || [])].filter(url => f95Url(url) && (!known.has(url) || byUrl.has(url)))
+    for (const [i, url] of pending.entries()) {
       if (report.limited) break
-      if (!f95Url(url) || (known.has(url) && !byUrl.has(url))) continue
+      onProgress({ phase: 'refresh', processed, total: report.titles, image: i + 1, imagesTotal: pending.length })
       const matches = byUrl.get(url) || []
       let bytes, meta, ext
       try {
@@ -331,7 +337,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     if (changed) onChanged(recordId)
     processed++
   }
-  onProgress({ processed, total: report.titles })
+  onProgress({ phase: 'refresh', processed, total: report.titles })
   report.kept = report.candidates - report.replaced
   return report
 }
