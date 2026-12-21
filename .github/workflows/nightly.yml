@@ -42,6 +42,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -73,12 +75,14 @@ jobs:
             echo "Release $tag already exists; reusing it."
             exit 0
           fi
+          gh release list --limit 100 --json tagName,isDraft,isPrerelease > "$RUNNER_TEMP/atlas-releases.json"
+          node scripts/nightly-release-notes.js "$tag" "$RUNNER_TEMP/atlas-releases.json" > "$RUNNER_TEMP/atlas-release-notes.md"
           gh release create "$tag" \
             --draft \
             --prerelease \
             --target "${{ github.sha }}" \
             --title "Atlas ${{ steps.version.outputs.version }}" \
-            --notes "Automated nightly build from ${{ github.sha }}."
+            --notes-file "$RUNNER_TEMP/atlas-release-notes.md"
 
   build-and-prerelease:
     needs: prepare

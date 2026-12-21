@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Updates (#34)** The version opens the in-app changelog, right-click checks for updates, and middle-click opens the installed release. The header update box offers an Update button and What’s New since the installed build.
+
 - **Filters (#92)** Library, Browse, Wishlist, and Favorites remember their default sort and direction. Save tags and other criteria as the view default without changing saved presets.
 
 - **Importer (#207)** The Scan Scheme list has a JDownloader 2 preset for F95 package names such as `Completed - Title [v1.0] [Creator]`.
