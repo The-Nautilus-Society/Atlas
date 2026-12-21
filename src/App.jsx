@@ -8,6 +8,8 @@ import AboutModal from './components/ui/AboutModal.jsx'
 import WelcomeTour from './components/ui/WelcomeTour.jsx'
 import WelcomePage, { WELCOME_SEEN_KEY } from './components/ui/WelcomePage.jsx'
 import ReleaseNotesModal from './components/ui/ReleaseNotesModal.jsx'
+import AppChangelog from './components/ui/AppChangelog.jsx'
+import AppUpdateControls from './components/ui/AppUpdateControls.jsx'
 import {
   getReleaseNotes, markSeenVersion, readSeenVersion, shouldShowReleaseNotes,
 } from './utils/releaseNotes.js'
@@ -23,7 +25,6 @@ import { useCollections, UNCATEGORIZED_ID } from './hooks/useCollections.js'
 import { useEscapeKey } from './hooks/useEscapeKey.js'
 import { retainImage } from './utils/imageRetention.js'
 import { toMediaSrc } from './utils/mediaSrc.js'
-import { releaseUrlFor } from './utils/releaseUrl.js'
 import SearchBox from './components/search/SearchBox.jsx'
 import SearchSidebar from './components/search/SearchSidebar.jsx'
 import GameDetailPage from './components/detail/GameDetailPage.jsx'
@@ -107,25 +108,6 @@ const sanitizeProgressState = (progress = {}) => ({
   ...progress,
   text: sanitizePercentText(progress.text),
 })
-
-const sanitizeFooterToastText = (value, source) => {
-  const raw = String(value || '')
-  const formatted = sanitizePercentText(raw)
-  if (formatted !== raw) {
-    try {
-      if (globalThis.localStorage?.getItem('atlasDebugFooterToastPercent') === 'true') {
-        console.debug('footer-toast percent formatted', {
-          source,
-          raw,
-          formatted,
-        })
-      }
-    } catch {
-      // Debug logging is best-effort only.
-    }
-  }
-  return formatted
-}
 
 export class AppErrorBoundary extends Component {
   constructor(props) {
@@ -651,77 +633,19 @@ const App = () => {
     (libraryView === 'collections' || (activeFilters?.collectionIds?.length || 0) > 0)
 
   const toast = useToast()
-  const {
-    appUpdateNotice, setAppUpdateNotice, appUpdateActionBusy,
-    handleUpdateStatus, handleAppUpdateAction,
-  } = useAppUpdate(setDbUpdateStatus)
-  const appUpdateNoticeText =
-    sanitizeFooterToastText(
-      appUpdateNotice.status === 'downloading' &&
-      appUpdateNotice.percent !== undefined &&
-      appUpdateNotice.percent !== null
-        ? `Downloading Atlas update: ${formatPercent(appUpdateNotice.percent)}`
-        : appUpdateNotice.text,
-      'app-update-message',
-    )
-  const appUpdateActionLabel = sanitizeFooterToastText((() => {
-    if (appUpdateNotice.status === 'installing') return 'Installing update...'
-    if (appUpdateNotice.status === 'downloaded') return 'Install and restart'
-    if (appUpdateNotice.status === 'downloading') return 'Downloading...'
-    if (appUpdateNotice.status === 'checking') return 'Checking...'
-    if (['error', 'package_not_ready', 'not-available'].includes(appUpdateNotice.status)) {
-      return 'Check for updates'
-    }
-    return 'Download and install'
-  })(), 'app-update-action')
-  const isAppUpdateActionDisabled =
-    (appUpdateActionBusy && appUpdateNotice.status !== 'downloaded') ||
-    ['downloading', 'checking', 'installing'].includes(appUpdateNotice.status)
-
-  // Bridge the app-update notice into the toast system (replaces the old
-  // full-width bottom bar). One toast, updated in place by id as the update
-  // transitions checking -> downloading -> downloaded -> installing. It stays
-  // sticky (no auto-dismiss) because it carries the install/restart action;
-  // dismissing hides it and syncs the underlying notice state.
-  useEffect(() => {
-    if (!appUpdateNotice.visible) {
-      toast.dismiss('app-update')
-      return
-    }
-    const variant =
-      ['error', 'package_not_ready'].includes(appUpdateNotice.status) ? 'error'
-        : appUpdateNotice.status === 'not-available' ? 'success'
-        : appUpdateNotice.status === 'downloaded' ? 'success'
-        : 'info'
-    // Show the action button only for states where it does something useful.
-    const actionableStatuses = ['available', 'downloaded', 'error', 'package_not_ready', 'not-available']
-    const showAction = actionableStatuses.includes(appUpdateNotice.status)
-    toast.notify({
-      id: 'app-update',
-      variant,
-      title: 'Atlas Update',
-      message: appUpdateNoticeText,
-      progress: appUpdateNotice.status === 'downloading' && appUpdateNotice.percent != null
-        ? Number(appUpdateNotice.percent)
-        : null,
-      action: showAction ? {
-        label: appUpdateActionLabel,
-        onClick: handleAppUpdateAction,
-        busy: isAppUpdateActionDisabled,
-        disabled: isAppUpdateActionDisabled,
-      } : null,
-      dismissible: true,
-      // When the user closes the toast, hide the underlying notice too so the
-      // effect doesn't immediately recreate it.
-      onDismiss: () => setAppUpdateNotice((n) => ({ ...n, visible: false })),
-      // Transient informational states auto-dismiss; actionable/progress ones stay.
-      duration: ['not-available'].includes(appUpdateNotice.status) ? 8000 : 0,
-    })
-  }, [
-    appUpdateNotice.visible, appUpdateNotice.status, appUpdateNotice.percent,
-    appUpdateNoticeText, appUpdateActionLabel, isAppUpdateActionDisabled,
-    handleAppUpdateAction, toast,
-  ])
+  const { appUpdateNotice, appUpdateActionBusy, checkAppUpdate, handleUpdateStatus, handleAppUpdateAction } = useAppUpdate(setDbUpdateStatus)
+  const [changelogView, setChangelogView] = useState(null)
+  const updateControls = (
+    <AppUpdateControls
+      version={version}
+      notice={appUpdateNotice}
+      busy={appUpdateActionBusy}
+      onChangelog={() => setChangelogView({})}
+      onWhatsNew={(target) => setChangelogView({ target })}
+      onCheck={checkAppUpdate}
+      onUpdate={handleAppUpdateAction}
+    />
+  )
 
   // Show a dismissible warning toast when an image source gets rate-limited
   // during import/refresh. Downloads from that source pause for the rest of the
@@ -1632,15 +1556,11 @@ const App = () => {
       return
     }
     if (choice === 'client') {
-      // Straight into the existing footer-toast flow rather than a new dialog.
-      // handleAppUpdateAction already owns every branch of this — checking,
-      // downloading, "package not ready", the install-and-restart step — and a
-      // second entry point would be a second copy of that state machine.
-      handleAppUpdateAction()
+      checkAppUpdate()
       return
     }
     if (choice === 'games') setUpdateAllOpen(true)
-  }, [handleAppUpdateAction])
+  }, [checkAppUpdate])
 
   const confirmLibraryRefresh = useCallback(async (mode) => {
     if (refreshLibraryBusy) return
@@ -2554,14 +2474,7 @@ const App = () => {
                     onOpenDownloads={openDownloads}
                     downloadsActive={libraryView === 'downloads'}
                   />
-                  <button
-                    type="button"
-                    onClick={() => window.electronAPI?.openExternalUrl?.(releaseUrlFor(version))}
-                    title="Go to Release Page"
-                    className="text-text text-xs whitespace-nowrap hover:text-accent hover:underline transition-colors cursor-pointer bg-transparent border-none p-0"
-                  >
-                    Version: {version} <span style={{ color: 'Goldenrod' }}>β</span>
-                  </button>
+                  {updateControls}
                 </div>
               </>
             ) : (
@@ -2614,14 +2527,7 @@ const App = () => {
                   <path d="M11 10.75C11 10.336 11.336 10 11.75 10L12.25 10C12.664 10 13 10.336 13 10.75L13 16.25C13 16.664 12.664 17 12.25 17L11.75 17C11.336 17 11 16.664 11 16.25L11 10.75Z" />
                 </svg>
               </button>
-              <button
-                type="button"
-                onClick={() => window.electronAPI?.openExternalUrl?.(releaseUrlFor(version))}
-                title="Go to Release Page"
-                className="text-text text-xs mr-4 hover:text-accent hover:underline transition-colors cursor-pointer bg-transparent border-none p-0"
-              >
-                Version: {version} <span style={{ color: 'Goldenrod' }}>β</span>
-              </button>
+              {updateControls}
             </div>
           )}
         </div>
@@ -3239,10 +3145,6 @@ const App = () => {
         </div>
       )}
 
-      {/* App-update notice is now shown via the toast system (see the
-          appUpdateNotice -> toast bridge effect above), replacing the old
-          full-width bottom bar. */}
-
       {/* Footer — position:fixed, same reasoning as the header above: it
           escapes the root div's own rounded clip, so it needs its own
           matching bottom-corner rounding directly (just border-radius,
@@ -3327,6 +3229,15 @@ const App = () => {
         open={showWelcomeTour}
         onClose={handleWelcomeTourClose}
       />
+
+      {changelogView && (
+        <AppChangelog
+          view={changelogView}
+          installed={version}
+          onClose={() => setChangelogView(null)}
+          onCheck={() => { setChangelogView(null); checkAppUpdate() }}
+        />
+      )}
 
       <ReleaseNotesModal
         open={releaseNotesOpen}
