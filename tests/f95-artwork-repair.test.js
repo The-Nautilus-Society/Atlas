@@ -84,12 +84,21 @@ it('audits without network, refreshes each mapped library title, and swaps only 
     if (url === files.bad) return avif.subarray(0, 50)
     return jpeg
   })
-  const audit = await run({ repair: false, refresh, download })
+  const onProgress = vi.fn()
+  const audit = await run({ repair: false, refresh, download, onProgress })
+  expect(onProgress.mock.calls).toEqual([
+    [{ phase: 'scan', processed: 0, total: 6 }],
+    [{ phase: 'scan', processed: 6, total: 6 }],
+  ])
   expect(audit).toMatchObject({ titles: 3, checked: 5, avif: 1, candidates: 4 })
   expect(refresh).not.toHaveBeenCalled()
   expect(download).not.toHaveBeenCalled()
 
-  const report = await run({ repair: true, refresh, download })
+  onProgress.mockClear()
+  const report = await run({ repair: true, refresh, download, onProgress })
+  expect(onProgress).toHaveBeenCalledWith({ phase: 'refresh', processed: 0, total: 3 })
+  expect(onProgress).toHaveBeenCalledWith({ phase: 'refresh', processed: 0, total: 3, image: 1, imagesTotal: 4 })
+  expect(onProgress).toHaveBeenLastCalledWith({ phase: 'refresh', processed: 3, total: 3 })
   expect(report).toMatchObject({ refreshed: 3, replaced: 1, kept: 3, added: 2, cleanup: 0 })
   expect(refresh.mock.calls).toEqual([['101'], ['102'], ['104']])
   expect(download.mock.calls.flat()).not.toContain(files.gone)
