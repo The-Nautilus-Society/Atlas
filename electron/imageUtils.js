@@ -124,6 +124,14 @@ function hasMultiplePages(metadata) {
 // instead of decoding + re-encoding through sharp (which wastes CPU and, for
 // webp->webp, drops a second generation of lossy quality).
 const ALREADY_COMPRESSED_FORMATS = new Set(["webp", "avif"]);
+const ORIGINAL_STILL_EXTENSIONS = new Map([
+  ["avif", "avif"], ["webp", "webp"], ["jpeg", "jpg"], ["png", "png"], ["gif", "gif"],
+]);
+
+// Unlike a suffix or Content-Type, the parsed host identifies this CDN policy.
+function isF95Artwork(url) {
+  return url.hostname === "f95zone.to" || url.hostname.endsWith(".f95zone.to");
+}
 
 // libvips names the container, not the codec: AVIF comes back as format
 // "heif" with compression "av1", so checking for "avif" never matched and
@@ -210,14 +218,16 @@ async function conditionalFetchImage(url, { cache, extraHeaders } = {}) {
 // Prefer a correctly named derivative, but read existing .webp cache entries
 // (including old AVIF passthrough files) without rewriting the user's cache.
 function findStillImage(basePath) {
-  const avifPath = `${basePath}.avif`;
-  const webpPath = `${basePath}.webp`;
-  return fs.existsSync(avifPath) ? avifPath : fs.existsSync(webpPath) ? webpPath : null;
+  for (const ext of ORIGINAL_STILL_EXTENSIONS.values()) {
+    const candidate = `${basePath}.${ext}`;
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
 }
 
 // Writes one or more still sizes from the same source. Use detected bytes,
 // not the source URL extension, to choose the name for the unchanged original.
-async function writeStillImages(imageBytes, targets) {
+async function writeStillImages(imageBytes, targets, preserveSource = false) {
   let format = null;
   let width = null;
   try {
@@ -235,9 +245,12 @@ async function writeStillImages(imageBytes, targets) {
       outputs.push(existingPath);
       continue;
     }
-    const passthrough = ALREADY_COMPRESSED_FORMATS.has(format) && width != null && width <= targetWidth;
-    const filePath = `${basePath}.${passthrough ? format : "webp"}`;
-    if (passthrough) {
+    // F95 can negotiate a different format for the same URL. Preserve any
+    // browser-supported original it actually sent, regardless of target width.
+    const passthroughExt = preserveSource ? ORIGINAL_STILL_EXTENSIONS.get(format)
+      : ALREADY_COMPRESSED_FORMATS.has(format) && width != null && width <= targetWidth ? format : null;
+    const filePath = `${basePath}.${passthroughExt || "webp"}`;
+    if (passthroughExt) {
       await fs.promises.writeFile(filePath, imageBytes);
     } else {
       const clone = source.clone().resize({ width: targetWidth, withoutEnlargement: true });
@@ -400,7 +413,9 @@ async function downloadImages(
     console.log(`Downloading banner from URL: ${bannerUrl}`);
     try {
       result.attempted++;
-      const ext = path.extname(new URL(bannerUrl).pathname).toLowerCase();
+      const parsedUrl = new URL(bannerUrl);
+      const preserveSource = isF95Artwork(parsedUrl);
+      const ext = path.extname(parsedUrl.pathname).toLowerCase();
       const baseName = buildBannerBaseName(bannerSource);
       const imagePath = path.join(imgDir, baseName);
       const relativePath = path.join(
@@ -468,7 +483,7 @@ async function downloadImages(
         reportProgress();
       }
 
-      if (isPotentialAnimatedImage(ext)) {
+      if (!preserveSource && isPotentialAnimatedImage(ext)) {
         try {
           const animatedWebpPath = `${imagePath}_animated.webp`;
           const existedBefore = fs.existsSync(animatedWebpPath);
@@ -525,7 +540,7 @@ async function downloadImages(
         [highResPath, lowResPath] = await writeStillImages(imageBytes, [
           { basePath: `${imagePath}_mc`, targetWidth: 1260, existingPath: existingHighRes },
           { basePath: `${imagePath}_sc`, targetWidth: 600, existingPath: existingLowRes },
-        ]);
+        ], preserveSource);
       }
       const highResRelative = `${relativePath}_mc${path.extname(highResPath)}`;
       const lowResRelative = `${relativePath}_sc${path.extname(lowResPath)}`;
@@ -605,7 +620,9 @@ async function downloadImages(
     console.log(`Downloading screen ${i + 1} from URL: ${url}`);
     try {
       result.attempted++;
-      const ext = path.extname(new URL(url).pathname).toLowerCase();
+      const parsedUrl = new URL(url);
+      const preserveSource = isF95Artwork(parsedUrl);
+      const ext = path.extname(parsedUrl.pathname).toLowerCase();
       const baseName = buildPreviewBaseName(
         previewSource,
         appendPreviews ? appendPreviewIndex(previewSource) : i,
@@ -673,7 +690,7 @@ async function downloadImages(
 
       let animatedPreviewSaved = false;
 
-      if (isPotentialAnimatedImage(ext)) {
+      if (!preserveSource && isPotentialAnimatedImage(ext)) {
         try {
           const animatedPreviewPath = `${imagePath}_animated.webp`;
           const existedBefore = fs.existsSync(animatedPreviewPath);
@@ -720,7 +737,7 @@ async function downloadImages(
       let targetPath = existingPreview;
       if (!targetPath) {
         await loadImageBytes();
-        [targetPath] = await writeStillImages(imageBytes, [{ basePath: `${imagePath}_pr`, targetWidth: 1260 }]);
+        [targetPath] = await writeStillImages(imageBytes, [{ basePath: `${imagePath}_pr`, targetWidth: 1260 }], preserveSource);
       }
       await verifyTrackedFile(targetPath, !!existingPreview);
       if (!animatedPreviewSaved) {
@@ -813,7 +830,7 @@ async function downloadImages(
           }
           [localPath] = await writeStillImages(Buffer.from(res.bytes), [
             { basePath: imagePath, targetWidth: getMediaAssetMaxWidth(asset.assetType) },
-          ]);
+          ], isF95Artwork(parsedUrl));
           if (upsertMediaSourceCache && res.validators) {
             await upsertMediaSourceCache({
               recordId,

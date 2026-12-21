@@ -21,7 +21,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 - **Media (#84)** In Download mode, linking a title to an Atlas entry or saving its manual ids now downloads, in the background, any art the new link brings that is not stored yet.
 - **Database (#232)** After a full snapshot from the server is applied, older update files in the updates folder are deleted.
 
-- **Media (#244)** AVIF images, which F95zone serves even behind .png and .jpg links, are saved unchanged with an .avif filename when they already fit the target size. Resized derivatives remain WebP, and existing cached images still work.
+- **Media (#244)** F95 artwork downloads keep the original AVIF, JPEG, PNG, WebP, or GIF bytes at full size, using the detected format rather than the URL's suffix. Existing cached files still work. Other providers keep the existing resize policy.
 - **Media (#275)** Steam logos use the current library logo from the Steam store API, so newer titles no longer get a broken logo.png link.
 - **Search (#192, #226)** Underscores and dashes in a search split it into words, so `Temptations_of_Love` finds Temptations of Love in Library and Browse. A leading dash still excludes.
 - **Search (#400)** In the tag filter, tags that start with what you type are listed first, so "male" lists male tags before female ones.
