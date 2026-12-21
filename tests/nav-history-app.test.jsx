@@ -110,7 +110,7 @@ describe('view history wired into App', () => {
     matches(src, /setSidebarMode\(nextMode\)[\s\S]{0,300}if \(!hadSavedHistoryRef\.current\) setLibraryMode\('local'\)/)
     has(src, 'if (!configReadyRef.current && bootSnapshotRef.current)')
     has(src, 'configReadyRef.current = true')
-    has(src, 'applySnapshot(bootSnapshotRef.current)')
+    has(src, 'applySnapshot(bootSnapshotRef.current, browseOk)')
   })
 
   it('renders no Back or Forward control in the header', () => {
@@ -143,8 +143,9 @@ describe('view history wired into App', () => {
   it('does not enter or record Browse when browsing is unavailable', () => {
     const src = readApp()
     const apply = bodyOf(src, 'const applySnapshot = useCallback(')
-    matches(apply, /snapshot\.view === 'browse' && !browseAvailableRef\.current/)
-    const guarded = bodyOf(apply, "if (snapshot.view === 'browse' && !browseAvailableRef.current)")
+    has(src, 'const applySnapshot = useCallback((snapshot, canBrowse = browseAvailableRef.current)')
+    has(apply, "const isBrowse = snapshot.view === 'browse' && canBrowse")
+    const guarded = bodyOf(apply, "if (snapshot.view === 'browse' && !isBrowse)")
     has(guarded, "setLibraryMode('local')")
     has(guarded, "setLibraryView('grid')")
 
