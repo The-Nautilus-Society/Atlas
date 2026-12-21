@@ -101,6 +101,7 @@ const SearchSidebar = ({
   activeFilters = {},
   isCatalogMode = false,
   isWishlistMode = false,
+  isFavoritesMode = false,
   userSavedFilters = [],
   onSavedFilterSaved,
   onSortChange,
@@ -502,7 +503,7 @@ const SearchSidebar = ({
         {showSavedView ? (
           <div className="p-1">
             {onSaveViewDefault && <div className="p-2 border-b border-border">
-              <div className="text-sm text-text">{isCatalogMode ? "Browse" : isWishlistMode ? "Wishlist" : "Library"} default</div>
+              <div className="text-sm text-text">{isCatalogMode ? "Browse" : isWishlistMode ? "Wishlist" : isFavoritesMode ? "Favorites" : "Library"} default</div>
               <p className="text-xs text-muted mb-2">The default remembers changes to sorting. Other filters are saved only when you choose to save them.</p>
               <div className="flex gap-2 flex-wrap">
                 <button type="button" className="px-2 py-1 rounded text-xs bg-tertiary hover:bg-highlight"

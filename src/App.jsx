@@ -442,16 +442,10 @@ const App = () => {
       setLibraryMode('local')
       setLibraryView('grid')
     }
-    // Favorites is a saved filter over the local library, not its own mode;
-    // restoring it needs the same filter state as opening it.
+    // Favorites uses the local grid but restores its own default on startup and Back.
     if (snapshot.view === 'favorites') {
       setActiveSavedFilterId('builtin-favorites')
-      handleFilterChange(normalizeFilterState({
-        ...defaultFilters,
-        favoritesOnly: true,
-        includeUninstalled: true,
-        installState: 'all',
-      }))
+      handleFilterChange(loadViewDefault('favorites'))
     } else if (['browse', 'wishlist', 'library', 'collections'].includes(snapshot.view)) {
       setActiveSavedFilterId(snapshot.savedFilterId || '')
       const defaults = snapshot.savedFilterId ? {} : loadViewDefault(targetMode)
@@ -649,6 +643,7 @@ const App = () => {
   // filter being applied, not libraryMode === 'local' (which is the normal
   // library too, and made the button look permanently active).
   const favoritesActive = activeSavedFilterId === 'builtin-favorites' && libraryMode === 'local'
+  const viewDefaultMode = favoritesActive ? 'favorites' : libraryMode
   // Active on the tile screen AND while viewing inside a collection, since
   // both are "you are in collections" as far as the button is concerned.
   const collectionsActive =
@@ -1358,18 +1353,12 @@ const App = () => {
   const openFavorites = useCallback(() => {
     recordNavigation('favorites', null, { savedFilterId: 'builtin-favorites', collectionId: null })
     setLibraryView('grid')
-    const favoriteFilters = normalizeFilterState({
-      ...defaultFilters,
-      favoritesOnly: true,
-      includeUninstalled: true,
-      installState: 'all',
-    })
     setLibraryMode('local')
     setSelectedGame(null)
     setActiveSavedFilterId('builtin-favorites')
     // Favourites is a filter over the local library, not a distinct view, so it
     // must not rearrange the panels the user has set.
-    handleFilterChange(favoriteFilters)
+    handleFilterChange(loadViewDefault('favorites'))
   }, [handleFilterChange, recordNavigation])
 
   const handleWishlistChanged = useCallback(async (result = {}, sourceGame = null) => {
@@ -1451,26 +1440,26 @@ const App = () => {
   }, [browseAvailable, detailClickSearchMode, fetchCatalogGames, handleFilterChange, sidebarMode, setAndPersistFilterSidebar])
 
   const resetFilters = useCallback(() => {
-    setActiveSavedFilterId('')
+    if (!favoritesActive) setActiveSavedFilterId('')
     pendingLibraryScrollTopRestoreRef.current = 0
     libraryScrollTopRef.current = 0
     setResetInputSignal((n) => n + 1)
-    handleFilterChange(loadViewDefault(libraryMode))
+    handleFilterChange(loadViewDefault(viewDefaultMode))
     gridRef.current?.recomputeGridSize?.()
     gridRef.current?.forceUpdate?.()
-  }, [handleFilterChange, libraryMode])
+  }, [handleFilterChange, viewDefaultMode, favoritesActive])
 
   // The dedicated sort controls are the only automatic writer of defaults.
   const handleSortChange = (changes) => {
     const next = { ...activeFilters, ...changes }
-    if (!rememberDefaultSort(libraryMode, activeSavedFilterId, next)) {
+    if (!rememberDefaultSort(viewDefaultMode, favoritesActive ? '' : activeSavedFilterId, next)) {
       toast.error('Could not remember the default sort')
     }
     handleFilterChange(changes)
   }
 
   const handleSaveViewDefault = (filters) => {
-    if (!saveViewDefault(libraryMode, filters)) {
+    if (!saveViewDefault(viewDefaultMode, filters)) {
       toast.error('Could not save the default filter')
       return false
     }
@@ -1514,7 +1503,9 @@ const App = () => {
 
   const applySavedFilter = useCallback((filter) => {
     if (!filter) return
-    const nextFilters = normalizeFilterState(filter.filters)
+    const nextFilters = filter.id === 'builtin-favorites' && libraryMode === 'local'
+      ? loadViewDefault('favorites')
+      : normalizeFilterState(filter.filters)
     pendingLibraryScrollTopRestoreRef.current = 0
     libraryScrollTopRef.current = 0
     setSelectedGame(null)
@@ -1523,7 +1514,7 @@ const App = () => {
       setLibraryMode('catalog')
     }
     handleFilterChange(nextFilters)
-  }, [handleFilterChange])
+  }, [handleFilterChange, libraryMode])
 
   const deleteSavedFilter = useCallback(async (filter, action = 'request') => {
     if (!filter?.id || filter.builtIn) return
@@ -2709,6 +2700,7 @@ const App = () => {
               activeFilters={activeFilters}
               isCatalogMode={libraryMode === 'catalog'}
               isWishlistMode={libraryMode === 'wishlist'}
+              isFavoritesMode={favoritesActive}
               userSavedFilters={userSavedFilters}
               mode="inline"
               side="left"
@@ -3051,6 +3043,7 @@ const App = () => {
             activeFilters={activeFilters}
             isCatalogMode={libraryMode === 'catalog'}
             isWishlistMode={libraryMode === 'wishlist'}
+            isFavoritesMode={favoritesActive}
             userSavedFilters={userSavedFilters}
             mode="inline"
             side="right"
@@ -3077,6 +3070,7 @@ const App = () => {
             activeFilters={activeFilters}
             isCatalogMode={libraryMode === 'catalog'}
             isWishlistMode={libraryMode === 'wishlist'}
+            isFavoritesMode={favoritesActive}
             userSavedFilters={userSavedFilters}
             mode="overlay"
             side={filterSidebarSide}
