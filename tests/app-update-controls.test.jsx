@@ -65,6 +65,7 @@ it('compares the bundled installed changelog with the offered tag and shows only
   expect(screen.queryByText('Already installed.')).toBeNull()
   expect(screen.queryByText('Older release.')).toBeNull()
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    'https://api.github.com/repos/The-Nautilus-Society/Atlas/releases?per_page=50',
     'https://raw.githubusercontent.com/The-Nautilus-Society/Atlas/v0.9.18-nightly.541/NIGHTLY.CHANGELOG.md',
   ])
 })

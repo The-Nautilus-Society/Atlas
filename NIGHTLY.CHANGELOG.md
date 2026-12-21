@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Updates (#34)** The in-app changelog shows one card per published release, with a date, channel, installed badge, GitHub link, and a filter for notes from the installed version onward.
+
 - **Database** Asset Processing audits local F95Zone images, refreshes artwork for Library and Wishlist titles, and keeps each old image until a verified original AVIF is saved. Newly found artwork is added without scanning Browse.
 
 - **Updates (#34)** The version opens the in-app changelog, right-click checks for updates, and middle-click opens the installed release. The header update box offers an Update button and What’s New since the installed build.

@@ -51,3 +51,57 @@ export async function fetchReleaseChangelog(version, signal) {
   if (!response.ok) throw new Error('The release changelog could not be loaded.')
   return response.text()
 }
+
+const versionText = (version) => String(version ?? '').trim().replace(/^v/i, '')
+
+// Normalize GitHub metadata before rendering. Only known release tags may
+// supply a version; outbound links are built locally from that version.
+export function appReleaseCards(releases) {
+  if (!Array.isArray(releases)) throw new Error('Release history is unavailable.')
+  return releases.flatMap((release) => {
+    const version = versionText(release?.tag_name)
+    const parsed = parseVersion(version)
+    if (!parsed || release.draft || !release.published_at) return []
+    const channel = changelogChannel(version)
+    if (Boolean(release.prerelease) !== (channel === 'nightly')) return []
+    const title = String(release.name ?? '').trim()
+    const dated = new Date(release.published_at)
+    if (!Number.isFinite(dated.getTime())) return []
+    return [{
+      version, channel, dated,
+      title: title && !/^(?:atlas(?: nightly)?\s+)?v?\d+\.\d+\.\d+(?:-nightly\.\d+)?$/i.test(title) ? title : '',
+      entries: String(release.body ?? '').slice(0, 16000).split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(line => line && !/^#{1,6}\s+what[’']s new\s*$/i.test(line) && !/^(?:\*\*)?full changelog\b/i.test(line) && !/^automated nightly build from [a-f0-9]+\.?$/i.test(line)),
+    }]
+  }).sort((a, b) => b.dated - a.dated || compareVersion(parseVersion(b.version), parseVersion(a.version)))
+}
+
+// Update notes cover the exact offered channel and version range, never releases
+// newer than the installer currently offered by the updater.
+export function filterReleaseCards(cards, { channel = 'all', installed, target, fromInstalled = false } = {}) {
+  const since = parseVersion(installed)
+  const until = parseVersion(target)
+  const selected = until ? changelogChannel(target) : channel
+  return cards.filter((card) => {
+    const version = parseVersion(card.version)
+    if (selected !== 'all' && card.channel !== selected) return false
+    if ((until || fromInstalled) && since) {
+      const delta = compareVersion(version, since)
+      if (delta < (until ? 1 : 0)) return false
+    }
+    return !until || compareVersion(version, until) <= 0
+  })
+}
+
+// Reuse the public repository's release notes without holding a GitHub token
+// or taking a URL from the release payload.
+export async function fetchAppReleaseCards(signal) {
+  if (!APP_REPO_OWNER || !APP_REPO_NAME) throw new Error('Release history is unavailable.')
+  const url = `https://api.github.com/repos/${APP_REPO_OWNER}/${APP_REPO_NAME}/releases?per_page=50`
+  const response = await fetch(url, { signal, credentials: 'omit', redirect: 'error' })
+  if (!response.ok) throw new Error('Release history could not be loaded.')
+  const cards = appReleaseCards(await response.json())
+  if (!cards.length) throw new Error('No published releases were found.')
+  return cards
+}
