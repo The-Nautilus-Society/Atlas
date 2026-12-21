@@ -40,6 +40,7 @@ import {
   defaultFilters, filterGamesWithState, normalizeFilterState, useFilters,
   setDefaultSearchFieldIds, resolveSearchFieldIds,
   makeCatalogSearch, catalogParamsKey, browseEntryFilters,
+  loadViewDefault, rememberDefaultSort, saveViewDefault,
 } from './hooks/useFilters.js'
 import { DEFAULT_SEARCH_FIELD_IDS, normalizeSearchFieldIds } from './utils/searchFields.js'
 import { resolveMetadataSearch, resolveSearchTarget } from './utils/metadataSearch.js'
@@ -365,7 +366,7 @@ const App = () => {
   const showSearchSidebarInView = showSearchSidebar && libraryView !== 'downloads'
 
   const {
-    activeFilters, handleFilterChange, handleResetFilters,
+    activeFilters, handleFilterChange,
     filteredGames: localFilteredGames, installedGameCount, uninstalledGameCount,
   } = useFilters(games, includeUninstalledRef, fetchGames, setSelectedGame, { collectionIdsByRecord })
 
@@ -385,7 +386,7 @@ const App = () => {
     }))
   }, [activeSavedFilterId, activeFilters])
 
-  const applySnapshot = useCallback((snapshot) => {
+  const applySnapshot = useCallback((snapshot, canBrowse = browseAvailableRef.current) => {
     if (!snapshot) return
     if (snapshot.view === 'detail') {
       const restored = snapshot.game ?? null
@@ -418,9 +419,11 @@ const App = () => {
       return
     }
     setSelectedGame(null)
+    const isBrowse = snapshot.view === 'browse' && canBrowse
+    const targetMode = isBrowse ? 'catalog' : snapshot.view === 'wishlist' ? 'wishlist' : 'local'
     // A Browse entry recorded before the NSFW opt-in was turned off must not
     // reopen the adult catalog through history.
-    if (snapshot.view === 'browse' && !browseAvailableRef.current) {
+    if (snapshot.view === 'browse' && !isBrowse) {
       setLibraryMode('local')
       setLibraryView('grid')
     } else if (snapshot.view === 'browse') {
@@ -451,8 +454,14 @@ const App = () => {
       }))
     } else if (['browse', 'wishlist', 'library', 'collections'].includes(snapshot.view)) {
       setActiveSavedFilterId(snapshot.savedFilterId || '')
+      const defaults = snapshot.savedFilterId ? {} : loadViewDefault(targetMode)
       if (snapshot.view === 'library' || snapshot.view === 'collections') {
-        handleFilterChange({ collectionIds: snapshot.collectionId ? [snapshot.collectionId] : [] })
+        handleFilterChange({
+          ...defaults,
+          ...(snapshot.collectionId ? { collectionIds: [snapshot.collectionId] } : {}),
+        })
+      } else if (!snapshot.savedFilterId) {
+        handleFilterChange(defaults)
       }
     }
   }, [handleFilterChange, wishlistIdentityKeys])
@@ -844,20 +853,12 @@ const App = () => {
     recordNavigation('library', null, { savedFilterId: '', collectionId: null })
     setLibraryMode('local')
     setLibraryView('grid')
-    // Inlined rather than calling clearCollectionFilter(), which is declared
-    // further down — handleFilterChange is already in scope here.
-    handleFilterChange({ collectionIds: [] })
-    // If a built-in/saved filter is applied (e.g. Favorites, which is a
-    // filtered local view rather than its own libraryMode), clear it and
-    // reset to the default library — otherwise "go home"/Library would
-    // leave the still-filtered subset showing and you couldn't get back to
-    // the full library.
-    if (activeSavedFilterId) {
+    if (activeSavedFilterId || libraryMode !== 'local' || activeFilters.collectionIds.length) {
       setActiveSavedFilterId('')
-      handleResetFilters()
+      handleFilterChange(loadViewDefault('local'))
     }
     goBackToLibrary()
-  }, [goBackToLibrary, activeSavedFilterId, handleResetFilters, handleFilterChange, recordNavigation])
+  }, [goBackToLibrary, activeSavedFilterId, libraryMode, activeFilters.collectionIds, handleFilterChange, recordNavigation])
 
 
   // ── Collection handlers ────────────────────────────────────────────────────
@@ -909,6 +910,7 @@ const App = () => {
     setLibraryView('grid')
     setActiveSavedFilterId('')
     handleFilterChange({
+      ...loadViewDefault('local'),
       collectionIds: [String(collection.id)],
       includeUninstalled: true,
       installState: 'all',
@@ -1290,18 +1292,10 @@ const App = () => {
     setSelectedGame(null)
 
     if (enteringFreshly) {
-      // Browse should always open with no filters active — the full
-      // catalog — rather than inheriting whatever filters were active in
-      // the Library view (most commonly the local library's
-      // installed-only default, or a saved filter someone left applied).
-      // This also clears any saved-filter selection so Browse never opens
-      // pre-narrowed to "your library" by accident.
-      // handleMetadataSearch bypasses this reset with its own full filter
-      // state, so a future restore-remembered-filters here must not run
-      // after an explicit detail jump.
+      // Load Browse's own defaults, not the Library's temporary criteria.
       setActiveSavedFilterId('')
       // The search text and fields are kept (#196); see browseEntryFilters.
-      const browseFilters = browseEntryFilters(catalogQueryFilters)
+      const browseFilters = browseEntryFilters(catalogQueryFilters, loadViewDefault('catalog'))
       // Built by the SAME helper the debounced reset effect uses. Hand-rolling
       // `{text, type}` here left out `fields`, so the pre-marked key never
       // matched the one the effect computed, the guard below never fired, and
@@ -1351,10 +1345,15 @@ const App = () => {
   const openWishlist = useCallback(() => {
     recordNavigation('wishlist', null, { savedFilterId: '', collectionId: null })
     setLibraryMode('wishlist')
+    setLibraryView('grid')
     setSelectedGame(null)
+    if (libraryMode !== 'wishlist') {
+      setActiveSavedFilterId('')
+      handleFilterChange(loadViewDefault('wishlist'))
+    }
     Promise.all([fetchWishlistGames(), loadWishlistIdentities()])
       .catch((err) => console.error('Failed to open wishlist:', err))
-  }, [fetchWishlistGames, loadWishlistIdentities, recordNavigation])
+  }, [fetchWishlistGames, loadWishlistIdentities, recordNavigation, libraryMode, handleFilterChange])
 
   const openFavorites = useCallback(() => {
     recordNavigation('favorites', null, { savedFilterId: 'builtin-favorites', collectionId: null })
@@ -1409,7 +1408,7 @@ const App = () => {
   }, [selectedGame, showSearchSidebar, setAndPersistFilterSidebar])
 
   const handleSearchChange = useCallback((text) => {
-    setActiveSavedFilterId('')
+    // Searching within a preset must not turn its next sort into a default.
     handleFilterChange({ text })
   }, [handleFilterChange])
 
@@ -1456,18 +1455,29 @@ const App = () => {
     pendingLibraryScrollTopRestoreRef.current = 0
     libraryScrollTopRef.current = 0
     setResetInputSignal((n) => n + 1)
-    if (libraryMode === 'catalog') {
-      // "Reset" in Browse mode should mean the whole catalog, not the
-      // local library's installed-only default — otherwise resetting
-      // filters while browsing collapses the view back down to just your
-      // installed titles instead of showing everything.
-      handleFilterChange({ ...defaultFilters, includeUninstalled: true, installState: 'all' })
-    } else {
-      handleResetFilters()
-    }
+    handleFilterChange(loadViewDefault(libraryMode))
     gridRef.current?.recomputeGridSize?.()
     gridRef.current?.forceUpdate?.()
-  }, [handleResetFilters, handleFilterChange, libraryMode])
+  }, [handleFilterChange, libraryMode])
+
+  // The dedicated sort controls are the only automatic writer of defaults.
+  const handleSortChange = (changes) => {
+    const next = { ...activeFilters, ...changes }
+    if (!rememberDefaultSort(libraryMode, activeSavedFilterId, next)) {
+      toast.error('Could not remember the default sort')
+    }
+    handleFilterChange(changes)
+  }
+
+  const handleSaveViewDefault = (filters) => {
+    if (!saveViewDefault(libraryMode, filters)) {
+      toast.error('Could not save the default filter')
+      return false
+    }
+    resetFilters()
+    toast.success(filters ? 'Default filter saved' : 'Default filter criteria cleared')
+    return true
+  }
 
   const loadSavedFilters = useCallback(() => {
     return window.electronAPI
@@ -1921,7 +1931,7 @@ const App = () => {
         }
         if (!configReadyRef.current && bootSnapshotRef.current) {
           configReadyRef.current = true
-          applySnapshot(bootSnapshotRef.current)
+          applySnapshot(bootSnapshotRef.current, browseOk)
         }
       })
       .catch(() => setSidebarMode(SIDE_PANEL_MODES.GAMES))
@@ -2704,6 +2714,8 @@ const App = () => {
               side="left"
               onSearchChange={handleSearchChange}
               onFilterChange={handleFilterChange}
+              onSortChange={handleSortChange}
+              onSaveViewDefault={handleSaveViewDefault}
               onResetFilters={resetFilters}
               onSavedFilterSaved={handleSavedFilterSaved}
               activeSavedFilterId={activeSavedFilterId}
@@ -3044,6 +3056,8 @@ const App = () => {
             side="right"
             onSearchChange={handleSearchChange}
             onFilterChange={handleFilterChange}
+            onSortChange={handleSortChange}
+            onSaveViewDefault={handleSaveViewDefault}
             onResetFilters={resetFilters}
             onSavedFilterSaved={handleSavedFilterSaved}
             activeSavedFilterId={activeSavedFilterId}
@@ -3068,6 +3082,8 @@ const App = () => {
             side={filterSidebarSide}
             onSearchChange={handleSearchChange}
             onFilterChange={handleFilterChange}
+            onSortChange={handleSortChange}
+            onSaveViewDefault={handleSaveViewDefault}
             onResetFilters={resetFilters}
             onSavedFilterSaved={handleSavedFilterSaved}
             activeSavedFilterId={activeSavedFilterId}
