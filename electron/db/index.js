@@ -509,6 +509,15 @@ const initializeDatabase = (dataDir) => {
         note TEXT
       );
     `);
+    // Standalone Wishlist IDs are not Library game IDs; keep the artwork links separate.
+    db.run(`
+      CREATE TABLE IF NOT EXISTS f95_wishlist_artwork (
+        wishlist_id INTEGER NOT NULL REFERENCES wishlist_entries(wishlist_id) ON DELETE CASCADE,
+        path TEXT NOT NULL UNIQUE,
+        remote_url TEXT NOT NULL,
+        UNIQUE (wishlist_id, remote_url)
+      );
+    `);
     db.run(`CREATE INDEX IF NOT EXISTS idx_wishlist_entries_flagged_at ON wishlist_entries(flagged_at);`);
     db.run(`CREATE INDEX IF NOT EXISTS idx_wishlist_entries_source ON wishlist_entries(source);`);
     db.run(`ALTER TABLE wishlist_entries ADD COLUMN category TEXT;`, () => {});

@@ -124,6 +124,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getManualMappings: (recordId) =>
     ipcRenderer.invoke("get-manual-mappings", recordId),
   runDbAudit: () => ipcRenderer.invoke("run-db-audit"),
+  processF95Artwork: (repair) => ipcRenderer.invoke("process-f95-artwork", { repair: repair === true }),
+  onF95ArtworkProgress: (callback) => {
+    const handler = (event, data) => callback(data);
+    ipcRenderer.on("f95-artwork-progress", handler);
+    return () => ipcRenderer.removeListener("f95-artwork-progress", handler);
+  },
   getCatalogIndexStatus: () => ipcRenderer.invoke("get-catalog-index-status"),
   rebuildCatalogIndex: () => ipcRenderer.invoke("rebuild-catalog-index"),
   runClientAudit: () => ipcRenderer.invoke("run-client-audit"),

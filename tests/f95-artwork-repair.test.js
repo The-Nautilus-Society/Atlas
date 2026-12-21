@@ -1,0 +1,125 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import sharp from 'sharp'
+import sqlite3 from 'sqlite3'
+
+const { processF95Artwork, threadArtwork, withWishlistArtwork } = require('../electron/db/f95ArtworkRepair')
+const cdn = 'https://attachments.f95zone.to/2023/02/'
+const files = Object.fromEntries(['banner', 'gone', 'legacy', 'bad', 'latest', 'ready', 'wishlist', 'direct']
+  .map(name => [name, `${cdn}${name}.jpg`]))
+const draw = (format) => sharp({
+  create: { width: 10, height: 10, channels: 3, background: '#c03050' },
+})[format]().toBuffer()
+
+let base, db, webp, avif, jpeg
+const query = (sql, params = []) => new Promise((resolve, reject) =>
+  db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows)))
+const exec = (sql) => new Promise((resolve, reject) => db.exec(sql, err => err ? reject(err) : resolve()))
+const put = async (name, bytes, relative = `data/images/1/${name}.webp`) => {
+  await fs.mkdir(path.dirname(path.join(base, relative)), { recursive: true })
+  await fs.writeFile(path.join(base, relative), bytes)
+  return relative
+}
+const run = (options) => processF95Artwork({ db, base, pace: async () => {}, ...options })
+
+beforeEach(async () => {
+  base = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-art-repair-'))
+  db = new sqlite3.Database(':memory:')
+  await exec(`
+    CREATE TABLE games (record_id INTEGER PRIMARY KEY, is_favorite INTEGER);
+    CREATE TABLE f95_zone_mappings (record_id INTEGER, f95_id INTEGER);
+    CREATE TABLE f95_zone_data (f95_id INTEGER, atlas_id INTEGER);
+    CREATE TABLE atlas_mappings (record_id INTEGER, atlas_id INTEGER);
+    CREATE TABLE wishlist_entries (wishlist_id INTEGER PRIMARY KEY, f95_id INTEGER, atlas_id INTEGER);
+    CREATE TABLE f95_wishlist_artwork (wishlist_id INTEGER, path TEXT UNIQUE, remote_url TEXT);
+    CREATE TABLE banners (record_id INTEGER, path TEXT UNIQUE, remote_url TEXT, type TEXT);
+    CREATE TABLE previews (record_id INTEGER, path TEXT UNIQUE, remote_url TEXT, is_custom INTEGER);
+    CREATE TABLE media_assets (record_id INTEGER, path TEXT, original_url TEXT, width INTEGER, height INTEGER);
+    INSERT INTO games VALUES (1, 1), (2, 0);
+    INSERT INTO f95_zone_mappings VALUES (1, 101);
+    INSERT INTO atlas_mappings VALUES (2, 20);
+    INSERT INTO f95_zone_data VALUES (102, 20), (103, 30);
+    INSERT INTO wishlist_entries VALUES (4, 104, NULL);
+  `)
+  ;[webp, avif, jpeg] = await Promise.all(['webp', 'avif', 'jpeg'].map(draw))
+})
+
+afterEach(async () => {
+  await new Promise(resolve => db.close(resolve))
+  await fs.rm(base, { recursive: true, force: true })
+})
+
+it('reads only actual attachments listed in the correct thread’s first post', () => {
+  const html = `<html data-content-key="thread-101"><div class="bbWrapper">
+    <div><img src="/styles/logo.png" /><img src="/styles/placeholder.svg" data-src="${files.banner}?x=1&amp;y=2"></div>
+    <a href="${files.bad}">not embedded artwork</a>
+    <a class="js-lbImage" href="${files.direct}"><img src="https://unrelated.invalid/test.png"></a>
+  </div><div class="bbWrapper"><img src="${files.gone}"></div></html>`
+  expect([...threadArtwork(html, '101')]).toEqual([`${files.banner}?x=1&y=2`, files.direct])
+  expect(threadArtwork(html, '102')).toBeNull()
+})
+
+it('audits without network, refreshes each mapped library title, and swaps only after verifying bytes', async () => {
+  const banner = await put('banner', webp)
+  await query('INSERT INTO banners VALUES (1, ?, ?, ?)', [banner, files.banner, 'large'])
+  await query('INSERT INTO media_assets VALUES (1, ?, ?, 1, 1)', [banner, files.banner])
+  for (const key of ['gone', 'legacy', 'bad']) {
+    const relative = await put(key, webp)
+    await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [relative, files[key]])
+  }
+  const good = await put('ready', avif, 'data/images/2/ready.avif')
+  await query('INSERT INTO previews VALUES (2, ?, ?, 0)', [good, files.ready])
+  const custom = await put('custom', webp)
+  await query('INSERT INTO previews VALUES (1, ?, ?, 1)', [custom, files.direct])
+  const refresh = vi.fn(async (id) => id === '101'
+    ? new Set([files.banner, files.legacy, files.bad, files.latest])
+    : id === '104' ? new Set([files.wishlist]) : new Set([files.ready]))
+  const download = vi.fn(async (url) => {
+    if (url === files.banner) {
+      expect(await fs.readFile(path.join(base, banner))).toEqual(webp)
+      return avif
+    }
+    if (url === files.bad) return avif.subarray(0, 50)
+    return jpeg
+  })
+  const audit = await run({ repair: false, refresh, download })
+  expect(audit).toMatchObject({ titles: 3, checked: 5, avif: 1, candidates: 4 })
+  expect(refresh).not.toHaveBeenCalled()
+  expect(download).not.toHaveBeenCalled()
+
+  const report = await run({ repair: true, refresh, download })
+  expect(report).toMatchObject({ refreshed: 3, replaced: 1, kept: 3, added: 2, cleanup: 0 })
+  expect(refresh.mock.calls).toEqual([['101'], ['102'], ['104']])
+  expect(download.mock.calls.flat()).not.toContain(files.gone)
+  expect(download.mock.calls.flat()).not.toContain(files.ready)
+  expect(await query('SELECT path, type FROM banners')).toEqual([{ path: 'data/images/1/banner.avif', type: 'large' }])
+  expect(await query('SELECT path, width, height FROM media_assets'))
+    .toEqual([{ path: 'data/images/1/banner.avif', width: 10, height: 10 }])
+  await expect(fs.stat(path.join(base, banner))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await fs.readFile(path.join(base, 'data/images/1/banner.avif'))).toEqual(avif)
+  for (const key of ['gone', 'legacy', 'bad', 'custom']) expect(await fs.readFile(path.join(base, `data/images/1/${key}.webp`))).toEqual(webp)
+  const [added] = await query('SELECT path FROM previews WHERE remote_url = ?', [files.latest])
+  expect(await fs.readFile(path.join(base, added.path))).toEqual(jpeg)
+  const [wishlist] = await withWishlistArtwork(db, base, [{ wishlist_id: 4, banner_url: files.wishlist }])
+  expect(wishlist.banner_url).toMatch(/^atlas-media:\/\/local\//)
+  expect(wishlist.saved_wishlist_artwork).toEqual([{ url: wishlist.banner_url, remoteUrl: files.wishlist }])
+  expect(await run({ repair: true, refresh, download })).toMatchObject({ added: 0, replaced: 0 })
+})
+
+it('rolls back the staged replacement on a DB failure and stops on a busy source', async () => {
+  const original = await put('banner', webp)
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [original, files.banner])
+  await exec(`CREATE TRIGGER never_rename BEFORE UPDATE ON previews BEGIN SELECT RAISE(ABORT, 'failed'); END`)
+  const refresh = vi.fn(async () => new Set([files.banner, files.bad]))
+  const download = vi.fn(async url => {
+    if (url === files.bad) throw Object.assign(new Error('busy'), { status: 429 })
+    return avif
+  })
+  expect(await run({ repair: true, refresh, download }))
+    .toMatchObject({ refreshed: 1, limited: true, kept: 1, replaced: 0 })
+  expect(await query('SELECT path FROM previews')).toEqual([{ path: original }])
+  expect(await fs.readdir(path.dirname(path.join(base, original)))).toEqual(['banner.webp'])
+  expect(await fs.readFile(path.join(base, original))).toEqual(webp)
+})
