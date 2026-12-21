@@ -29,6 +29,7 @@ const {
 const dbIndexForMedia = require('../db/index')
 const { assertLcMediaAllowed } = require('../db/gamesPlusGate')
 const { withDbTransaction } = require('../db/writeLock')
+const { processF95Artwork } = require('../db/f95ArtworkRepair')
 const liveMediaDb = () => dbIndexForMedia.db
 
 // Content-dedupe downloaded preview files for a record: hash each existing
@@ -809,6 +810,42 @@ module.exports = function registerMediaHandlers(ctx) {
     } catch (err) {
       console.error('refresh-media-library error:', err)
       return { success: false, error: err.message }
+    }
+  })
+
+  let artworkJobRunning = false
+
+  // Asset processing is opt-in and never uses the catalog-wide Browse list.
+  ipcMain.handle('process-f95-artwork', async (event, { repair = false } = {}) => {
+    if (artworkJobRunning) return { success: false, error: 'Asset processing is already running.' }
+    artworkJobRunning = true
+    try {
+      let wishlistChanged = false
+      const result = await processF95Artwork({
+        db: liveMediaDb(), base: getAssetBasePath(), repair: repair === true,
+        onProgress: (progress) => {
+          if (!event.sender.isDestroyed()) event.sender.send('f95-artwork-progress', progress)
+        },
+        onChanged: (recordId) => {
+          if (String(recordId).startsWith('wishlist:')) {
+            wishlistChanged = true
+            return
+          }
+          for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed()) win.webContents.send('game-updated', recordId)
+          }
+        },
+      })
+      if (wishlistChanged) {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) win.webContents.send('wishlist-updated', { source: 'asset-processing' })
+        }
+      }
+      return { success: true, ...result }
+    } catch (err) {
+      return { success: false, error: err.message }
+    } finally {
+      artworkJobRunning = false
     }
   })
 

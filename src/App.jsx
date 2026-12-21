@@ -1993,6 +1993,11 @@ const App = () => {
     // row from it. loadWishlistIdentities() above has already re-read the DB,
     // so this also reverts an optimistic flip whose write failed.
     const handleWishlistUpdated = async (payload) => {
+      if (payload?.source === 'asset-processing') {
+        const entries = await fetchWishlistGames()
+        setSelectedGame(current => entries.find(entry => entry.record_id === current?.record_id) || current)
+        return
+      }
       await Promise.all([
         fetchWishlistGames(),
         loadWishlistIdentities(),

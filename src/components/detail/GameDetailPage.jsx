@@ -290,7 +290,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           const browseSteamAppId = (selectedVersion && selectedVersion.source === 'steam')
             ? (selectedVersion.source_app_id ?? selectedVersion.sourceAppId ?? null)
             : (game.steam_id || game.steam_appid || null)
-          const cacheKey = `${game.atlas_id || ''}:${game.f95_id || ''}:${game.lc_id || game.lcId || ''}:${browseSteamAppId || game.steam_id || game.steam_appid || ''}`
+          const savedArtwork = game.saved_wishlist_artwork || []
+          const cacheKey = `${game.wishlist_id || ''}:${savedArtwork.map(({ url }) => url).join('|')}:${game.atlas_id || ''}:${game.f95_id || ''}:${game.lc_id || game.lcId || ''}:${browseSteamAppId || game.steam_id || game.steam_appid || ''}`
           if (browsePreviewCacheRef.current.has(cacheKey)) {
             setPreviews(filterOutBanner(browsePreviewCacheRef.current.get(cacheKey), game.banner_url))
             return
@@ -326,9 +327,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           })
           const safeUrls = Array.isArray(urls) ? urls : []
           const snapshotPreviews = splitPreviewUrls(game.preview_urls || game.previewUrls)
+          const downloadedUrls = new Set(savedArtwork.map(({ remoteUrl }) => remoteUrl))
           // Season trailers first, then the browse query result (which already
           // includes the season's screens), then the snapshot fallback.
-          const merged = [...new Set([...trailerUrls, ...safeUrls, ...(safeUrls.length === 0 && trailerUrls.length === 0 ? snapshotPreviews : [])])]
+          const remote = safeUrls.length === 0 && trailerUrls.length === 0 ? snapshotPreviews : safeUrls
+          const merged = [...new Set([...trailerUrls, ...savedArtwork.map(({ url }) => url), ...remote.filter(url => !downloadedUrls.has(url))])]
           browsePreviewCacheRef.current.set(cacheKey, merged)
           setPreviews(filterOutBanner(merged, game.banner_url))
           return
@@ -358,7 +361,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       }
     }
     loadPreviews()
-  }, [game?.record_id, game?.versions, game?.selected_version_id, game?.banner_url, game?.isCatalogEntry, game?.atlas_id, game?.f95_id, game?.lc_id, game?.lcId, game?.steam_id, selectedVersion?.version_id, selectedVersion?.source_app_id, selectedVersion?.sourceAppId])
+  }, [game?.record_id, game?.versions, game?.selected_version_id, game?.banner_url, game?.isCatalogEntry, game?.atlas_id, game?.f95_id, game?.lc_id, game?.lcId, game?.steam_id, game?.saved_wishlist_artwork, selectedVersion?.version_id, selectedVersion?.source_app_id, selectedVersion?.sourceAppId])
 
   // Steam provides a poster thumbnail per trailer; fetch a url->thumbnail map so
   // the Videos section can show it instead of a video first-frame. Real records

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import AssetProcessing from './AssetProcessing.jsx'
 
 // Settings → Database. Lets the user audit the local library for games whose
 // Atlas mapping is no longer valid (remote-removed, orphaned, or never mapped)
@@ -320,6 +321,8 @@ export default function Database() {
           the local metadata stays put but stops receiving updates. Run an audit to find games that need remapping.
         </p>
       </div>
+
+      <AssetProcessing />
 
       {/* ── Full client check ─────────────────────────────────────────────── */}
       <div className="border border-border rounded p-4 space-y-3" data-tour="ClientCheck">

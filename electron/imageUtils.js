@@ -153,7 +153,7 @@ const NOT_MODIFIED = Symbol("not-modified");
 // short-circuits to NOT_MODIFIED. Otherwise we return the bytes plus the
 // validators + a sha256 the caller can persist. When the origin sends no
 // validators, the caller can still compare content_length / content_hash.
-async function conditionalFetchImage(url, { cache, extraHeaders } = {}) {
+async function conditionalFetchImage(url, { cache, extraHeaders, requestOptions } = {}) {
   await assertLcMediaAllowed(url);
   const headers = {
     "User-Agent": ATLAS_USER_AGENT,
@@ -171,6 +171,7 @@ async function conditionalFetchImage(url, { cache, extraHeaders } = {}) {
     validateStatus: (status) =>
       (status >= 200 && status < 300) || status === 304 || status === 429 || status === 503,
     headers,
+    ...requestOptions,
   });
 
   if (response.status === 304) return { status: 304, notModified: NOT_MODIFIED };
@@ -917,6 +918,8 @@ module.exports = {
   buildMediaAssetBaseName,
   isPotentialAnimatedImage,
   getImageMetadata,
+  compressedFormatOf,
+  conditionalFetchImage,
   hasMultiplePages,
   sendImageDownloadProgress,
   ANIMATED_IMAGE_EXTENSIONS,

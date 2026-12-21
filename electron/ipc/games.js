@@ -23,6 +23,7 @@ const { calculatePathSize } = require('../pathSize')
 const { runDatabaseAudit, getInvalidMappingCount } = require('../db/audit')
 const { getCatalogIndexStatus, rebuildCatalogIndex, isRebuildInFlight, advanceWatermark, LAST_TRACKED_ATLAS_ID_KEY } = require('../db/catalogIndex')
 const { runClientAudit, repairClientAuditSection } = require('../db/clientAudit')
+const { withWishlistArtwork } = require('../db/f95ArtworkRepair')
 const { auditSeasonMerges, applySeasonMerge, applyAllSeasonMerges } = require('../db/seasonMerge')
 // Required directly for the same curated-ctx reason as tagOverrides above.
 const { addBlacklistEntry, removeBlacklistEntry, getBlacklistEntries } = require('../db/blacklist')
@@ -532,7 +533,8 @@ function registerGamesHandlers(ctx) {
   })
 
   ipcMain.handle('wishlist-list', async () => {
-    return await withMedia(await getWishlistEntries())
+    const entries = await withMedia(await getWishlistEntries())
+    return await withWishlistArtwork(require('../db/index').db, getAssetBasePath(), entries)
   })
 
   ipcMain.handle('wishlist-identities', async () => {
