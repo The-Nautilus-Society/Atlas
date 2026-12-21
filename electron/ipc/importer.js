@@ -4,6 +4,7 @@ const { writeConfigAtomic } = require('../config/writeConfigAtomic')
 const { ipcMain, dialog, BrowserWindow, app } = require('electron')
 const { downloadImages, buildBannerBaseName } = require('../imageUtils')
 const { findNewRemoteUrls, sourceFromRemoteUrl } = require('../db/mediaSources')
+const { archiveArtworkSources, archiveArtworkForDownload } = require('../db/artworkArchive')
 const path = require('path')
 const fs = require('fs')
 const fsp = require('fs').promises
@@ -975,6 +976,8 @@ const downloadMediaForInstalledGame = async ({
   inferSource,
   isVideoUrl,
   downloadImagesFn = downloadImages,
+  loadArchiveAssets = null,
+  upsertMediaAsset = null,
   onProgress = null,
   onDone = null,
   requestDelayMs = 0,
@@ -1000,7 +1003,10 @@ const downloadMediaForInstalledGame = async ({
       .map((url) => String(url || "").trim())
       .filter((url) => url && !isVideoUrl(url)),
   );
-  if (newBannerUrls.length === 0 && newPreviewUrls.length === 0) {
+  const archiveAssets = loadArchiveAssets
+    ? await loadArchiveAssets([...newBannerUrls, ...newPreviewUrls]).catch(() => [])
+    : [];
+  if (newBannerUrls.length === 0 && newPreviewUrls.length === 0 && archiveAssets.length === 0) {
     const skipped = { skipped: true, downloaded: 0 };
     if (onDone) onDone(skipped);
     return skipped;
@@ -1027,6 +1033,7 @@ const downloadMediaForInstalledGame = async ({
       {
         source: newBannerUrls[0] ? inferSource(newBannerUrls[0]) : "remote",
         appendPreviews: true,
+        ...(archiveAssets.length ? { additionalAssets: archiveAssets, upsertMediaAsset } : {}),
         requestDelayMs,
         blockedSources,
         onRateLimited,
@@ -1523,7 +1530,9 @@ module.exports = function registerImporterHandlers(ctx) {
     // Paced like every other download path. Without the configured delay
     // this fires one game of unpaced requests, which is what gets a source
     // rate-limited. The block set and toast match import and refresh runs.
-    const installMediaSettings = getMediaPerformanceSettings(getLiveConfig());
+    const liveConfig = getLiveConfig();
+    const installMediaSettings = getMediaPerformanceSettings(liveConfig);
+    const archiveSources = archiveArtworkSources(liveConfig);
     const installBlockedSources = new Set();
     await downloadMediaForInstalledGame({
       recordId,
@@ -1538,6 +1547,10 @@ module.exports = function registerImporterHandlers(ctx) {
       updatePreviews,
       inferSource: sourceFromRemoteUrl,
       isVideoUrl,
+      loadArchiveAssets: archiveSources.length ? claimed => archiveArtworkForDownload({
+        recordId, dataDir, sources: archiveSources, claimed, blockedSources: installBlockedSources,
+      }) : null,
+      upsertMediaAsset,
       requestDelayMs: installMediaSettings.mediaRequestDelayMs,
       blockedSources: installBlockedSources,
       onRateLimited: (source, retryAfterMs) => {
@@ -4334,6 +4347,8 @@ async function runGameImport(event, params, session) {
         const recordId = importedGame.recordId;
         const ids = await resolveImportMediaIdentifiers(recordId, importedGame);
         const { dbAtlasId, f95Id, steamId, gogId } = ids;
+        const archiveSources = getMediaStorageMode() === "download"
+          ? archiveArtworkSources(ctx.appConfig || appConfig) : [];
 
         if (steamId) {
           try {
@@ -4351,7 +4366,7 @@ async function runGameImport(event, params, session) {
           }
         }
 
-        if (!dbAtlasId && !steamId && !gogId) {
+        if (!dbAtlasId && !steamId && !gogId && !archiveSources.length) {
           progress++;
           imageSummary.processed++;
           imageSummary.skipped++;
@@ -4388,6 +4403,16 @@ async function runGameImport(event, params, session) {
           ? (await getAllDownloadableAssetUrlsForRecord(recordId, { downloadVideos, sourceOrder }))
               .filter((asset) => asset.targetKind !== "preview" && asset.url !== bannerUrl)
           : [];
+        if (archiveSources.length) {
+          const extras = await archiveArtworkForDownload({ recordId, dataDir, sources: archiveSources, blockedSources,
+            claimed: [bannerUrl, ...screenUrls.slice(0, previewCount).map(item => item.url), ...additionalAssets.map(item => item.url)],
+            coveredSources: additionalAssets.map(item => item.source),
+          }).catch(err => {
+            console.warn('Optional artwork archive inventory failed:', err.message)
+            return []
+          });
+          additionalAssets.push(...extras);
+        }
         const totalImages =
           (downloadBannerImages && bannerUrl ? 2 : 0) + previewCount + additionalAssets.length;
 

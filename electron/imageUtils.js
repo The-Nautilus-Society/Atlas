@@ -124,6 +124,24 @@ function hasMultiplePages(metadata) {
 // instead of decoding + re-encoding through sharp (which wastes CPU and, for
 // webp->webp, drops a second generation of lossy quality).
 const ALREADY_COMPRESSED_FORMATS = new Set(["webp", "avif"]);
+// Bulk archiving uses known provider/CDN hosts, not arbitrary hyperlinks
+// embedded in title metadata. Validate redirects before following them.
+const ARCHIVE_IMAGE_HOSTS = {
+  f95: ["f95zone.to"],
+  lewdcorner: ["lewdcorner.com"],
+  steam: ["steamstatic.com", "steamcdn-a.akamaihd.net"],
+  gog: ["gog.com", "gog-statics.com"],
+};
+
+function isArchiveArtworkUrl(source, value) {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !url.port &&
+      Boolean(ARCHIVE_IMAGE_HOSTS[source]?.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`))) &&
+      !/\.(mp4|webm|m4v|mpd|m3u8)$/i.test(url.pathname);
+  } catch { return false; }
+}
+
 const ORIGINAL_STILL_EXTENSIONS = new Map([
   ["avif", "avif"], ["webp", "webp"], ["jpeg", "jpg"], ["png", "png"], ["gif", "gif"],
 ]);
@@ -775,7 +793,12 @@ async function downloadImages(
     const asset = additionalAssets[i];
     const url = asset.url;
     const assetSource = asset.source || "remote";
+    if (asset.archive && !isArchiveArtworkUrl(assetSource, url)) continue;
     if (isSourceBlocked(assetSource)) {
+      if (asset.archive) {
+        imageProgress++;
+        reportProgress();
+      }
       result.skipped = true;
       result.skipReasons.push(`asset ${asset.assetType || i + 1} skipped: ${assetSource} rate-limited`);
       continue;
@@ -822,8 +845,16 @@ async function downloadImages(
         if (!existedBefore) {
           // Derivative is absent, so fetch unconditionally (no validators) and
           // record fresh validators for next time.
+          if (asset.archive) await delay(Math.max(1000, requestDelayMs));
           const res = await conditionalFetchImage(url, {
-            extraHeaders: withAuthCookie(url, {}),
+            extraHeaders: asset.archive ? withMediaAuthHeaders(url, {}) : withAuthCookie(url, {}),
+            requestOptions: asset.archive ? {
+              timeout: 25000,
+              maxContentLength: 32 * 1024 * 1024,
+              beforeRedirect: (options) => {
+                if (!isArchiveArtworkUrl(assetSource, options.href)) throw new Error("Unexpected artwork redirect");
+              },
+            } : undefined,
           });
           if (res.rateLimited) {
             markSourceRateLimited(assetSource, res.retryAfterMs);
@@ -831,7 +862,7 @@ async function downloadImages(
           }
           [localPath] = await writeStillImages(Buffer.from(res.bytes), [
             { basePath: imagePath, targetWidth: getMediaAssetMaxWidth(asset.assetType) },
-          ], isF95Artwork(parsedUrl));
+          ], asset.archive || isF95Artwork(parsedUrl));
           if (upsertMediaSourceCache && res.validators) {
             await upsertMediaSourceCache({
               recordId,
@@ -859,7 +890,13 @@ async function downloadImages(
         continue;
       }
 
-      if (upsertMediaAsset) {
+      if (asset.archive && asset.targetKind === "preview") {
+        // Reuse the normal gallery rows so archived screenshots appear merged
+        // and remain available to the existing reorder/delete actions.
+        await updatePreviews(recordId, relativeAssetPath, url);
+        result.previewRowsWritten++;
+        result.localPreviewPaths.push(relativeAssetPath);
+      } else if (upsertMediaAsset) {
         await upsertMediaAsset({
           recordId,
           source: asset.source || "remote",
@@ -881,7 +918,7 @@ async function downloadImages(
         progress: imageProgress,
         total: totalImages,
       });
-      if (requestDelayMs > 0) await delay(requestDelayMs);
+      if (!asset.archive && requestDelayMs > 0) await delay(requestDelayMs);
     } catch (err) {
       if (err instanceof RateLimitError) {
         result.skipped = true;
@@ -916,6 +953,7 @@ module.exports = {
   buildBannerBaseName,
   buildPreviewBaseName,
   buildMediaAssetBaseName,
+  isArchiveArtworkUrl,
   isPotentialAnimatedImage,
   getImageMetadata,
   compressedFormatOf,
