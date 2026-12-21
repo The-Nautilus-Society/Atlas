@@ -311,7 +311,7 @@ describe('network gate wiring', () => {
 
   it('every axios image download asks the gate first', () => {
     const utils = read('electron/imageUtils.js')
-    const cond = utils.slice(utils.indexOf('async function conditionalFetchImage'), utils.indexOf('async function encodeToWebp'))
+    const cond = utils.slice(utils.indexOf('async function conditionalFetchImage'), utils.indexOf('function findStillImage'))
     expect(cond).toMatch(/^\s*await assertLcMediaAllowed\(url\);/m)
     expect(utils.match(/await assertLcMediaAllowed\(url\)/g)).toHaveLength(2)
     const ipcMedia = read('electron/ipc/media.js')

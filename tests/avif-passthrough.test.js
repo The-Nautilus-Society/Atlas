@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import Module from 'node:module'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -21,7 +21,8 @@ Module._load = function (request, ...rest) {
   if (request === 'electron') return electronStub
   return originalLoad.call(this, request, ...rest)
 }
-const { __testables } = require('../electron/imageUtils.js')
+const { __testables, downloadImages } = require('../electron/imageUtils.js')
+const axios = require('axios')
 Module._load = originalLoad
 
 let dir
@@ -31,39 +32,66 @@ afterAll(() => { try { fs.rmSync(dir, { recursive: true, force: true }) } catch 
 const image = (format, width = 400) =>
   sharp({ create: { width, height: 200, channels: 3, background: { r: 200, g: 40, b: 90 } } })[format]().toBuffer()
 
-describe('AVIF sources are stored verbatim (#244)', () => {
-  it('writes an AVIF within the target width byte-for-byte', async () => {
-    const bytes = await image('avif')
-    const dest = path.join(dir, 'banner_sc.webp')
-    const result = await __testables.encodeToWebp(bytes, dest, 600)
-    expect(result.reencoded).toBe(false)
-    expect(fs.readFileSync(dest).equals(bytes)).toBe(true)
-  })
-
-  it('keeps AVIF verbatim per size when encoding several sizes', async () => {
-    const bytes = await image('avif')
-    const small = path.join(dir, 'b_sc.webp')
-    const large = path.join(dir, 'b_mc.webp')
-    await __testables.encodeToWebpSizes(bytes, [
-      { destPath: small, targetWidth: 600 },
-      { destPath: large, targetWidth: 1260 },
-    ])
-    expect(fs.readFileSync(small).equals(bytes)).toBe(true)
-    expect(fs.readFileSync(large).equals(bytes)).toBe(true)
-  })
-
-  it('still resizes an AVIF wider than the target', async () => {
+describe('AVIF sources are stored verbatim with a matching suffix (#244)', () => {
+  it('saves the large AVIF derivative unchanged and the resized small one as WebP', async () => {
     const bytes = await image('avif', 900)
-    const dest = path.join(dir, 'wide_sc.webp')
-    const result = await __testables.encodeToWebp(bytes, dest, 600)
-    expect(result.reencoded).toBe(true)
-    expect((await sharp(dest).metadata()).width).toBe(600)
+    const [small, large] = await __testables.writeStillImages(bytes, [
+      { basePath: path.join(dir, 'b_sc'), targetWidth: 600 },
+      { basePath: path.join(dir, 'b_mc'), targetWidth: 1260 },
+    ])
+    expect(path.basename(small)).toBe('b_sc.webp')
+    expect(path.basename(large)).toBe('b_mc.avif')
+    expect(fs.readFileSync(large).equals(bytes)).toBe(true)
+    expect(await sharp(small).metadata()).toMatchObject({ width: 600, format: 'webp' })
   })
 
   it('still re-encodes PNG', async () => {
-    const dest = path.join(dir, 'png_sc.webp')
-    const result = await __testables.encodeToWebp(await image('png'), dest, 600)
-    expect(result.reencoded).toBe(true)
+    const [dest] = await __testables.writeStillImages(await image('png'), [
+      { basePath: path.join(dir, 'png_sc'), targetWidth: 600 },
+    ])
+    expect(path.extname(dest)).toBe('.webp')
     expect((await sharp(dest).metadata()).format).toBe('webp')
+  })
+
+  it('records the actual paths of downloaded banners, previews and additional assets', async () => {
+    const bytes = await image('avif', 900)
+    const get = vi.spyOn(axios, 'get').mockResolvedValue({ status: 200, data: bytes, headers: {} })
+    const banner = vi.fn()
+    const preview = vi.fn()
+    const asset = vi.fn()
+    const download = () => downloadImages(
+      1, 1, () => {}, true, true, 'Unlimited', false, dir,
+      async () => 'https://example.test/banner.png',
+      async () => ['https://example.test/preview.jpg'],
+      banner, preview, {
+        source: 'f95',
+        additionalAssets: [{ source: 'f95', assetType: 'media_asset', url: 'https://example.test/asset.jpeg' }],
+        upsertMediaAsset: asset,
+      },
+    )
+    try {
+      const result = await download()
+      expect(result.success).toBe(true)
+      expect(banner.mock.calls.map(([, relative]) => path.extname(relative))).toEqual(['.avif', '.webp'])
+      expect(path.extname(preview.mock.calls[0][1])).toBe('.avif')
+      expect(path.extname(asset.mock.calls[0][0].path)).toBe('.avif')
+      for (const relative of [result.localBannerPath, ...result.localPreviewPaths, ...result.localMediaAssetPaths]) {
+        expect(fs.readFileSync(path.join(dir, 'images', '1', path.basename(relative))).equals(bytes)).toBe(true)
+      }
+      expect(get).toHaveBeenCalledTimes(3)
+
+      // Existing derivatives should not be downloaded again. Also exercise a
+      // legacy .webp-named AVIF, which must remain readable without migration.
+      const originalPreview = path.join(dir, 'images', '1', path.basename(result.localPreviewPaths[0]))
+      fs.renameSync(originalPreview, originalPreview.replace(/\.avif$/, '.webp'))
+      get.mockClear()
+      const cached = await download()
+      expect(cached.filesExisting).toBe(4)
+      expect(cached.localPreviewPaths[0]).toMatch(/\.webp$/)
+      expect(cached.localBannerPath).toBe(result.localBannerPath)
+      expect(get).not.toHaveBeenCalled()
+    } finally {
+      get.mockRestore()
+    }
   })
 })
