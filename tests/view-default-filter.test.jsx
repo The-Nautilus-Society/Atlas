@@ -65,3 +65,18 @@ it('snapshots criteria only on explicit save and keeps separate defaults for eac
   saveViewDefault('local', null)
   expect(loadViewDefault('local')).toMatchObject({ sort: 'newlyPlayed', sortDirection: 'desc', tags: [] })
 })
+
+it('keeps Favorites sorting and exclusions separate from Library while preserving favorites-only (#92)', () => {
+  saveViewDefault('local', { sort: 'name', sortDirection: 'asc', tags: ['library'] })
+  saveViewDefault('favorites', { excludedTags: ['hidden'], favoritesOnly: false, excludeFavorites: true })
+  rememberDefaultSort('favorites', '', { sort: 'newlyPlayed', sortDirection: 'desc' })
+  expect(loadViewDefault('favorites')).toMatchObject({
+    sort: 'newlyPlayed', sortDirection: 'desc', excludedTags: ['hidden'],
+    favoritesOnly: true, excludeFavorites: false,
+  })
+  expect(loadViewDefault('local')).toMatchObject({ sort: 'name', sortDirection: 'asc', tags: ['library'] })
+  saveViewDefault('favorites', null)
+  expect(loadViewDefault('favorites')).toMatchObject({
+    sort: 'newlyPlayed', sortDirection: 'desc', excludedTags: [], favoritesOnly: true,
+  })
+})

@@ -373,7 +373,9 @@ const readStoredViewDefault = (mode, storage) => {
 
 export const loadViewDefault = (mode, storage) => {
   const { filters, sorting } = readStoredViewDefault(mode, storage)
-  return normalizeFilterState({ ...defaultFilters, ...filters, ...sorting })
+  // Favorites is a Library shortcut, but its defaults must never show non-favorites.
+  const scope = mode === 'favorites' ? { favoritesOnly: true, excludeFavorites: false } : {}
+  return normalizeFilterState({ ...defaultFilters, ...filters, ...sorting, ...scope })
 }
 
 const writeViewDefault = (mode, value, storage) => {

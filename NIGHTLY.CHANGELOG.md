@@ -8,7 +8,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
-- **Filters (#92)** Library, Browse, and Wishlist remember their default sort and direction. Save tags and other criteria as the view default without changing saved presets.
+- **Filters (#92)** Library, Browse, Wishlist, and Favorites remember their default sort and direction. Save tags and other criteria as the view default without changing saved presets.
 
 - **Importer (#207)** The Scan Scheme list has a JDownloader 2 preset for F95 package names such as `Completed - Title [v1.0] [Creator]`.
 - **Library (#206)** When a banner fails to load (common on LewdCorner), the tile shows the game's first preview instead of staying empty.
