@@ -97,7 +97,7 @@ it('shows a specific early-stop reason and low-resolution count', async () => {
   render(<AssetProcessing />)
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh links and repair images' })) })
   await act(() => ipc.finish({ ...repaired, limited: false, blocked: true, stoppedAtThread: '102',
-    stopReason: 'timeout', skippedLowResolution: 2 }))
+    stopReason: 'verification', skippedLowResolution: 2 }))
   expect(screen.getByText(/2 low-resolution copies skipped/)).toBeTruthy()
-  expect(screen.getByText(/Stopped early at F95Zone thread 102.*timed out/)).toBeTruthy()
+  expect(screen.getByText(/Stopped early at F95Zone thread 102.*asked for verification/)).toBeTruthy()
 })
