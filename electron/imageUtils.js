@@ -213,6 +213,7 @@ async function conditionalFetchImage(url, { cache, extraHeaders, requestOptions 
     bytes,
     validators: { etag, lastModified, contentLength, contentHash },
     unchangedByHash,
+    ...(response.headers?.["cf-mitigated"] === "challenge" ? { verificationRequired: true } : {}),
   };
 }
 

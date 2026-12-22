@@ -2,9 +2,7 @@ import { useEffect, useState } from 'react'
 
 const stopMessages = {
   'signed-out': 'F95Zone returned a signed-out page.',
-  canceled: 'Browser verification was closed before it finished.',
-  timeout: 'The F95Zone request or verification window timed out.',
-  verification: 'F95Zone asked for browser verification that could not be completed.',
+  verification: 'F95Zone asked for verification while downloading an image. Verify through the normal site sign-in before retrying.',
 }
 
 // Keep this separate from automatic maintenance: checking is local and read-only,
@@ -52,11 +50,11 @@ export default function AssetProcessing() {
   const progressLabel = refreshing ? 'Titles processed' : 'Image records scanned'
   const status = counted
     ? refreshing
-      ? `Refreshing titles: ${progress.processed.toLocaleString()} of ${progress.total.toLocaleString()} finished${progress.imagesTotal > 0 ? ` · Image ${progress.image.toLocaleString()} of ${progress.imagesTotal.toLocaleString()} for the current title` : ''}`
+      ? `Checking catalog artwork: ${progress.processed.toLocaleString()} of ${progress.total.toLocaleString()} finished${progress.imagesTotal > 0 ? ` · Image ${progress.image.toLocaleString()} of ${progress.imagesTotal.toLocaleString()} for the current title` : ''}`
       : progress.reusing
         ? `Reusing recent scan for unchanged files: ${progress.processed.toLocaleString()} of ${progress.total.toLocaleString()} records checked`
         : `Scanning image records: ${progress.processed.toLocaleString()} of ${progress.total.toLocaleString()}`
-    : refreshing ? 'Preparing to refresh F95Zone links…' : 'Finding saved F95Zone artwork…'
+    : refreshing ? 'Preparing to check AtlasDB artwork…' : 'Finding saved F95Zone artwork…'
 
   return (
     <section className="border border-border rounded p-4 space-y-3">
@@ -77,20 +75,19 @@ export default function AssetProcessing() {
             aria-describedby="f95-image-repair-help" disabled={!!running} onClick={() => run(true)}>
             Refresh links and repair images
           </button>
-          <p id="f95-image-repair-help" className="text-xs text-muted">Downloads newly listed artwork. Replaces an old image only after saving a verified AVIF.</p>
+          <p id="f95-image-repair-help" className="text-xs text-muted">Uses your synced AtlasDB artwork list, not live forum threads. Replaces old artwork only after saving a verified AVIF.</p>
         </div>
       </div>
       <div className="text-sm" aria-live="polite">
-        {running && <p>{progress?.waitingForVerification
-          ? 'Waiting for you to complete F95Zone verification in the sign-in window.'
-          : status}</p>}
+        {running && <p>{status}</p>}
         {error && <p className="text-danger">{error}</p>}
         {!running && result && (
           <>
             {!result.repair && <p>Scan complete. No artwork files changed.</p>}
             <p>{result.checked.toLocaleString()} images checked · {result.avif.toLocaleString()} already AVIF · {result.candidates.toLocaleString()} repair candidates</p>
             {result.repair && <p>
-              {result.refreshed.toLocaleString()} of {result.titles.toLocaleString()} titles refreshed · {result.replaced.toLocaleString()} replaced · {result.kept.toLocaleString()} kept · {result.added.toLocaleString()} new images added
+              {result.refreshed.toLocaleString()} of {result.titles.toLocaleString()} titles with catalog artwork · {result.replaced.toLocaleString()} replaced · {result.kept.toLocaleString()} kept · {result.added.toLocaleString()} new images added
+              {result.noCatalogArtwork > 0 && ` · ${result.noCatalogArtwork.toLocaleString()} titles had no F95 artwork listed`}
               {result.reused > 0 && ` · Reused formats for ${result.reused.toLocaleString()} unchanged images`}
               {result.cleanup > 0 && ` · ${result.cleanup.toLocaleString()} old copies left on disk`}
               {result.limited && '. F95Zone asked Atlas to slow down, so the run stopped early.'}

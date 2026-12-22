@@ -7,7 +7,6 @@ const { setTimeout: wait } = require('node:timers/promises')
 const sharp = require('sharp')
 const { withDbTransaction } = require('./writeLock')
 const { f95ArtworkKeys, orderF95Artwork } = require('./mediaSources')
-const { SITES, firstPostBody, parseAttributes } = require('../downloads/xenforoThreadParser')
 const { compressedFormatOf, conditionalFetchImage, withMediaAuthHeaders } = require('../imageUtils')
 
 const origin = 'https://f95zone.to'
@@ -38,12 +37,17 @@ function f95Url(value) {
   } catch { return null }
 }
 
+function f95CdnUrl(value) {
+  const url = f95Url(value)
+  return url && new URL(url).hostname === 'attachments.f95zone.to' ? url : null
+}
+
 const restrictedRequest = {
   timeout: 25000,
   maxContentLength: 32 * 1024 * 1024,
   maxRedirects: 3,
   beforeRedirect: (opts) => {
-    if (!f95Url(opts.href)) throw new Error('Unexpected F95Zone redirect')
+    if (!f95CdnUrl(opts.href)) throw new Error('Unexpected F95Zone artwork CDN redirect')
     // Do not forward credentials across hosts. The library already strips them
     // on untrusted redirects; strip explicitly even between F95 subdomains.
     for (const key of Object.keys(opts.headers)) {
@@ -52,74 +56,18 @@ const restrictedRequest = {
   },
 }
 
-// Only trust media in the refreshed title's first post, never a reply,
-// an order/index guess, or a similarly named attachment from another title.
-function threadArtwork(html, threadId) {
-  const htmlTag = html.match(/<html\b([^>]*)>/i)
-  const key = htmlTag && parseAttributes(htmlTag[1])['data-content-key']
-  if (key !== `thread-${threadId}`) return null
-  const body = firstPostBody(html, SITES.f95)
-  if (body === null) return null
-  const urls = new Map()
-  let fullSizeLinkEnd = 0
-  let parentAliases = null
-  for (const { 1: tag, 2: attrText, index } of body.matchAll(/<(img|a)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
-    const link = tag.toLowerCase() === 'a'
-    const attrs = parseAttributes(attrText)
-    if (link && !/\bjs-lbImage\b/.test(attrs.class || '')) continue
-    const values = link ? [attrs.href] : [attrs['data-url'], attrs['data-src'], attrs.src]
-    // Choose the actual artwork once, not both the lazy placeholder and image.
-    const candidates = values.map(value => f95Url(value?.replace(/&amp;/gi, '&'))).filter(value => {
-      if (!value) return false
-      const parsed = new URL(value)
-      return parsed.hostname === 'attachments.f95zone.to' || /^\/attachments\//i.test(parsed.pathname)
-    })
-    const [url] = candidates
-    if (!url) continue
-    if (!link && parentAliases && index < fullSizeLinkEnd) {
-      parentAliases.add(url)
-      continue
-    }
-    if (!urls.has(url)) urls.set(url, new Set())
-    urls.get(url).add(url)
-    // A lightbox link wraps a thumbnail of the same artwork. Don't import both.
-    if (link) {
-      const close = /<\/a\s*>/gi
-      close.lastIndex = index
-      fullSizeLinkEnd = close.exec(body)?.index ?? 0
-      parentAliases = urls.get(url)
-    }
+// Use the same synced AtlasDB screenshots and banner links as the ordinary
+// artwork refresh. The comma-separated screens column carries the catalog order.
+async function catalogArtwork(db, threadId) {
+  const [row] = await all(db, 'SELECT banner_url, screens FROM f95_zone_data WHERE f95_id = ?', [threadId])
+  const screens = await all(db, 'SELECT screen_url FROM f95_zone_screens WHERE f95_id = ? ORDER BY rowid', [threadId])
+  const groups = new Map()
+  for (const value of [row?.banner_url, ...String(row?.screens || '').split(','), ...screens.map(r => r.screen_url)]) {
+    const url = f95CdnUrl(String(value || '').trim())
+    if (!url || /\.(mp4|webm|m4v|mpd)$/i.test(new URL(url).pathname)) continue
+    groups.set(url, [url])
   }
-  return urls
-}
-
-// Reuse the normal browser session for a manually requested repair. A bulk
-// run may present one provider verification window; user cancellation or a
-// second challenge stops the run rather than prompting for each title.
-function createArtworkThreadRefresh(onVerification, fetchThread = (...args) =>
-  require('../ipc/updateLinks').fetchThreadHtml(...args)) {
-  let prepared = false
-  let verificationUsed = false
-  return async (threadId) => {
-    const seedSession = !prepared
-    prepared = true
-    const { html } = await fetchThread(threadId, {
-      refreshCookies: false,
-      seedSession,
-      requestTimeoutMs: 25000,
-      challengeOnly: true,
-      allowVerificationWindow: !verificationUsed,
-      onVerification: () => {
-        verificationUsed = true
-        onVerification()
-      },
-    })
-    const attrs = html.match(/<html\b([^>]*)>/i)?.[1]
-    if (attrs && parseAttributes(attrs)['data-logged-in'] === 'false') {
-      throw Object.assign(new Error('F95Zone returned a signed-out page'), { code: 'NO_SESSION' })
-    }
-    return threadArtwork(html, threadId)
-  }
+  return groups.size ? groups : null
 }
 
 // The AVIF request is unconditional: a 304 against a prior WebP negotiation
@@ -130,6 +78,9 @@ async function fetchArtwork(url) {
     requestOptions: restrictedRequest,
   })
   if (result.rateLimited) throw Object.assign(new Error('F95Zone is busy'), { status: result.status })
+  if (result.verificationRequired) {
+    throw Object.assign(new Error('F95Zone requires verification for this image'), { code: 'VERIFICATION_REQUIRED' })
+  }
   return result.bytes
 }
 
@@ -288,7 +239,7 @@ async function appendArtwork(db, base, recordId, url, bytes, ext) {
 // Start from Library and Wishlist records, never the Browse catalog.
 // Installed versions and Favorite state do not affect eligibility.
 async function processF95Artwork({ db, base, repair, onProgress = () => {}, onChanged = () => {},
-  refresh, download = fetchArtwork, pace = () => wait(1500), now = Date.now }) {
+  listArtwork = threadId => catalogArtwork(db, threadId), download = fetchArtwork, pace = () => wait(1500), now = Date.now }) {
   const root = await fs.realpath(base)
   const cachePath = path.join(root, 'data', 'f95-format-scan-v1.json')
   const started = now()
@@ -309,7 +260,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     WHERE owned AND lower(url) LIKE 'https://%f95zone.to/%'
     ORDER BY record_id, file`)
   const report = { checked: 0, avif: 0, candidates: 0, titles: titles.length, refreshed: 0,
-    replaced: 0, kept: 0, added: 0, cleanup: 0, reused: 0, skippedLowResolution: 0, limited: false, blocked: false, stopReason: null }
+    replaced: 0, kept: 0, added: 0, cleanup: 0, reused: 0, noCatalogArtwork: 0, skippedLowResolution: 0, limited: false, blocked: false, stopReason: null }
   const seen = new Set()
   const scanProgress = (processed) => onProgress({
     phase: 'scan', processed, total: rows.length,
@@ -348,34 +299,17 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
 
   let processed = 0
   const refreshedThreads = new Map()
-  const refreshThread = refresh || createArtworkThreadRefresh(() => {
-    onProgress({ phase: 'refresh', processed, total: report.titles, waitingForVerification: true })
-  })
   for (const [recordId, { threadId, assets, known, originals, savedFiles }] of byTitle) {
     if (report.limited || report.blocked) break
     onProgress({ phase: 'refresh', processed, total: report.titles })
     let urls
-    try {
-      if (/^\d+$/.test(String(threadId))) {
-        const key = String(threadId)
-        if (!refreshedThreads.has(key)) {
-          await pace()
-          refreshedThreads.set(key, null)
-          refreshedThreads.set(key, await refreshThread(key))
-        }
-        urls = refreshedThreads.get(key)
-        if (urls) report.refreshed++
-      }
-    } catch (err) {
-      const status = err.status ?? err.response?.status
-      report.limited = [429, 503].includes(status)
-      if (err.code === 'NO_SESSION' || status === 401) report.stopReason = 'signed-out'
-      else if (err.code === 'CANCELED') report.stopReason = 'canceled'
-      else if (err.code === 'TIMEOUT' || err.name === 'TimeoutError' || err.code === 'ABORT_ERR') report.stopReason = 'timeout'
-      else if (err.blocked === true || err.code === 'VERIFICATION_REQUIRED') report.stopReason = 'verification'
-      report.blocked = report.stopReason !== null
-      if (report.blocked) report.stoppedAtThread = String(threadId)
+    if (/^\d+$/.test(String(threadId))) {
+      const key = String(threadId)
+      if (!refreshedThreads.has(key)) refreshedThreads.set(key, await listArtwork(key))
+      urls = refreshedThreads.get(key)
     }
+    if (urls?.size) report.refreshed++
+    else report.noCatalogArtwork++
     let changed = false
     const byKey = new Map()
     for (const asset of assets) {
@@ -388,7 +322,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     const queued = new Set()
     const pending = []
     for (const [url, aliases] of groups) {
-      if (!f95Url(url)) continue
+      if (!f95CdnUrl(url)) continue
       const keys = [...new Set([...aliases].flatMap(f95ArtworkKeys))]
       if (keys.some(key => originals.has(key) || queued.has(key))) continue
       const matches = [...new Set(keys.flatMap(key => byKey.get(key) || []))]
@@ -398,7 +332,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     }
     let savedHashes
     for (const [i, { url, matches }] of pending.entries()) {
-      if (report.limited) break
+      if (report.limited || report.blocked) break
       onProgress({ phase: 'refresh', processed, total: report.titles, image: i + 1, imagesTotal: pending.length })
       let bytes, meta, ext
       try {
@@ -415,7 +349,14 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
         }
         await image.stats() // Decode pixels, not just an otherwise valid header.
       } catch (err) {
-        report.limited = [429, 503].includes(err.status ?? err.response?.status)
+        const status = err.status ?? err.response?.status
+        report.limited = [429, 503].includes(status)
+        if (status === 401 || err.code === 'VERIFICATION_REQUIRED' ||
+            err.response?.headers?.['cf-mitigated'] === 'challenge') {
+          report.blocked = true
+          report.stopReason = status === 401 ? 'signed-out' : 'verification'
+          report.stoppedAtThread = String(threadId)
+        }
         continue
       }
       if (!matches.length) {
@@ -501,4 +442,4 @@ async function withWishlistArtwork(db, base, entries) {
   })
 }
 
-module.exports = { processF95Artwork, threadArtwork, withWishlistArtwork, createArtworkThreadRefresh }
+module.exports = { processF95Artwork, withWishlistArtwork }

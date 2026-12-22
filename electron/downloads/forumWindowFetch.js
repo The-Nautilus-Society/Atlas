@@ -292,8 +292,6 @@ async function withWindowFallback(threadId, cookieHeader, {
   stages,
   onSteer = null,
   timeoutMs,
-  allowVerificationWindow = true,
-  challengeOnly = false,
 }) {
   // One window run per fetch; onSteer keeps the status that forced it.
   const viaWindow = async () => {
@@ -303,24 +301,15 @@ async function withWindowFallback(threadId, cookieHeader, {
     stages.windowMs = Date.now() - windowStartedAt;
     return { html, stages };
   };
-  const status = response.status;
-  if (!response.ok && status !== 403) {
-    throw Object.assign(new Error(`${siteLabel} returned ${status} for thread ${threadId}`), { status });
+  if (!response.ok) {
+    if (response.status === 403 && isAvailable()) return viaWindow();
+    throw new Error(`${siteLabel} returned ${response.status} for thread ${threadId}`);
   }
-  let body;
-  // Bulk tasks only offer the verification window for a provider challenge,
-  // not every possible forbidden title. Keep download lookups as they were.
-  const challenged = response.headers?.get?.("cf-mitigated") === "challenge"
-    || (!challengeOnly && status === 403)
-    || ((response.ok || status === 403 && challengeOnly) && isCloudflareChallenge(body = await response.text()));
-  if (challenged && allowVerificationWindow && isAvailable()) return viaWindow();
-  if (!response.ok || (challenged && challengeOnly)) {
-    throw Object.assign(new Error(`${siteLabel} returned ${status} for thread ${threadId}`), {
-      status,
-      code: challenged ? "VERIFICATION_REQUIRED" : "",
-    });
-  }
-  return { html: body ?? await response.text(), stages };
+  const body = await response.text();
+  // An interstitial can arrive signed HTTP 200; parsing it yields a guest
+  // render and a misleading re-add-your-account error.
+  if (isCloudflareChallenge(body) && isAvailable()) return viaWindow();
+  return { html: body, stages };
 }
 
 module.exports = {

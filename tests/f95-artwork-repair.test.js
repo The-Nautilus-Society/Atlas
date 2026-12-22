@@ -5,7 +5,7 @@ import path from 'node:path'
 import sharp from 'sharp'
 import sqlite3 from 'sqlite3'
 
-const { processF95Artwork, threadArtwork, withWishlistArtwork, createArtworkThreadRefresh } = require('../electron/db/f95ArtworkRepair')
+const { processF95Artwork, withWishlistArtwork } = require('../electron/db/f95ArtworkRepair')
 const cdn = 'https://attachments.f95zone.to/2023/02/'
 const files = Object.fromEntries(['banner', 'gone', 'legacy', 'bad', 'latest', 'ready', 'wishlist', 'direct']
   .map(name => [name, `${cdn}${name}.jpg`]))
@@ -30,7 +30,8 @@ beforeEach(async () => {
   await exec(`
     CREATE TABLE games (record_id INTEGER PRIMARY KEY, is_favorite INTEGER);
     CREATE TABLE f95_zone_mappings (record_id INTEGER, f95_id INTEGER);
-    CREATE TABLE f95_zone_data (f95_id INTEGER, atlas_id INTEGER);
+    CREATE TABLE f95_zone_data (f95_id INTEGER, atlas_id INTEGER, banner_url TEXT, screens TEXT);
+    CREATE TABLE f95_zone_screens (f95_id INTEGER, screen_url TEXT);
     CREATE TABLE atlas_mappings (record_id INTEGER, atlas_id INTEGER);
     CREATE TABLE wishlist_entries (wishlist_id INTEGER PRIMARY KEY, f95_id INTEGER, atlas_id INTEGER);
     CREATE TABLE f95_artwork_order (record_key TEXT PRIMARY KEY, groups_json TEXT NOT NULL);
@@ -41,7 +42,7 @@ beforeEach(async () => {
     INSERT INTO games VALUES (1, 1), (2, 0);
     INSERT INTO f95_zone_mappings VALUES (1, 101);
     INSERT INTO atlas_mappings VALUES (2, 20);
-    INSERT INTO f95_zone_data VALUES (102, 20), (103, 30);
+    INSERT INTO f95_zone_data (f95_id, atlas_id) VALUES (102, 20), (103, 30);
     INSERT INTO wishlist_entries VALUES (4, 104, NULL);
   `)
   ;[webp, avif, jpeg] = await Promise.all(['webp', 'avif', 'jpeg'].map(format => draw(format)))
@@ -50,16 +51,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await new Promise(resolve => db.close(resolve))
   await fs.rm(base, { recursive: true, force: true })
-})
-
-it('reads only actual attachments listed in the correct thread’s first post', () => {
-  const html = `<html data-content-key="thread-101"><div class="bbWrapper">
-    <div><img src="/styles/logo.png" /><img src="/styles/placeholder.svg" data-src="${files.banner}?x=1&amp;y=2"></div>
-    <a href="${files.bad}">not embedded artwork</a>
-    <a class="js-lbImage" href="${files.direct}"><img src="${files.bad}"></a><img src="${files.ready}">
-  </div><div class="bbWrapper"><img src="${files.gone}"></div></html>`
-  expect([...threadArtwork(html, '101').keys()]).toEqual([`${files.banner}?x=1&y=2`, files.direct, files.ready])
-  expect(threadArtwork(html, '102')).toBeNull()
 })
 
 it('audits without network, refreshes each mapped library title, and swaps only after verifying bytes', async () => {
@@ -86,7 +77,7 @@ it('audits without network, refreshes each mapped library title, and swaps only 
     return jpeg
   })
   const onProgress = vi.fn()
-  const audit = await run({ repair: false, refresh, download, onProgress })
+  const audit = await run({ repair: false, listArtwork: refresh, download, onProgress })
   expect(onProgress.mock.calls).toEqual([
     [{ phase: 'scan', processed: 0, total: 6 }],
     [{ phase: 'scan', processed: 6, total: 6 }],
@@ -96,7 +87,7 @@ it('audits without network, refreshes each mapped library title, and swaps only 
   expect(download).not.toHaveBeenCalled()
 
   onProgress.mockClear()
-  const report = await run({ repair: true, refresh, download, onProgress })
+  const report = await run({ repair: true, listArtwork: refresh, download, onProgress })
   expect(onProgress).toHaveBeenCalledWith({ phase: 'refresh', processed: 0, total: 3 })
   expect(onProgress).toHaveBeenCalledWith({ phase: 'refresh', processed: 0, total: 3, image: 1, imagesTotal: 4 })
   expect(onProgress).toHaveBeenLastCalledWith({ phase: 'refresh', processed: 3, total: 3 })
@@ -115,7 +106,7 @@ it('audits without network, refreshes each mapped library title, and swaps only 
   const [wishlist] = await withWishlistArtwork(db, base, [{ wishlist_id: 4, banner_url: files.wishlist }])
   expect(wishlist.banner_url).toMatch(/^atlas-media:\/\/local\//)
   expect(wishlist.saved_wishlist_artwork).toEqual([{ url: wishlist.banner_url, remoteUrl: files.wishlist }])
-  expect(await run({ repair: true, refresh, download })).toMatchObject({ added: 0, replaced: 0 })
+  expect(await run({ repair: true, listArtwork: refresh, download })).toMatchObject({ added: 0, replaced: 0 })
 })
 
 it('rolls back the staged replacement on a DB failure and stops on a busy source', async () => {
@@ -127,7 +118,7 @@ it('rolls back the staged replacement on a DB failure and stops on a busy source
     if (url === files.bad) throw Object.assign(new Error('busy'), { status: 429 })
     return avif
   })
-  expect(await run({ repair: true, refresh, download }))
+  expect(await run({ repair: true, listArtwork: refresh, download }))
     .toMatchObject({ refreshed: 1, limited: true, kept: 1, replaced: 0 })
   expect(await query('SELECT path FROM previews')).toEqual([{ path: original }])
   expect(await fs.readdir(path.dirname(path.join(base, original)))).toEqual(['banner.webp'])
@@ -141,10 +132,9 @@ it('reuses persisted format results after a blocked repair, but checks changed f
   await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [second, files.legacy])
   const started = 1_800_000_000_000
   const cacheFile = path.join(base, 'data', 'f95-format-scan-v1.json')
-  const noNetwork = vi.fn(async () => {
-    throw Object.assign(new Error('verify'), { blocked: true, status: 403 })
-  })
-  expect(await run({ repair: false, now: () => started, refresh: noNetwork }))
+  const noNetwork = vi.fn(async () => new Set([files.banner]))
+  const gated = vi.fn(async () => { throw Object.assign(new Error('verify'), { code: 'VERIFICATION_REQUIRED' }) })
+  expect(await run({ repair: false, now: () => started, listArtwork: noNetwork, download: gated }))
     .toMatchObject({ checked: 2, candidates: 2, reused: 0 })
   expect(noNetwork).not.toHaveBeenCalled()
   const saved = JSON.parse(await fs.readFile(cacheFile, 'utf8'))
@@ -153,42 +143,18 @@ it('reuses persisted format results after a blocked repair, but checks changed f
 
   await fs.writeFile(path.join(base, second), jpeg)
   const onProgress = vi.fn()
-  expect(await run({ repair: true, now: () => started + 1000, refresh: noNetwork, onProgress }))
+  expect(await run({ repair: true, now: () => started + 1000, listArtwork: noNetwork, download: gated, onProgress }))
     .toMatchObject({ checked: 2, candidates: 2, reused: 1, replaced: 0, blocked: true })
   expect(onProgress).toHaveBeenCalledWith({ phase: 'scan', processed: 0, total: 2, reusing: true })
   const updated = JSON.parse(await fs.readFile(cacheFile, 'utf8'))
   expect(updated).toMatchObject({ scannedAt: started, files: { [second]: { format: 'jpeg' } } })
 
-  expect(await run({ repair: true, now: () => started + 2000, refresh: noNetwork }))
+  expect(await run({ repair: true, now: () => started + 2000, listArtwork: noNetwork, download: gated }))
     .toMatchObject({ reused: 2, replaced: 0 })
-  expect(await run({ repair: true, now: () => started + 24 * 60 * 60 * 1000, refresh: noNetwork }))
+  expect(await run({ repair: true, now: () => started + 24 * 60 * 60 * 1000, listArtwork: noNetwork, download: gated }))
     .toMatchObject({ reused: 0, replaced: 0 })
   expect(await run({ repair: false, now: () => started + 24 * 60 * 60 * 1000 + 1 }))
     .toMatchObject({ reused: 0 })
-})
-
-it('uses the normal signed-in thread reader and allows one user verification window per run', async () => {
-  const onVerification = vi.fn()
-  const thread = vi.fn(async (id, options) => {
-    if (id === '101' && options.allowVerificationWindow) options.onVerification()
-    return { html: `<html data-content-key="thread-${id}" data-logged-in="true"><div class="bbWrapper"><img src="${files.banner}"></div></html>` }
-  })
-  const refresh = createArtworkThreadRefresh(onVerification, thread)
-  expect(await refresh('101')).toEqual(new Map([[files.banner, new Set([files.banner])]]))
-  expect(await refresh('102')).toEqual(new Map([[files.banner, new Set([files.banner])]]))
-  expect(onVerification).toHaveBeenCalledTimes(1)
-  expect(thread.mock.calls[0][1]).toMatchObject({
-    allowVerificationWindow: true, challengeOnly: true, seedSession: true, refreshCookies: false,
-  })
-  expect(thread.mock.calls[1][1]).toMatchObject({ allowVerificationWindow: false, seedSession: false })
-})
-
-it('treats a rendered guest thread as signed out instead of accepting its attachments', async () => {
-  const refresh = createArtworkThreadRefresh(() => {}, async () => ({
-    html: `<html data-content-key="thread-101" data-logged-in="false"><div class="bbWrapper"><img src="${files.banner}"></div></html>`,
-  }))
-  await expect(refresh('101')).rejects.toMatchObject({ code: 'NO_SESSION' })
-  expect(await run({ repair: true, refresh })).toMatchObject({ blocked: true, refreshed: 0, replaced: 0 })
 })
 
 it('does not add tiny thumbnails or replace a larger original with a smaller AVIF', async () => {
@@ -198,7 +164,7 @@ it('does not add tiny thumbnails or replace a larger original with a smaller AVI
   const smaller = await draw('avif', 200, 120)
   const refresh = async id => new Set(id === '101' ? [files.banner, files.bad, files.latest] : [])
   const download = async url => url === files.banner ? smaller : url === files.bad ? tiny : avif
-  expect(await run({ repair: true, refresh, download }))
+  expect(await run({ repair: true, listArtwork: refresh, download }))
     .toMatchObject({ added: 1, replaced: 0, kept: 1, skippedLowResolution: 2 })
   expect(await fs.readFile(path.join(base, original))).toEqual(webp)
   expect(await query('SELECT remote_url FROM previews ORDER BY remote_url'))
@@ -206,20 +172,19 @@ it('does not add tiny thumbnails or replace a larger original with a smaller AVI
 })
 
 it.each([
-  [{ code: 'NO_SESSION' }, 'signed-out'],
-  [{ code: 'CANCELED' }, 'canceled'],
-  [{ name: 'TimeoutError' }, 'timeout'],
+  [{ status: 401 }, 'signed-out'],
   [{ code: 'VERIFICATION_REQUIRED' }, 'verification'],
-])('reports a specific stop reason without counting the blocked title as finished', async (error, stopReason) => {
-  const refresh = vi.fn(async id => {
-    if (id === '102') throw Object.assign(new Error('not displayed to the user'), error)
-    return new Set()
+])('stops when an attachment needs sign-in or verification', async (error, stopReason) => {
+  const catalog = vi.fn(async id => new Set(id === '102' ? [files.direct] : [files.banner]))
+  const download = vi.fn(async url => {
+    if (url === files.direct) throw Object.assign(new Error('not displayed to the user'), error)
+    return avif
   })
   const onProgress = vi.fn()
-  expect(await run({ repair: true, refresh, onProgress })).toMatchObject({
-    blocked: true, refreshed: 1, stopReason, stoppedAtThread: '102',
+  expect(await run({ repair: true, listArtwork: catalog, download, onProgress })).toMatchObject({
+    blocked: true, refreshed: 2, stopReason, stoppedAtThread: '102',
   })
-  expect(refresh.mock.calls).toEqual([['101'], ['102']])
+  expect(catalog.mock.calls).toEqual([['101'], ['102']])
   expect(onProgress).toHaveBeenLastCalledWith({ phase: 'refresh', processed: 1, total: 3 })
 })
 
@@ -237,10 +202,33 @@ it('does not request saved AVIF and GIF aliases; fingerprints unmatched copies a
     [files.bad, new Set([files.bad])], // unrelated URL with the exact same AVIF bytes
   ])
   const download = vi.fn(async url => url === files.bad ? avif : jpeg)
-  expect(await run({ repair: true, refresh, download })).toMatchObject({ added: 1, avif: 1, candidates: 0, replaced: 0 })
+  expect(await run({ repair: true, listArtwork: refresh, download })).toMatchObject({ added: 1, avif: 1, candidates: 0, replaced: 0 })
   expect(download.mock.calls).toEqual([[files.latest], [files.bad]])
   const [order] = await query('SELECT groups_json FROM f95_artwork_order WHERE record_key = ?', ['1'])
   expect(JSON.parse(order.groups_json)).toEqual([[files.latest], [files.direct, files.banner], [readyAlias], [files.bad]])
   expect(await fs.readFile(path.join(base, savedAvif))).toEqual(avif)
   expect(await fs.readFile(path.join(base, savedGif))).toEqual(gif)
+})
+
+it('uses synced catalog artwork by default for direct, Atlas-linked and Wishlist titles, without opening threads', async () => {
+  await query('INSERT INTO f95_zone_data (f95_id, banner_url, screens) VALUES (101, ?, ?)',
+    [files.banner, [files.ready, 'https://other.example/image.jpg', 'https://f95zone.to/threads/35910/', 'https://f95zone.to/attachments/local.jpg', files.latest].join(',')])
+  await query('UPDATE f95_zone_data SET screens = ? WHERE f95_id = 102', [files.direct])
+  await query('INSERT INTO f95_zone_screens VALUES (104, ?)', [files.wishlist])
+  const pace = vi.fn(async () => {})
+  const download = vi.fn(async () => null)
+  expect(await run({ repair: true, download, pace })).toMatchObject({ titles: 3, refreshed: 3, noCatalogArtwork: 0 })
+  expect(download.mock.calls.flat()).toEqual([files.banner, files.ready, files.latest, files.direct, files.wishlist])
+  expect(pace.mock.calls).toHaveLength(5) // only image requests, never forum pages
+  const [row] = await query('SELECT groups_json FROM f95_artwork_order WHERE record_key = ?', ['1'])
+  expect(JSON.parse(row.groups_json)).toEqual([[files.banner], [files.ready], [files.latest]])
+})
+
+it('counts uncataloged titles without fetching HTML or touching their files', async () => {
+  const saved = await put('legacy', webp)
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [saved, files.legacy])
+  const download = vi.fn()
+  expect(await run({ repair: true, download })).toMatchObject({ titles: 3, noCatalogArtwork: 3, kept: 1, added: 0 })
+  expect(download).not.toHaveBeenCalled()
+  expect(await fs.readFile(path.join(base, saved))).toEqual(webp)
 })

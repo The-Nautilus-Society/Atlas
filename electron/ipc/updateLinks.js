@@ -48,10 +48,7 @@ function clearUpdateLinkCache(threadId = null) {
   else cache.delete(cacheKey(threadId));
 }
 
-async function fetchThreadHtml(threadId, {
-  refreshCookies = true, seedSession = true, requestTimeoutMs,
-  allowVerificationWindow = true, challengeOnly = false, onVerification,
-} = {}) {
+async function fetchThreadHtml(threadId) {
   const url = THREAD_URL.replace("{id}", encodeURIComponent(String(threadId)));
   const freshStartedAt = Date.now();
   const stages = { ensureFreshMs: 0, attemptMs: 0, windowMs: 0 };
@@ -67,7 +64,7 @@ async function fetchThreadHtml(threadId, {
   // check, which Cloudflare challenges regardless of cookie validity. A false
   // proves nothing, so attempt silently and let the failure logs speak.
   try {
-    if (refreshCookies) await accountStore.ensureFreshCookies("f95");
+    await accountStore.ensureFreshCookies("f95");
   } catch (err) {
     console.warn("Could not refresh F95 cookies:", err.message);
   }
@@ -112,14 +109,13 @@ async function fetchThreadHtml(threadId, {
       accept: "text/html,application/xhtml+xml",
     },
     redirect: "follow",
-    ...(requestTimeoutMs ? { signal: AbortSignal.timeout(requestTimeoutMs) } : {}),
   };
   // ses.fetch runs on Chromium's network stack, which treats Cookie as a
   // forbidden request header and silently drops it in favour of the partition
   // jar's own cookies. Seed the jar from the stored session so the forum
   // session actually travels; cf_* names are already filtered out, so a
   // solved challenge grant in the jar is never clobbered by a stale harvest.
-  if (ses && seedSession) {
+  if (ses) {
     const attemptStartedAt = Date.now();
     await applyCookies(ses, explicitCookies, url);
     stages.attemptMs += Date.now() - attemptStartedAt;
@@ -153,18 +149,13 @@ async function fetchThreadHtml(threadId, {
       siteLabel: "F95zone",
       response,
       stages,
-      allowVerificationWindow,
-      challengeOnly,
       // Same steer line the LC fetcher logs: the status that forced the window,
       // because the window's own [forum-window] lines start after it.
-      onSteer: (status) => {
-        onVerification?.();
-        appLog.write("f95-links", {
-          event: "window-fallback",
-          threadId: String(threadId),
-          status,
-        }, { devtools: true });
-      },
+      onSteer: (status) => appLog.write("f95-links", {
+        event: "window-fallback",
+        threadId: String(threadId),
+        status,
+      }, { devtools: true }),
     });
   } catch (err) {
     appLog.write("f95-links", {
@@ -332,6 +323,5 @@ function registerUpdateLinkHandlers() {
 
 module.exports = registerUpdateLinkHandlers;
 module.exports.getUpdateLinks = getUpdateLinks;
-module.exports.fetchThreadHtml = fetchThreadHtml;
 module.exports.clearUpdateLinkCache = clearUpdateLinkCache;
 module.exports.SUPPORTED_HOSTS = SUPPORTED_HOSTS;
