@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import EditablePathField from '../ui/EditablePathField.jsx'
+import LinuxLaunchDefaults from './LinuxLaunchDefaults.jsx'
 
 // Two ways to point a launcher at a game, because ".sh" and "game.sh" are
 // different questions. The extension mapping is the broad rule — run every
@@ -121,6 +122,7 @@ const EmulatorLauncher = () => {
 
   return (
     <div className="p-5 text-text">
+      {window.electronAPI?.isLinux?.() && <LinuxLaunchDefaults />}
       <h2 className="text-xl font-bold mb-4 text-aliceblue">
         Emulator/Launcher Settings
       </h2>

@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Linux (#523)** Set global Wine/Proton runner and managed-prefix defaults in Settings > Emulators, discover versions from chosen folders, and override them per title. Existing emulator mappings, native launches and previously created prefixes are retained.
+
 - **Library (#424)** Prevent new titles from reusing deleted game IDs or pre-existing artwork folders. Title removal and deletion offer an unchecked option to remove leftover artwork, while retaining folders still referenced by other titles.
 
 - **Linux (#523)** Per-title native, Wine and Proton launch profiles are available from the Play dropdown, with persistent prefixes, arguments, working directory and optional Gamescope. The existing emulator setup and Automatic launch behavior remain unchanged.

@@ -13,8 +13,8 @@ const { recordGameLaunchStarted, recordGamePlaytime, getLibraryStats } = require
 // undefined and set-tag-override failed with "getTagState is not a function"
 // AFTER already writing the override.
 const { getTagState, clearTagOverride, getKnownTags, bulkEditTags } = require('../db/tagOverrides')
-const { sanitizeChildEnv, resolveLinuxLaunch, resolveEmulatorLaunch } = require('../launchEnv')
-const { readProfile, saveProfile, planProfileLaunch } = require('../linuxLaunchProfiles')
+const { sanitizeChildEnv, resolveLinuxLaunch, resolveEmulatorLaunch, WINDOWS_ONLY_EXTENSIONS } = require('../launchEnv')
+const { readProfile, saveProfile, planProfileLaunch, readDefaults, saveDefaults, scanRunnerVersions, resolveProfile } = require('../linuxLaunchProfiles')
 const linuxProfileRoot = () => path.join(path.dirname(app.getPath('userData')), 'linux-launch')
 const { getEmulatorForFile } = require('../db/settings')
 const { getSteamIDbyRecord } = require('../db/steam')
@@ -221,10 +221,15 @@ async function launchGame({ execPath, gamePath, extension, recordId, version, so
   if (!hasExecutable) {
     throw new Error(`Executable not found: ${execPath}`)
   }
+  let emulator
   if (process.platform === 'linux' && recordId && source !== 'steam' && !isSteamInstallPath(gamePath)) {
     const root = linuxProfileRoot()
     const profile = readProfile(root, recordId)
-    const plan = planProfileLaunch({ profile, root, recordId, execPath })
+    const defaults = readDefaults(root)
+    // Existing file-specific emulator mappings still beat a global default.
+    if (profile.runner === 'default') emulator = await getEmulatorForFile({ fileName: path.basename(execPath), extension })
+    const effective = resolveProfile(profile, defaults, { windowsGame: WINDOWS_ONLY_EXTENSIONS.has(String(extension || '').replace(/^\./, '').toLowerCase()), hasEmulator: Boolean(emulator) })
+    const plan = planProfileLaunch({ profile: effective, root, recordId, execPath, defaults })
     if (plan) {
       await spawnTrackedGame(plan.command, plan.args, {
         recordId, version, cwd: plan.cwd, env: plan.env, confirmSpawn: true,
@@ -235,7 +240,7 @@ async function launchGame({ execPath, gamePath, extension, recordId, version, so
   // File name first, extension second. A launcher configured for "game.sh"
   // is a deliberate exception to whatever ".sh" does, so the general rule
   // winning would leave no way to express it.
-  const emulator = await getEmulatorForFile({
+  if (emulator === undefined) emulator = await getEmulatorForFile({
     fileName: path.basename(execPath),
     extension,
   })
@@ -760,6 +765,20 @@ function registerGamesHandlers(ctx) {
       console.error('reset-tag-override failed:', err)
       return { success: false, error: err.message }
     }
+  })
+
+  // Global Linux launch defaults and the installed versions under chosen roots.
+  ipcMain.handle('get-linux-launch-defaults', (_event, roots) => {
+    if (process.platform !== 'linux') throw new Error('Linux launch defaults are only available on Linux.')
+    const defaults = readDefaults(linuxProfileRoot())
+    return { defaults, versions: scanRunnerVersions(roots ?? defaults) }
+  })
+
+  // Save the settings and rescan folders; never execute discovered tools.
+  ipcMain.handle('save-linux-launch-defaults', (_event, input) => {
+    if (process.platform !== 'linux') throw new Error('Linux launch defaults are only available on Linux.')
+    const defaults = saveDefaults(linuxProfileRoot(), input)
+    return { defaults, versions: scanRunnerVersions(defaults) }
   })
 
   // Load saved overrides without resolving tools or touching a prefix.
