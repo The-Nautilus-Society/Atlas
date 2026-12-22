@@ -42,7 +42,7 @@ beforeEach(async () => {
     INSERT INTO games VALUES (1, 1), (2, 0);
     INSERT INTO f95_zone_mappings VALUES (1, 101);
     INSERT INTO atlas_mappings VALUES (2, 20);
-    INSERT INTO f95_zone_data (f95_id, atlas_id) VALUES (102, 20), (103, 30);
+    INSERT INTO f95_zone_data (f95_id, atlas_id) VALUES (101, NULL), (102, 20), (103, 30);
     INSERT INTO wishlist_entries VALUES (4, 104, NULL);
   `)
   ;[webp, avif, jpeg] = await Promise.all(['webp', 'avif', 'jpeg'].map(format => draw(format)))
@@ -211,7 +211,7 @@ it('does not request saved AVIF and GIF aliases; fingerprints unmatched copies a
 })
 
 it('uses synced catalog artwork by default for direct, Atlas-linked and Wishlist titles, without opening threads', async () => {
-  await query('INSERT INTO f95_zone_data (f95_id, banner_url, screens) VALUES (101, ?, ?)',
+  await query('UPDATE f95_zone_data SET banner_url = ?, screens = ? WHERE f95_id = 101',
     [files.banner, [files.ready, 'https://other.example/image.jpg', 'https://f95zone.to/threads/35910/', 'https://f95zone.to/attachments/local.jpg', files.latest].join(',')])
   await query('UPDATE f95_zone_data SET screens = ? WHERE f95_id = 102', [files.direct])
   await query('INSERT INTO f95_zone_screens VALUES (104, ?)', [files.wishlist])

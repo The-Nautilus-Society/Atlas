@@ -11,7 +11,7 @@ const os = require('os')
 const path = require('path')
 
 const dbIndex = require('../electron/db/index.js')
-const { getPreviews, getBrowsePreviewUrls, getRemotePreviewUrls, getSteamMovieThumbnails } = require('../electron/db/media.js')
+const { getPreviews, getBrowsePreviewUrls, getRemotePreviewUrls, getRemoteBannerUrl, getAllDownloadableAssetUrlsForRecord, getSteamMovieThumbnails } = require('../electron/db/media.js')
 
 const freshDataDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-preview-dedupe-'))
 
@@ -407,4 +407,43 @@ describe('Steam trailers survive source priority (#301)', () => {
     expect(urls).toContain(shot(101))
     expect(urls).toContain(shot(102))
   })
+})
+
+it('uses synced artwork for a directly mapped F95 title before the Atlas-linked fallback', async () => {
+  await openFreshDatabase()
+  await insertGame(1)
+  const base = 'https://attachments.f95zone.to/2023/02/'
+  const directBanner = base + 'direct-banner.jpg'
+  const directScreen = base + 'direct-screen.jpg'
+  await run('INSERT INTO f95_zone_data (f95_id, atlas_id, banner_url, screens) VALUES (?, ?, ?, ?)',
+    [1, 1, base + 'atlas-banner.jpg', base + 'atlas-screen.jpg'])
+  await run('INSERT INTO f95_zone_data (f95_id, banner_url, screens) VALUES (?, ?, ?)', [2, directBanner, directScreen])
+  await run('INSERT INTO f95_zone_mappings (record_id, f95_id) VALUES (1, 2)')
+  const options = { sourceOrder: ['f95'] }
+  expect(await getRemoteBannerUrl(1, options)).toBe(directBanner)
+  expect(await getRemotePreviewUrls(1, options)).toEqual([directScreen])
+  expect((await getAllDownloadableAssetUrlsForRecord(1, options)).map(asset => asset.url))
+    .toEqual(expect.arrayContaining([directBanner, directScreen]))
+  await run('DELETE FROM f95_zone_data WHERE f95_id = 2')
+  expect(await getRemoteBannerUrl(1, options)).toBe(base + 'atlas-banner.jpg')
+  expect(await getRemotePreviewUrls(1, options)).toEqual([base + 'atlas-screen.jpg'])
+})
+
+it('uses the current AtlasDB artwork for an F95-only saved Wishlist snapshot', async () => {
+  await openFreshDatabase()
+  const { getWishlistEntries } = require('../electron/db/wishlist')
+  const base = 'https://attachments.f95zone.to/2023/02/'
+  const older = base + 'old.jpg'
+  const fresh = base + 'fresh.jpg'
+  const other = 'https://cdn.example/cover.jpg'
+  await run('INSERT INTO f95_zone_data (f95_id, banner_url, screens) VALUES (?, ?, ?)', [2, fresh, fresh])
+  for (const [key, url] of [['f95:2', older], ['alt:f95:2', other]]) {
+    await run(`INSERT INTO wishlist_entries (identity_key, source, f95_id, title, banner_url, preview_urls, flagged_at)
+      VALUES (?, 'f95', 2, 'Fixture', ?, ?, 1)`, [key, url, url])
+  }
+  const entries = await getWishlistEntries()
+  const updated = entries.find(entry => entry.identity_key === 'f95:2')
+  expect(updated).toMatchObject({ banner_url: fresh, preview_urls: fresh })
+  const unchanged = entries.find(entry => entry.identity_key === 'alt:f95:2')
+  expect(unchanged).toMatchObject({ banner_url: other, preview_urls: other })
 })
