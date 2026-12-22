@@ -1,3 +1,4 @@
+import LinuxLaunchOptions from './LinuxLaunchOptions.jsx'
 import { useState, useEffect, useRef } from 'react'
 import RatingModal from './RatingModal.jsx'
 import {
@@ -179,6 +180,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // so a click on a folder that had been moved did nothing at all.
   const [folderError, setFolderError] = useState('')
   const [launchState, setLaunchState] = useState(LAUNCH_STATE.IDLE)
+  const [launchNotice, setLaunchNotice] = useState('')
   const [lightboxIndex, setLightboxIndex] = useState(null)
   const [bannerMask, setBannerMask] = useState({ image: 'none', composite: null })
   const [catalogImportPath, setCatalogImportPath] = useState('')
@@ -794,8 +796,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     if (!canLaunch || launchState !== LAUNCH_STATE.IDLE) return
     closedDuringLaunchRef.current = false
     setLaunchState(LAUNCH_STATE.LAUNCHING)
+    setLaunchNotice('')
     try {
-      await window.electronAPI.launchGame({ recordId: game.record_id, version: actionVersion.version })
+      const result = await window.electronAPI.launchGame({ recordId: game.record_id, version: actionVersion.version })
+      if (result?.success === false) throw new Error(result.error || 'Could not launch the game.')
+      if (result?.warning) setLaunchNotice(result.warning)
       // If the process already exited (crash, instant-close launcher stub), the
       // main process has told us so — don't claim RUNNING after the fact.
       if (closedDuringLaunchRef.current) return
@@ -803,6 +808,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       setLaunchState(LAUNCH_STATE.RUNNING)
     } catch (err) {
       console.error('Launch failed:', err)
+      setLaunchNotice(err.message)
       setLaunchState(LAUNCH_STATE.IDLE)
       isRunningRef.current = false
     }
@@ -1357,6 +1363,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         showInfo={showInfo}
         onToggleInfo={() => setShowInfo((s) => !s)}
       />
+
+      {launchNotice && <p role="status" className="mx-6 mt-3">{launchNotice}</p>}
+      {window.electronAPI?.isLinux?.() && canManageLocalTitle && actionVersion?.exec_path && actionVersion?.source !== 'steam' && (
+        <LinuxLaunchOptions key={game.record_id} recordId={game.record_id} />
+      )}
 
       {(canManageLocalTitle || canManageWishlist) && showLocalImportPanel && (
         <section className="mx-6 mt-3 border border-border bg-secondary p-4">

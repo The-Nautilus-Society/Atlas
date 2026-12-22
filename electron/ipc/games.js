@@ -1,7 +1,7 @@
 'use strict'
 
 const { writeConfigAtomic } = require('../config/writeConfigAtomic')
-const { ipcMain, BrowserWindow, shell } = require('electron')
+const { app, ipcMain, BrowserWindow, shell } = require('electron')
 const { BROWSE_MODE_ENABLED } = require('../features')
 const path = require('path')
 const fs = require('fs')
@@ -13,6 +13,8 @@ const { recordGameLaunchStarted, recordGamePlaytime, getLibraryStats } = require
 // AFTER already writing the override.
 const { getTagState, clearTagOverride, getKnownTags, bulkEditTags } = require('../db/tagOverrides')
 const { sanitizeChildEnv, resolveLinuxLaunch, resolveEmulatorLaunch } = require('../launchEnv')
+const { readProfile, saveProfile, planProfileLaunch } = require('../linuxLaunchProfiles')
+const linuxProfileRoot = () => path.join(path.dirname(app.getPath('userData')), 'linux-launch')
 const { getEmulatorForFile } = require('../db/settings')
 const { getSteamIDbyRecord } = require('../db/steam')
 const { getGogIDbyRecord, addGogMapping } = require('../db/gog')
@@ -167,7 +169,7 @@ const isSteamInstallPath = (value) =>
  * no-op; under AppImage it removes the AppDir paths AppRun injected, which would
  * otherwise hand the game Electron's bundled libraries.
  */
-async function spawnTrackedGame(command, args, { recordId, version, cwd, shell = false }) {
+async function spawnTrackedGame(command, args, { recordId, version, cwd, shell = false, env = {} }) {
   const session = await startPlaySession(recordId, version, true)
   try {
     const child = cp.spawn(command, args, {
@@ -175,7 +177,7 @@ async function spawnTrackedGame(command, args, { recordId, version, cwd, shell =
       detached: true,
       stdio: 'ignore',
       shell,
-      env: sanitizeChildEnv(process.env),
+      env: { ...sanitizeChildEnv(process.env), ...env },
     })
     trackChildPlaySession(child, session, recordId)
     child.unref()
@@ -213,6 +215,17 @@ async function launchGame({ execPath, gamePath, extension, recordId, version, so
   }
   if (!hasExecutable) {
     throw new Error(`Executable not found: ${execPath}`)
+  }
+  if (process.platform === 'linux' && recordId && source !== 'steam' && !isSteamInstallPath(gamePath)) {
+    const root = linuxProfileRoot()
+    const profile = readProfile(root, recordId)
+    const plan = planProfileLaunch({ profile, root, recordId, execPath })
+    if (plan) {
+      await spawnTrackedGame(plan.command, plan.args, {
+        recordId, version, cwd: plan.cwd, env: plan.env,
+      })
+      return plan.warning
+    }
   }
   // File name first, extension second. A launcher configured for "game.sh"
   // is a deliberate exception to whatever ".sh" does, so the general rule
@@ -744,6 +757,16 @@ function registerGamesHandlers(ctx) {
     }
   })
 
+  ipcMain.handle('get-linux-launch-profile', (_event, recordId) => {
+    if (process.platform !== 'linux') throw new Error('Linux launch profiles are only available on Linux.')
+    return readProfile(linuxProfileRoot(), recordId)
+  })
+
+  ipcMain.handle('save-linux-launch-profile', (_event, recordId, profile) => {
+    if (process.platform !== 'linux') throw new Error('Linux launch profiles are only available on Linux.')
+    return saveProfile(linuxProfileRoot(), recordId, profile)
+  })
+
   ipcMain.handle('launch-game', async (event, data) => {
     try {
       const selectedVersion = await getTrustedVersion(data?.recordId, data?.version)
@@ -752,14 +775,14 @@ function registerGamesHandlers(ctx) {
       const extension = execPath.includes('.')
         ? execPath.split('.').pop().toLowerCase()
         : ''
-      await launchGame({
+      const warning = await launchGame({
         execPath, gamePath, extension,
         recordId: data.recordId,
         version: selectedVersion.version,
         source: selectedVersion.source || null,
         sourceAppId: selectedVersion.source_app_id || null,
       })
-      return { success: true }
+      return { success: true, warning }
     } catch (err) {
       console.error('Error launching game:', err)
       return { success: false, error: err.message }

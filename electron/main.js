@@ -50,6 +50,11 @@ const fsp = require('fs').promises
 const sharp = require('sharp')
 const axios = require('axios')
 const { autoUpdater } = require('electron-updater')
+const linuxTestBuild = require('../package.json').atlasLinuxTest === true
+if (linuxTestBuild) {
+  autoUpdater.isUpdaterActive = () => false
+  autoUpdater.autoInstallOnAppQuit = false
+}
 const { spawn } = require('child_process')
 const { Worker } = require('worker_threads')
 const ini = require('ini')
@@ -580,8 +585,8 @@ function resolveAppDataRoot() {
   const resolved = resolveDataRoot({
     installDir,
     isDev: false,
-    userDataDir,
-    portable: isPortableForced(),
+    userDataDir: linuxTestBuild && userDataDir ? userDataDir + '-linux-test' : userDataDir,
+    portable: !linuxTestBuild && isPortableForced(),
   })
   dataWriteState = {
     writable: resolved.writable,
@@ -2221,6 +2226,7 @@ async function checkDataFolderWritable() {
 // most once on its own; after that it is only reachable from the client check
 // (see the migrate-legacy-data / get-data-location-status handlers).
 async function maybePromptLegacyMigration({ force = false } = {}) {
+  if (linuxTestBuild) return
   if (process.defaultApp) return
   let alreadyPrompted = false
   try { alreadyPrompted = fs.existsSync(MIGRATION_MARKER()) } catch { /* ignore */ }
@@ -2632,14 +2638,14 @@ app.whenReady().then(async () => {
   registerExtensionHandlers(ctx)
 
   const extConfig = appConfig?.Extension || {}
-  if (extConfig.rpcEnabled !== false) {
+  if (!linuxTestBuild && extConfig.rpcEnabled !== false) {
     startExtensionServer({
       port: extConfig.rpcPort || 57096,
       getConfig: () => appConfig,
     })
   }
 
-  if (appConfig?.Interface?.checkForAppUpdatesOnStartup) {
+  if (!linuxTestBuild && appConfig?.Interface?.checkForAppUpdatesOnStartup) {
     autoUpdater.checkForUpdates().catch((err) => {
       const normalizedError = normalizeUpdateError(err)
       console.warn('Startup update check failed:', normalizedError.technicalMessage)
