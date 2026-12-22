@@ -101,3 +101,11 @@ it('shows a specific early-stop reason and low-resolution count', async () => {
   expect(screen.getByText(/2 low-resolution copies skipped/)).toBeTruthy()
   expect(screen.getByText(/Stopped early at F95Zone thread 102.*asked for verification/)).toBeTruthy()
 })
+
+it('reports why old artwork copies were retained', async () => {
+  const ipc = artworkIPC()
+  render(<AssetProcessing />)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh links and repair images' })) })
+  await act(() => ipc.finish({ ...repaired, cleanup: 3, cleanupReasons: { EPERM: 2, referenced: 1 } }))
+  expect(screen.getByText(/3 old copies left on disk.*2 EPERM.*1 still referenced/)).toBeTruthy()
+})

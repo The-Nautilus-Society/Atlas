@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Database (#519)** Windows artwork repair avoids leaving its own image handles open while deleting a successfully replaced original, and reports why any old copies were retained. Previously retained files are not removed automatically.
+
 - **Database (#519)** Bulk artwork repair restores a missing mapped F95 file only if F95 is the preferred available source for that cover or screenshot. It keeps the original filename stem and uses the downloaded format.
 
 - **Database (#519)** Bulk F95 artwork repair can upgrade existing F95 files, but only adds screenshots when F95 is the preferred available screenshot source. Covers are not imported as screenshots. Locked old files get one safe removal retry.

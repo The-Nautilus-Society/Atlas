@@ -5,7 +5,7 @@ const path = require('node:path')
 const { randomUUID, createHash } = require('node:crypto')
 const { setTimeout: wait } = require('node:timers/promises')
 const sharp = require('sharp')
-const { withDbTransaction } = require('./writeLock')
+const { withDbTransaction, withWriteLock } = require('./writeLock')
 const { f95ArtworkKeys, orderF95Artwork } = require('./mediaSources')
 const { compressedFormatOf, conditionalFetchImage, withMediaAuthHeaders } = require('../imageUtils')
 
@@ -117,6 +117,15 @@ async function saveFormatScan(file, scannedAt, files) {
   finally { await fs.unlink(staged).catch(() => {}) }
 }
 
+// libvips may keep path-backed inputs open on Windows, even after metadata()
+// resolves. Feed it bytes there so this job cannot hold its own old file open.
+const maxBufferedArtworkBytes = 32 * 1024 * 1024
+async function readLocalMetadata(file, size, platform = process.platform) {
+  if (platform !== 'win32') return sharp(file).metadata()
+  if (size > maxBufferedArtworkBytes) return null
+  return sharp(await fs.readFile(file)).metadata()
+}
+
 // Ignore arbitrary paths and symlinked artwork. Only reuse a cached format if
 // the same managed file is still present; new/modified files need a real probe.
 async function localArtwork(base, row, prior) {
@@ -131,13 +140,14 @@ async function localArtwork(base, row, prior) {
     const fingerprint = scanFingerprint(stat)
     const cached = prior?.files[row.file]
     if (cached?.fingerprint === fingerprint && (typeof cached.format === 'string' || cached.format === null)) {
-      return { file, stat, fingerprint, format: cached.format, reused: true }
+      return { file, stat, fingerprint, format: cached.format,
+        width: cached.width, height: cached.height, reused: true }
     }
-    const meta = await sharp(file).metadata().catch(() => null)
+    const meta = await readLocalMetadata(file, stat.size).catch(() => null)
     // Unsupported/corrupt files are not treated as known re-encode candidates.
     const detected = compressedFormatOf(meta)
     const format = detected === 'gif' || !(meta?.pages > 1) ? detected || null : null
-    return { file, stat, fingerprint, format }
+    return { file, stat, fingerprint, format, width: meta?.width, height: meta?.height }
   } catch (err) {
     if (err.code === 'ENOENT' && await fs.realpath(path.dirname(file)).catch(() => null) === path.dirname(file)) {
       return { file, missing: true }
@@ -193,14 +203,17 @@ async function replaceArtwork(db, base, asset, bytes, meta, ext) {
   // A racing writer or locked file can leave an extra copy, never a lost one.
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const refs = await all(db, `SELECT 1 FROM (${assetRows}) WHERE file = ? COLLATE NOCASE LIMIT 1`, [row.file])
-      if (refs.length || !await unchanged(local)) return 'retained'
-      await fs.unlink(local.file)
-      return null
+      return await withWriteLock('f95ArtworkCleanup', async () => {
+        const refs = await all(db, `SELECT 1 FROM (${assetRows}) WHERE file = ? COLLATE NOCASE LIMIT 1`, [row.file])
+        if (refs.length) return 'referenced'
+        if (!await unchanged(local)) return 'changed'
+        await fs.unlink(local.file)
+        return null
+      })
     } catch (err) {
       if (err.code === 'ENOENT') return null
       if (attempt === 0 && ['EBUSY', 'EPERM', 'EACCES'].includes(err.code)) await wait(150)
-      else return 'unavailable'
+      else return /^[A-Z][A-Z0-9_]{1,30}$/.test(err.code || '') ? err.code : 'unknown'
     }
   }
 }
@@ -275,7 +288,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     WHERE owned AND lower(url) LIKE 'https://%f95zone.to/%'
     ORDER BY record_id, file`)
   const report = { checked: 0, avif: 0, candidates: 0, titles: titles.length, refreshed: 0,
-    replaced: 0, restored: 0, kept: 0, added: 0, cleanup: 0, cleanupUnavailable: 0, reused: 0, noCatalogArtwork: 0, skippedLowResolution: 0, limited: false, blocked: false, stopReason: null }
+    replaced: 0, restored: 0, kept: 0, added: 0, cleanup: 0, cleanupReasons: {}, reused: 0, noCatalogArtwork: 0, skippedLowResolution: 0, limited: false, blocked: false, stopReason: null }
   const seen = new Set()
   const scanProgress = (processed) => onProgress({
     phase: 'scan', processed, total: rows.length,
@@ -297,7 +310,8 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
       if (repair) title.assets.push({ row, local, url })
       continue
     }
-    files[row.file] = { fingerprint: local.fingerprint, format: local.format }
+    files[row.file] = { fingerprint: local.fingerprint, format: local.format,
+      width: local.width, height: local.height }
     if (!local.format) continue
     report.checked++
     if (local.reused) report.reused++
@@ -425,7 +439,10 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
         try {
           if (!asset.local.missing) {
             if (ext !== 'avif' || meta.pages > 1) continue
-            const current = await sharp(asset.local.file).metadata()
+            const local = asset.local
+            const current = local.width > 0 && local.height > 0
+              ? local : await readLocalMetadata(local.file, local.stat.size)
+            if (!current?.width || !current?.height) continue
             if (longEdge(meta) < longEdge(current) || shortEdge(meta) < shortEdge(current)) {
               report.skippedLowResolution++
               continue
@@ -434,8 +451,10 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
           const leftover = await replaceArtwork(db, root, asset, bytes, meta, ext)
           if (asset.local.missing) report.restored++
           else report.replaced++
-          if (leftover) report.cleanup++
-          if (leftover === 'unavailable') report.cleanupUnavailable++
+          if (leftover) {
+            report.cleanup++
+            report.cleanupReasons[leftover] = (report.cleanupReasons[leftover] || 0) + 1
+          }
           changed = true
         } catch { /* A bad path, collision or failed write leaves the original alone. */ }
       }
@@ -488,4 +507,4 @@ async function withWishlistArtwork(db, base, entries) {
   })
 }
 
-module.exports = { processF95Artwork, withWishlistArtwork }
+module.exports = { processF95Artwork, withWishlistArtwork, readLocalMetadata }
