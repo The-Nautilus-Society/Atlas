@@ -12,6 +12,7 @@ import Module from 'module'
 const ipcHandlers = new Map()
 let restoreLoad
 let launchCalls = []
+let launchResult
 let broadcastCalls = []
 let toggleWishlistResult
 let toggleWishlistCalls = []
@@ -22,6 +23,7 @@ let blacklistCalls = []
 beforeEach(() => {
   ipcHandlers.clear()
   launchCalls = []
+  launchResult = async () => undefined
   broadcastCalls = []
   toggleWishlistCalls = []
   toggleWishlistResult = async () => ({ success: true })
@@ -53,7 +55,7 @@ beforeEach(() => {
   // windows.js destructures launchGame out of ./games at module scope, so the
   // module has to be replaced rather than the export spied on.
   const gamesStub = {
-    launchGame: async (args) => { launchCalls.push(args) },
+    launchGame: async (args) => { launchCalls.push(args); return launchResult(args) },
     registerGamesHandlers: () => {},
   }
 
@@ -102,6 +104,20 @@ const register = (over = {}) => {
 }
 
 describe('run-context-action', () => {
+  test('reports a launch failure rather than a premature success', async () => {
+    const run = register()
+    launchResult = async () => { throw new Error('Install umu-launcher to run this game.') }
+    expect(await run({ sender: null }, { action: 'launch', recordId: 7, version: 'v1.0' }))
+      .toMatchObject({ success: false, error: 'Install umu-launcher to run this game.' })
+  })
+
+  test('returns an optional Gamescope warning on a successful launch', async () => {
+    const run = register()
+    launchResult = async () => 'Gamescope is not installed. Launching without it.'
+    expect(await run({ sender: null }, { action: 'launch', recordId: 7, version: 'v1.0' }))
+      .toMatchObject({ success: true, warning: 'Gamescope is not installed. Launching without it.' })
+  })
+
   test('carries an open-folder failure back to the renderer', async () => {
     const run = register({
       openGameFolderForVersion: async () => ({

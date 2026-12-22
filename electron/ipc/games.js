@@ -6,6 +6,7 @@ const { BROWSE_MODE_ENABLED } = require('../features')
 const path = require('path')
 const fs = require('fs')
 const cp = require('child_process')
+const { once } = require('node:events')
 const { recordGameLaunchStarted, recordGamePlaytime, getLibraryStats } = require('../db/games')
 // Required directly rather than pulled from the ctx bundle: that bundle
 // re-exports a curated list, so adding exports to db/games.js alone left these
@@ -169,24 +170,28 @@ const isSteamInstallPath = (value) =>
  * no-op; under AppImage it removes the AppDir paths AppRun injected, which would
  * otherwise hand the game Electron's bundled libraries.
  */
-async function spawnTrackedGame(command, args, { recordId, version, cwd, shell = false, env = {} }) {
+async function spawnTrackedGame(command, args, { recordId, version, cwd, shell = false, env = {}, confirmSpawn = false }) {
   const session = await startPlaySession(recordId, version, true)
+  let child
   try {
-    const child = cp.spawn(command, args, {
+    child = cp.spawn(command, args, {
       cwd,
       detached: true,
       stdio: 'ignore',
       shell,
       env: { ...sanitizeChildEnv(process.env), ...env },
     })
-    trackChildPlaySession(child, session, recordId)
-    child.unref()
-    return child
   } catch (err) {
     // Spawn threw synchronously, so no exit will ever arrive to release it.
     session?.release?.()
     throw err
   }
+  trackChildPlaySession(child, session, recordId)
+  // A bad runner interpreter or working directory can fail asynchronously.
+  // Report that failure to the preview instead of treating spawn() as success.
+  if (confirmSpawn) await once(child, 'spawn')
+  child.unref()
+  return child
 }
 
 async function launchGame({ execPath, gamePath, extension, recordId, version, source, sourceAppId }) {
@@ -222,7 +227,7 @@ async function launchGame({ execPath, gamePath, extension, recordId, version, so
     const plan = planProfileLaunch({ profile, root, recordId, execPath })
     if (plan) {
       await spawnTrackedGame(plan.command, plan.args, {
-        recordId, version, cwd: plan.cwd, env: plan.env,
+        recordId, version, cwd: plan.cwd, env: plan.env, confirmSpawn: true,
       })
       return plan.warning
     }
@@ -757,11 +762,13 @@ function registerGamesHandlers(ctx) {
     }
   })
 
+  // Load saved overrides without resolving tools or touching a prefix.
   ipcMain.handle('get-linux-launch-profile', (_event, recordId) => {
     if (process.platform !== 'linux') throw new Error('Linux launch profiles are only available on Linux.')
     return readProfile(linuxProfileRoot(), recordId)
   })
 
+  // Saving is separate from launch so editing options cannot start a runner.
   ipcMain.handle('save-linux-launch-profile', (_event, recordId, profile) => {
     if (process.platform !== 'linux') throw new Error('Linux launch profiles are only available on Linux.')
     return saveProfile(linuxProfileRoot(), recordId, profile)

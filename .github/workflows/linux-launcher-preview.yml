@@ -17,8 +17,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --legacy-peer-deps
-      - name: Check Linux launch plans
-        run: npx vitest run tests/linux-launch-profiles.test.js tests/linux-launch.test.js
+      - name: Run Atlas checks
+        run: npm run check
       - name: Set preview version
         run: |
           base=$(node -p "require('./package.json').version")
@@ -29,10 +29,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libarchive-tools
           sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2
-      - name: Build renderer and extension
-        run: |
-          npx vite build
-          npm run build:extension
+      - name: Build extension
+        run: npm run build:extension
       - name: Package without publishing
         run: npx electron-builder --linux AppImage --x64 --publish never
       - name: Upload Linux preview

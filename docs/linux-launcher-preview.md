@@ -8,3 +8,8 @@ This branch builds a Linux x64 AppImage without publishing an update. It uses an
 4. Try saving, closing Atlas, and reopening it. Then try a second game with a different runner or prefix. Let us know your distro, runner version, whether playtime stops on exit, and any visible error.
 
 The Apps settings in your regular Atlas installation aren't used. Do not point the preview at the only copy of a game or existing prefix.
+
+## Preview updates
+
+- Launch failures and warnings are visible from both Play and the library context menu.
+- Preview packaging now runs the full Atlas check first. No changes to the Nightly changelog or channel.
