@@ -2,6 +2,7 @@
 
 const dbModule = require('./index')
 const { formatCatalogRef } = require('../library/catalogRef')
+const { f95ArtworkKeys } = require('./mediaSources')
 const getDb = () => dbModule.db
 
 const normalizeId = (value) => {
@@ -132,7 +133,13 @@ const mapWishlistRow = (row = {}) => {
   const tags = firstText(row.current_f95_tags, row.current_lewdcorner_tags, row.tags, row.current_atlas_tags, row.current_steam_tags)
   const overview = firstText(row.current_overview, row.overview)
   const latestVersion = firstText(row.current_latest_version, row.latest_version)
-  const bannerUrl = firstText(row.banner_url, row.current_f95_banner, row.current_lewdcorner_banner, row.current_steam_header, row.current_steam_hero, row.current_atlas_banner_wide, row.current_atlas_banner)
+  // A saved F95 snapshot should not pin old URLs after AtlasDB sync. Keep
+  // the actual provider choice when the saved art is from another source.
+  const refreshedBanner = f95ArtworkKeys(row.banner_url).length ? row.current_f95_banner : null
+  const savedPreviews = String(row.preview_urls || '').split(',').map(url => url.trim()).filter(Boolean)
+  const refreshedPreviews = savedPreviews.length && savedPreviews.every(url => f95ArtworkKeys(url).length)
+    ? row.current_f95_screens : null
+  const bannerUrl = firstText(refreshedBanner, row.banner_url, row.current_f95_banner, row.current_lewdcorner_banner, row.current_steam_header, row.current_steam_hero, row.current_atlas_banner_wide, row.current_atlas_banner)
   const source = firstText(
     row.source,
     f95Id ? 'f95' : '',
@@ -200,7 +207,7 @@ const mapWishlistRow = (row = {}) => {
     atlas_banner_wide: firstText(row.current_atlas_banner_wide) || null,
     atlas_banner: firstText(row.current_atlas_banner) || null,
     atlas_logo: firstText(row.current_atlas_logo) || null,
-    preview_urls: firstText(row.preview_urls, row.current_atlas_previews, row.current_f95_screens, row.current_lewdcorner_screens) || null,
+    preview_urls: firstText(refreshedPreviews, row.preview_urls, row.current_atlas_previews, row.current_f95_screens, row.current_lewdcorner_screens) || null,
     flagged_at: row.flagged_at,
     date_added: row.flagged_at,
     dateAdded: row.flagged_at,

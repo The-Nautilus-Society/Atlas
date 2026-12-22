@@ -246,7 +246,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
   const prior = repair ? await readFormatScan(cachePath, started) : null
   const files = Object.create(null)
   const titles = await all(db, `SELECT g.record_id,
-      COALESCE((SELECT f95_id FROM f95_zone_mappings WHERE record_id = g.record_id),
+      COALESCE((SELECT f95_id FROM f95_zone_mappings JOIN f95_zone_data USING (f95_id) WHERE record_id = g.record_id),
         (SELECT f95_id FROM f95_zone_data JOIN atlas_mappings USING (atlas_id)
           WHERE record_id = g.record_id ORDER BY f95_id LIMIT 1)) AS thread_id
     FROM games g WHERE thread_id IS NOT NULL

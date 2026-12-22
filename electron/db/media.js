@@ -418,6 +418,13 @@ const isResolvedSteamAssetUrl = (url) => {
   return value && !/\$\{?FILENAME\}?|\$\{?filename\}?/i.test(value);
 };
 
+// These artwork lookups use the catalog row for an explicit F95 thread
+// first, exactly as bulk repair does. Otherwise use the Atlas-linked F95 row.
+const catalogF95Join = `LEFT JOIN f95_zone_data ON f95_zone_data.f95_id = COALESCE(
+  (SELECT f95_id FROM f95_zone_mappings JOIN f95_zone_data USING (f95_id) WHERE record_id = games.record_id),
+  (SELECT MIN(f95_id) FROM f95_zone_data WHERE atlas_id = atlas_mappings.atlas_id)
+)`
+
 const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
   return new Promise((resolve, reject) => {
     const includeVideos = options.downloadVideos === true;
@@ -445,7 +452,7 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
        FROM games
        LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
        LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
-       LEFT JOIN f95_zone_data ON atlas_mappings.atlas_id = f95_zone_data.atlas_id
+       ${catalogF95Join}
        LEFT JOIN lewdcorner_data ON atlas_mappings.atlas_id = lewdcorner_data.atlas_id
        LEFT JOIN steam_mappings ON games.record_id = steam_mappings.record_id
        LEFT JOIN steam_data ON steam_mappings.steam_id = steam_data.steam_id
@@ -523,10 +530,11 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
            WHERE atlas_mappings.record_id = ?
            UNION ALL
            SELECT 'f95_preview' AS asset_type, screen_url AS url
-           FROM f95_zone_screens
-           JOIN f95_zone_data ON f95_zone_screens.f95_id = f95_zone_data.f95_id
-           JOIN atlas_mappings ON f95_zone_data.atlas_id = atlas_mappings.atlas_id
-           WHERE atlas_mappings.record_id = ?`,
+           FROM games
+           LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
+           ${catalogF95Join}
+           JOIN f95_zone_screens USING (f95_id)
+           WHERE games.record_id = ?`,
           [recordId, recordId, recordId],
           (assetErr, rows) => {
             if (assetErr) {
@@ -757,10 +765,11 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
            OR steam_movies.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
         UNION
          SELECT 'f95' AS source, f95_zone_screens.screen_url AS url, 1 AS sort_order, NULL AS steam_ref
-        FROM f95_zone_screens
-        JOIN f95_zone_data ON f95_zone_screens.f95_id = f95_zone_data.f95_id
-        JOIN atlas_mappings ON f95_zone_data.atlas_id = atlas_mappings.atlas_id
-        WHERE atlas_mappings.record_id = ?
+        FROM games
+        LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
+        ${catalogF95Join}
+        JOIN f95_zone_screens USING (f95_id)
+        WHERE games.record_id = ?
         UNION
          SELECT 'lewdcorner' AS source, NULL AS url, 1 AS sort_order, NULL AS steam_ref
         FROM lewdcorner_mappings
@@ -839,7 +848,7 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
         `SELECT f95_zone_data.screens AS f95_screens, lewdcorner_data.screens AS lewdcorner_screens
          FROM games
          LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
-         LEFT JOIN f95_zone_data ON f95_zone_data.atlas_id = atlas_mappings.atlas_id
+         ${catalogF95Join}
          LEFT JOIN lewdcorner_mappings ON games.record_id = lewdcorner_mappings.record_id
          LEFT JOIN lewdcorner_data ON lewdcorner_data.lc_id = lewdcorner_mappings.lc_id
            OR (lewdcorner_mappings.lc_id IS NULL AND lewdcorner_data.atlas_id = atlas_mappings.atlas_id)
@@ -1118,7 +1127,7 @@ const getRemoteBannerUrl = async (recordId, options = {}) => {
        FROM games
        LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
        LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
-       LEFT JOIN f95_zone_data ON atlas_mappings.atlas_id = f95_zone_data.atlas_id
+       ${catalogF95Join}
        LEFT JOIN lewdcorner_mappings ON games.record_id = lewdcorner_mappings.record_id
        LEFT JOIN lewdcorner_data ON lewdcorner_data.lc_id = lewdcorner_mappings.lc_id
          OR (lewdcorner_mappings.lc_id IS NULL AND lewdcorner_data.atlas_id = atlas_mappings.atlas_id)

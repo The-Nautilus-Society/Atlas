@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Media (#519)** Directly mapped F95 titles use their current AtlasDB artwork in normal refreshes and imports. Wishlist F95 artwork follows the synced catalog without overriding another provider’s saved art.
+
 - **Database (#519)** F95 artwork repair now uses the synced AtlasDB artwork list used by normal media downloads, without opening each forum thread. Sync AtlasDB before checking for newly cataloged artwork.
 
 - **Database (#519)** Bulk F95 artwork repair checks saved AVIF and GIF attachments before fetching, skips byte-identical copies, and remembers the forum’s screenshot order without overriding custom sorting.
