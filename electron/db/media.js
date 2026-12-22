@@ -13,7 +13,8 @@ const { userAgent: ATLAS_USER_AGENT } = require('../config/appRepo')
 const getDb = () => dbModule.db
 const { toLocalAssetPath, getAssetBasePath, normalizePath, normalizeMediaStorageMode,
         remoteBannerExpression, buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
-const { deletePathWithElevationFallback } = require('../deleteUtils')
+const { deletePathWithElevationFallback, isPathInside } = require('../deleteUtils')
+const { fileURLToPath } = require('node:url')
 const { isLcMediaUrl, shouldWithholdLcMediaForLcId, shouldWithholdLcMediaForRecord } = require('./gamesPlusGate')
 const { normalizeSourceOrder, parseExternalIds, resolveSteamAppId, sourceFromRemoteUrl, previewTwinKey, orderF95Artwork } = require('./mediaSources')
 
@@ -1238,15 +1239,82 @@ const collectGameMedia = (recordId) => dbAll(
   [recordId, recordId, recordId],
 )
 
+function localMediaFile(base, value) {
+  let raw = String(value || '')
+  if (/^https?:/i.test(raw) || !raw) return null
+  if (raw.startsWith('file://')) {
+    try { raw = fileURLToPath(raw) } catch { raw = raw.replace(/^file:\/\//, '') }
+  }
+  return path.resolve(base, normalizePath(raw))
+}
+
+function recordArtworkFolder(base, recordId) {
+  if (!/^[1-9]\d*$/.test(String(recordId))) throw new Error('Invalid artwork folder ID')
+  return path.resolve(base, 'data', 'images', String(recordId))
+}
+
+// Optional whole-folder cleanup is separate from the normal tracked-file delete.
+// Leave everything in the folder if another title refers to any part of it.
+const cleanupGameArtworkFolder = async (recordId, appPath, isDev) => {
+  const base = getAssetBasePath(appPath, isDev)
+  const root = path.resolve(base, 'data', 'images')
+  const folder = recordArtworkFolder(base, recordId)
+  const verify = async () => {
+    if ((await dbAll('SELECT 1 FROM games WHERE record_id = ?', [recordId])).length) {
+      throw new Error('The title ID is still in use')
+    }
+    const refs = await dbAll('SELECT path FROM banners UNION SELECT path FROM previews UNION SELECT path FROM media_assets')
+    if (refs.some(row => {
+      const file = localMediaFile(base, row.path)
+      return file && isPathInside(folder, file)
+    })) throw new Error('Another title still references artwork in this folder')
+    const stat = await fsPromises.lstat(folder)
+    const realRoot = await fsPromises.realpath(root)
+    if (!stat.isDirectory() || stat.isSymbolicLink() ||
+        path.relative(realRoot, await fsPromises.realpath(folder)) !== String(recordId)) {
+      throw new Error('The artwork directory is not a regular title folder')
+    }
+    // Never recurse into a symlink/junction, a mounted filesystem or special file.
+    const checkTree = async (dir) => {
+      for (const entry of await fsPromises.readdir(dir, { withFileTypes: true })) {
+        const child = path.join(dir, entry.name)
+        const info = await fsPromises.lstat(child)
+        if (info.isSymbolicLink() || info.dev !== stat.dev || (!info.isDirectory() && !info.isFile())) {
+          throw new Error('Artwork folder contains a linked or special filesystem entry')
+        }
+        if (info.isDirectory()) await checkTree(child)
+      }
+    }
+    await checkTree(folder)
+  }
+  // An absent directory is already clean, but do not hide permission errors.
+  try { await fsPromises.lstat(folder) } catch (err) {
+    if (err.code === 'ENOENT') return
+    throw err
+  }
+  const result = await deletePathWithElevationFallback(folder, {
+    containmentRoot: root,
+    recursive: true,
+    force: true,
+    description: 'Delete title artwork folder',
+    allowElevatedRetry: false,
+    validatePath: verify,
+  })
+  if (!result.success) throw new Error(result.error || 'Could not remove the artwork folder')
+}
+
 // A second title may share a cached file. Recheck references after commit and
 // never run a second record-based DELETE here as the id could be reused.
-const cleanupGameMedia = async (files, appPath, isDev) => {
+const cleanupGameMedia = async (files, appPath, isDev, { skipArtworkRecordId = null } = {}) => {
   const base = getAssetBasePath(appPath, isDev)
+  const skipFolder = skipArtworkRecordId === null ? null : recordArtworkFolder(base, skipArtworkRecordId)
   const errors = []
   for (const row of files) {
     const raw = String(row.path || '').replace(/^file:\/\//, '')
     if (!raw) continue
     try {
+      const file = localMediaFile(base, row.path)
+      if (!file || (skipFolder && isPathInside(skipFolder, file))) continue
       const refs = await dbAll(
         `SELECT 1 FROM banners WHERE path = ?
          UNION ALL SELECT 1 FROM previews WHERE path = ?
@@ -1254,7 +1322,6 @@ const cleanupGameMedia = async (files, appPath, isDev) => {
         [row.path, row.path, row.path],
       )
       if (refs.length) continue
-      const file = path.resolve(base, raw)
       if (!fs.existsSync(file)) continue
       await deletePathWithElevationFallback(file, {
         containmentRoot: path.resolve(base, 'data', 'images'),
@@ -1691,6 +1758,7 @@ module.exports = {
   getBanner,
   collectGameMedia,
   cleanupGameMedia,
+  cleanupGameArtworkFolder,
   deleteBanner,
   deletePreviews,
   deleteCustomPreviews,

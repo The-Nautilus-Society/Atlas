@@ -182,6 +182,16 @@ function migrateEmulatorsCompositeKey() {
 
 const initializeDatabase = (dataDir) => {
   const dbPath = path.join(dataDir, "data.db");
+  // Reserve IDs from orphaned artwork left by older versions, without deleting it.
+  let artworkHighWater = 0;
+  try {
+    for (const name of fs.readdirSync(path.join(dataDir, "images"))) {
+      const id = Number(name);
+      if (/^[1-9]\d*$/.test(name) && Number.isSafeInteger(id)) artworkHighWater = Math.max(artworkHighWater, id);
+    }
+  } catch (err) {
+    if (err.code !== "ENOENT") console.warn("Could not inspect existing artwork folder IDs:", err.message);
+  }
   db = new sqlite3.Database(dbPath, (err) => {
     if (err) console.error("Database error:", err);
   });
@@ -222,6 +232,17 @@ const initializeDatabase = (dataDir) => {
         UNIQUE (title, creator, engine)
       );
     `);
+    // Keep the high-water mark independently of games so deleting the highest
+    // record (or every record) cannot make SQLite reuse its artwork directory.
+    db.run(`CREATE TABLE IF NOT EXISTS game_record_id_highwater (
+      singleton INTEGER PRIMARY KEY CHECK(singleton = 1), last_id INTEGER NOT NULL
+    )`);
+    db.run(`INSERT INTO game_record_id_highwater (singleton, last_id)
+      SELECT 1, MAX(COALESCE(MAX(record_id), 0), ?) FROM games WHERE 1
+      ON CONFLICT(singleton) DO UPDATE SET last_id = MAX(last_id, excluded.last_id)`, [artworkHighWater]);
+    db.run(`CREATE TRIGGER IF NOT EXISTS track_game_record_id AFTER INSERT ON games BEGIN
+      UPDATE game_record_id_highwater SET last_id = MAX(last_id, NEW.record_id) WHERE singleton = 1;
+    END`);
     db.run(`
       CREATE TABLE IF NOT EXISTS versions
       (

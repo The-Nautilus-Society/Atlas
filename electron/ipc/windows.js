@@ -160,14 +160,17 @@ async function handleContextAction(data, sender, ctx) {
           buttons: ["Remove from Library", "Cancel"],
           defaultId: 1,
           cancelId: 1,
+          checkboxLabel: "Also delete the remaining artwork folder, including custom files inside it",
+          checkboxChecked: false,
           title: "Remove Title from Library",
           message: `Remove "${data.title || "this title"}" from the local library?`,
           detail: "Game files will be kept on disk.",
         })
-        .then(async ({ response }) => {
+        .then(async ({ response, checkboxChecked }) => {
           if (response !== 0) return;
           const result = await ctx.deleteTitleRecord(data.recordId, {
             deleteFiles: false,
+            deleteArtworkFolder: checkboxChecked === true,
           });
           if (!result.success) {
             console.error("Context remove title failed:", result.error);
@@ -184,15 +187,18 @@ async function handleContextAction(data, sender, ctx) {
           buttons: ["Delete Files", "Cancel"],
           defaultId: 1,
           cancelId: 1,
+          checkboxLabel: "Also delete the remaining artwork folder, including custom files inside it",
+          checkboxChecked: false,
           title: "Delete Title and Files",
           message: `Delete "${data.title || "this title"}" and all linked files from disk?`,
           detail:
             "This removes the title from the library and deletes all linked version folders.\nThis cannot be undone.",
         })
-        .then(async ({ response }) => {
+        .then(async ({ response, checkboxChecked }) => {
           if (response !== 0) return;
           const result = await ctx.deleteTitleRecord(data.recordId, {
             deleteFiles: true,
+            deleteArtworkFolder: checkboxChecked === true,
           });
           if (!result.success) {
             console.error("Context delete title failed:", result.error);

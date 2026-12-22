@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 
 // Shared confirmation/alert modal, replacing
@@ -18,9 +19,11 @@ export default function ConfirmModal({
   tone = 'accent',
   busy = false,
   alert = false,
+  checkboxLabel = null,
   onConfirm,
   onCancel,
 }) {
+  const checkboxRef = useRef(null)
   useEscapeKey(() => { if (!busy) onCancel?.() }, open)
 
   if (!open) return null
@@ -48,6 +51,12 @@ export default function ConfirmModal({
           </div>
         )}
         <div className="px-4 py-4 text-sm whitespace-pre-line">{body}</div>
+        {!alert && checkboxLabel && (
+          <label className="px-4 pb-4 flex items-start gap-2 text-sm">
+            <input key={title} ref={checkboxRef} type="checkbox" defaultChecked={false} disabled={busy} className="mt-0.5" />
+            <span>{checkboxLabel}</span>
+          </label>
+        )}
         <div className="px-4 py-2.5 border-t border-border flex justify-end gap-2">
           {!alert && (
             <button
@@ -59,7 +68,7 @@ export default function ConfirmModal({
             </button>
           )}
           <button
-            onClick={() => (alert ? onCancel?.() : onConfirm?.())}
+            onClick={() => (alert ? onCancel?.() : checkboxLabel ? onConfirm?.(checkboxRef.current?.checked === true) : onConfirm?.())}
             disabled={busy}
             className={`px-4 py-1.5 rounded disabled:opacity-50 ${alert ? 'bg-button hover:bg-buttonHover' : confirmClass}`}
           >
