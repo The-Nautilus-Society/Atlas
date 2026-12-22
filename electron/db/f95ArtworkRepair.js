@@ -6,6 +6,7 @@ const { randomUUID, createHash } = require('node:crypto')
 const { setTimeout: wait } = require('node:timers/promises')
 const sharp = require('sharp')
 const { withDbTransaction } = require('./writeLock')
+const { f95ArtworkKeys, orderF95Artwork } = require('./mediaSources')
 const { SITES, firstPostBody, parseAttributes } = require('../downloads/xenforoThreadParser')
 const { compressedFormatOf, conditionalFetchImage, withMediaAuthHeaders } = require('../imageUtils')
 
@@ -59,27 +60,34 @@ function threadArtwork(html, threadId) {
   if (key !== `thread-${threadId}`) return null
   const body = firstPostBody(html, SITES.f95)
   if (body === null) return null
-  const urls = new Set()
+  const urls = new Map()
   let fullSizeLinkEnd = 0
+  let parentAliases = null
   for (const { 1: tag, 2: attrText, index } of body.matchAll(/<(img|a)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
     const link = tag.toLowerCase() === 'a'
-    if (!link && index < fullSizeLinkEnd) continue
     const attrs = parseAttributes(attrText)
     if (link && !/\bjs-lbImage\b/.test(attrs.class || '')) continue
     const values = link ? [attrs.href] : [attrs['data-url'], attrs['data-src'], attrs.src]
     // Choose the actual artwork once, not both the lazy placeholder and image.
-    const url = values.map(value => f95Url(value?.replace(/&amp;/gi, '&'))).find(value => {
+    const candidates = values.map(value => f95Url(value?.replace(/&amp;/gi, '&'))).filter(value => {
       if (!value) return false
       const parsed = new URL(value)
       return parsed.hostname === 'attachments.f95zone.to' || /^\/attachments\//i.test(parsed.pathname)
     })
+    const [url] = candidates
     if (!url) continue
-    urls.add(url)
+    if (!link && parentAliases && index < fullSizeLinkEnd) {
+      parentAliases.add(url)
+      continue
+    }
+    if (!urls.has(url)) urls.set(url, new Set())
+    urls.get(url).add(url)
     // A lightbox link wraps a thumbnail of the same artwork. Don't import both.
     if (link) {
       const close = /<\/a\s*>/gi
       close.lastIndex = index
       fullSizeLinkEnd = close.exec(body)?.index ?? 0
+      parentAliases = urls.get(url)
     }
   }
   return urls
@@ -177,7 +185,8 @@ async function localArtwork(base, row, prior) {
     }
     const meta = await sharp(file).metadata().catch(() => null)
     // Unsupported/corrupt files are not treated as known re-encode candidates.
-    const format = meta && !(meta.pages > 1) ? compressedFormatOf(meta) || null : null
+    const detected = compressedFormatOf(meta)
+    const format = detected === 'gif' || !(meta?.pages > 1) ? detected || null : null
     return { file, stat, fingerprint, format }
   } catch { return null }
 }
@@ -295,7 +304,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     FROM wishlist_entries w WHERE w.f95_id IS NOT NULL OR EXISTS
       (SELECT 1 FROM f95_zone_data WHERE atlas_id = w.atlas_id)
     ORDER BY 1`)
-  const byTitle = new Map(titles.map(row => [row.record_id, { threadId: row.thread_id, assets: [], known: new Set() }]))
+  const byTitle = new Map(titles.map(row => [row.record_id, { threadId: row.thread_id, assets: [], known: new Set(), originals: new Set(), savedFiles: [] }]))
   const rows = await all(db, `SELECT * FROM (${assetRows})
     WHERE owned AND lower(url) LIKE 'https://%f95zone.to/%'
     ORDER BY record_id, file`)
@@ -313,7 +322,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     const url = f95Url(row.url)
     const title = byTitle.get(row.record_id)
     if (!url || !title) continue
-    title.known.add(url)
+    for (const key of f95ArtworkKeys(url)) title.known.add(key)
     if (seen.has(row.file)) continue
     seen.add(row.file)
     const local = await localArtwork(root, row, prior)
@@ -322,8 +331,10 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     if (!local.format) continue
     report.checked++
     if (local.reused) report.reused++
-    if (local.format === 'avif' && /\.avif$/i.test(row.file)) {
-      report.avif++
+    title.savedFiles.push(local)
+    if ((local.format === 'avif' && /\.avif$/i.test(row.file)) || (local.format === 'gif' && /\.gif$/i.test(row.file))) {
+      if (local.format === 'avif') report.avif++
+      for (const key of f95ArtworkKeys(url)) title.originals.add(key)
       continue
     }
     title.assets.push({ row, local, url })
@@ -340,7 +351,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
   const refreshThread = refresh || createArtworkThreadRefresh(() => {
     onProgress({ phase: 'refresh', processed, total: report.titles, waitingForVerification: true })
   })
-  for (const [recordId, { threadId, assets, known }] of byTitle) {
+  for (const [recordId, { threadId, assets, known, originals, savedFiles }] of byTitle) {
     if (report.limited || report.blocked) break
     onProgress({ phase: 'refresh', processed, total: report.titles })
     let urls
@@ -366,16 +377,29 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
       if (report.blocked) report.stoppedAtThread = String(threadId)
     }
     let changed = false
-    const byUrl = new Map()
+    const byKey = new Map()
     for (const asset of assets) {
-      if (!byUrl.has(asset.url)) byUrl.set(asset.url, [])
-      byUrl.get(asset.url).push(asset)
+      for (const key of new Set(f95ArtworkKeys(asset.url))) {
+        if (!byKey.has(key)) byKey.set(key, [])
+        byKey.get(key).push(asset)
+      }
     }
-    const pending = [...(urls || [])].filter(url => f95Url(url) && (!known.has(url) || byUrl.has(url)))
-    for (const [i, url] of pending.entries()) {
+    const groups = urls instanceof Map ? [...urls] : [...(urls || [])].map(url => [url, [url]])
+    const queued = new Set()
+    const pending = []
+    for (const [url, aliases] of groups) {
+      if (!f95Url(url)) continue
+      const keys = [...new Set([...aliases].flatMap(f95ArtworkKeys))]
+      if (keys.some(key => originals.has(key) || queued.has(key))) continue
+      const matches = [...new Set(keys.flatMap(key => byKey.get(key) || []))]
+      if (!matches.length && keys.some(key => known.has(key))) continue
+      for (const key of keys) queued.add(key)
+      pending.push({ url, matches })
+    }
+    let savedHashes
+    for (const [i, { url, matches }] of pending.entries()) {
       if (report.limited) break
       onProgress({ phase: 'refresh', processed, total: report.titles, image: i + 1, imagesTotal: pending.length })
-      const matches = byUrl.get(url) || []
       let bytes, meta, ext
       try {
         await pace()
@@ -396,7 +420,20 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
       }
       if (!matches.length) {
         try {
+          // Different URLs can still serve exactly the saved original. Read
+          // files once per title, and only for an attachment with no URL match.
+          if (!savedHashes) {
+            savedHashes = new Set()
+            for (const local of savedFiles) {
+              if (local.stat.size > 32 * 1024 * 1024 || !await unchanged(local)) continue
+              const saved = await fs.readFile(local.file).catch(() => null)
+              if (saved) savedHashes.add(createHash('sha256').update(saved).digest('hex'))
+            }
+          }
+          const hash = createHash('sha256').update(bytes).digest('hex')
+          if (savedHashes.has(hash)) continue
           if (await appendArtwork(db, root, recordId, url, bytes, ext)) {
+            savedHashes.add(hash)
             report.added++
             changed = true
           }
@@ -416,6 +453,17 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
         } catch { /* A bad path, collision or failed write leaves the original alone. */ }
       }
     }
+    if (groups.length && !report.limited && !report.blocked) {
+      const json = JSON.stringify(groups.map(([, aliases]) => [...aliases]))
+      const orderChanged = await withDbTransaction('f95ArtworkOrder', db, async run => {
+        const key = String(recordId)
+        const [previous] = await all(db, 'SELECT groups_json FROM f95_artwork_order WHERE record_key = ?', [key])
+        if (previous?.groups_json === json) return false
+        await run('INSERT OR REPLACE INTO f95_artwork_order (record_key, groups_json) VALUES (?, ?)', [key, json])
+        return true
+      })
+      changed ||= orderChanged
+    }
     if (changed) onChanged(recordId)
     if (report.limited || report.blocked) break
     processed++
@@ -427,15 +475,18 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
 
 // Resolve cached Wishlist assets only for records actually returned by Wishlist.
 async function withWishlistArtwork(db, base, entries) {
-  const files = await all(db, `SELECT a.* FROM f95_wishlist_artwork a
-    JOIN wishlist_entries w USING (wishlist_id) ORDER BY a.rowid`)
+  const files = await all(db, `SELECT a.*, o.groups_json FROM f95_wishlist_artwork a
+    JOIN wishlist_entries w USING (wishlist_id)
+    LEFT JOIN f95_artwork_order o ON o.record_key = 'wishlist:' || a.wishlist_id ORDER BY a.rowid`)
   const byId = new Map(entries.map(entry => [entry.wishlist_id, []]))
+  const orders = new Map()
   for (const file of files) {
     const list = byId.get(file.wishlist_id)
     const folder = imageFolder(`wishlist:${file.wishlist_id}`)
     if (!list || path.posix.dirname(file.path) !== folder) continue
     const absolute = path.join(base, file.path)
     if (!(await fs.lstat(absolute).catch(() => null))?.isFile()) continue
+    if (file.groups_json) orders.set(file.wishlist_id, file.groups_json)
     list.push({ remoteUrl: file.remote_url, url: `atlas-media://local/${encodeURIComponent(absolute)}` })
   }
   return entries.map(entry => {
@@ -445,7 +496,7 @@ async function withWishlistArtwork(db, base, entries) {
     return {
       ...entry,
       ...(banner ? { banner_url: banner.url, banner_source: 'local' } : {}),
-      saved_wishlist_artwork: saved,
+      saved_wishlist_artwork: orderF95Artwork(saved, orders.get(entry.wishlist_id)),
     }
   })
 }

@@ -101,3 +101,24 @@ describe('get-previews-meta IPC handler', () => {
     expect(custom.location).toBe('custom')
   })
 })
+
+it('orders F95 local and remote previews by source, but custom ordering wins', async () => {
+  const dataDir = freshDataDir()
+  await openFreshDatabase(dataDir)
+  const base = 'https://attachments.f95zone.to/2023/02/'
+  const [a, b, c] = ['a.jpg', 'b.gif', 'c.png'].map(name => base + name)
+  const run = (sql, args) => new Promise((resolve, reject) => dbIndex.db.run(sql, args, err => err ? reject(err) : resolve()))
+  for (const [i, url] of [c, a, b].entries()) {
+    const relative = `data/images/7/x${i}.jpg`
+    const target = path.join(dataDir, relative)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, 'fixture')
+    await run('INSERT INTO previews (record_id, path, remote_url) VALUES (7, ?, ?)', [relative, url])
+  }
+  await run('INSERT INTO f95_artwork_order VALUES (?, ?)', ['7', JSON.stringify([[a], [b], [c]])])
+  let previews = await getPreviewsWithMeta(7, dataDir, false)
+  expect(previews.map(item => item.remoteUrl)).toEqual([a, b, c])
+  await run('INSERT INTO preview_sort (record_id, identifier, position) VALUES (7, ?, 0)', [c])
+  previews = await getPreviewsWithMeta(7, dataDir, false)
+  expect(previews.map(item => item.remoteUrl)).toEqual([c, a, b])
+})

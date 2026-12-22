@@ -358,6 +358,49 @@ const previewTwinKey = (url) => {
   if (sourceFromRemoteUrl(url) === 'steam') return steamImageContentKey(url) || null
   return null
 }
+// Atlas's F95 refresh can list a different URL for a known attachment.
+function f95ArtworkKeys(value) {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+        (url.hostname !== 'f95zone.to' && !url.hostname.endsWith('.f95zone.to'))) return []
+    url.hash = ''
+    const keys = [url.href]
+    const twin = previewTwinKey(url.href)
+    if (twin) keys.push(`twin:${twin}`)
+    // The CDN's timestamp is a cache-buster. Do not discard unknown params.
+    if (url.hostname === 'attachments.f95zone.to' &&
+        [...url.searchParams.keys()].every(key => key === 't')) {
+      url.search = ''
+      keys.push(url.href)
+    }
+    return keys
+  } catch { return [] }
+}
+
+// Reorder only F95 entries, leaving other sources and custom entries in their slots.
+function orderF95Artwork(items, storedOrder) {
+  let groups
+  try { groups = JSON.parse(storedOrder || '[]') } catch { return items }
+  if (!Array.isArray(groups) || !groups.length) return items
+  const ranks = new Map()
+  groups.forEach((urls, rank) => {
+    if (!Array.isArray(urls)) return
+    for (const url of urls) for (const key of f95ArtworkKeys(url)) {
+      if (!ranks.has(key)) ranks.set(key, rank)
+    }
+  })
+  const rankFor = item => {
+    if (item.source === 'custom') return Infinity
+    return f95ArtworkKeys(item.remoteUrl || item.url)
+      .map(key => ranks.get(key)).find(rank => rank !== undefined) ?? Infinity
+  }
+  const entries = items.map(item => ({ item, rank: rankFor(item) }))
+  const ranked = entries.filter(entry => entry.rank !== Infinity).sort((a, b) => a.rank - b.rank)
+  let next = 0
+  return entries.map(entry => (entry.rank === Infinity ? entry : ranked[next++]).item)
+}
+
 // Fresh URLs with no stored twin. The install path feeds this the stored
 // remote_url values and the fresh list, and downloads only what comes back.
 // Raw equality first, then previewTwinKey where one exists: a host swap or a
@@ -429,5 +472,7 @@ module.exports = {
   sourceFromRemoteUrl,
   steamImageContentKey,
   previewTwinKey,
+  f95ArtworkKeys,
+  orderF95Artwork,
   findNewRemoteUrls,
 }

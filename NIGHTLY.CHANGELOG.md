@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Database (#519)** Bulk F95 artwork repair checks saved AVIF and GIF attachments before fetching, skips byte-identical copies, and remembers the forum’s screenshot order without overriding custom sorting.
+
 - **Database (#519)** F95Zone artwork repair skips lightbox thumbnails and low-resolution copies, keeps higher-resolution originals, and shows why a refresh stopped early.
 
 - **Database** F95Zone artwork repair uses Atlas’s browser session and offers a single window for user verification if the site asks.
