@@ -175,6 +175,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // starts out hiding a source it is merely uninformed about.
   const [metadataSourceOrder, setMetadataSourceOrder] = useState(null)
   const [installSourceModalOpen, setInstallSourceModalOpen] = useState(false)
+  const [linuxLaunchRecordId, setLinuxLaunchRecordId] = useState(null)
+  const linuxLaunchOpen = linuxLaunchRecordId !== null && linuxLaunchRecordId === game?.record_id
   // Why a folder could not be opened. shell.openPath RESOLVES with an error
   // string rather than throwing, and this result used to be discarded outright,
   // so a click on a folder that had been moved did nothing at all.
@@ -565,7 +567,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // Escape closes the page, but only when nothing else owns the key: the
   // lightbox closes itself and open modals keep focus.
   useEffect(() => {
-    const modalOpen = ratingModalOpen || refreshModalOpen || installSourceModalOpen || Boolean(folderError) || Boolean(dialog)
+    const modalOpen = ratingModalOpen || refreshModalOpen || installSourceModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
     const onKey = (event) => {
       if (event.key !== 'Escape') return
       if (!escClosesDetail({
@@ -578,7 +580,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [lightboxIndex, ratingModalOpen, refreshModalOpen, installSourceModalOpen, folderError, onBack])
+  }, [lightboxIndex, ratingModalOpen, refreshModalOpen, installSourceModalOpen, linuxLaunchOpen, folderError, onBack])
 
   // Authoritative launch state, driven by the main process: RUNNING is held for
   // the lifetime of the game process (tracked launches) and released on exit.
@@ -1342,6 +1344,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         isRefreshingMedia={isRefreshingMedia}
         canManageLocalTitle={canManageLocalTitle}
         onLaunch={launchSelectedGame}
+        onOpenLinuxLaunchOptions={window.electronAPI?.isLinux?.() && canManageLocalTitle && actionVersion?.exec_path && actionVersion?.source !== 'steam'
+          ? () => setLinuxLaunchRecordId(game.record_id) : null}
         onOpenProperties={() => openProperties()}
         onToggleWishlist={toggleWishlist}
         onToggleFavorite={toggleFavorite}
@@ -1362,8 +1366,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         onToggleInfo={() => setShowInfo((s) => !s)}
       />
 
-      {window.electronAPI?.isLinux?.() && canManageLocalTitle && actionVersion?.exec_path && actionVersion?.source !== 'steam' && (
-        <LinuxLaunchOptions key={game.record_id} recordId={game.record_id} />
+      {linuxLaunchOpen && (
+        <LinuxLaunchOptions key={game.record_id} recordId={game.record_id} onClose={() => setLinuxLaunchRecordId(null)} />
       )}
 
       {(canManageLocalTitle || canManageWishlist) && showLocalImportPanel && (

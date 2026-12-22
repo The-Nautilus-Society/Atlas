@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 
 const inputClass = 'w-full rounded border border-border bg-primary p-2'
 const options = [
@@ -8,7 +9,7 @@ const options = [
   ['proton', 'Proton (umu-launcher)'],
 ]
 
-export default function LinuxLaunchOptions({ recordId }) {
+export default function LinuxLaunchOptions({ recordId, onClose }) {
   const [draft, setDraft] = useState(null)
   const [status, setStatus] = useState('')
   const [saving, setSaving] = useState(false)
@@ -16,15 +17,16 @@ export default function LinuxLaunchOptions({ recordId }) {
     setDraft(current => ({ ...current, [key]: value }))
     setStatus('')
   }
-  const open = async (event) => {
-    if (!event.currentTarget.open || draft) return
-    try {
-      setDraft(await window.electronAPI.getLinuxLaunchProfile(recordId))
-      setStatus('')
-    } catch (err) {
-      setStatus(err.message)
-    }
-  }
+  useEscapeKey(() => { if (!saving) onClose() })
+  useEffect(() => {
+    let cancelled = false
+    window.electronAPI.getLinuxLaunchProfile(recordId).then(profile => {
+      if (!cancelled) setDraft(profile)
+    }, err => {
+      if (!cancelled) setStatus(err.message)
+    })
+    return () => { cancelled = true }
+  }, [recordId])
   const save = async (event) => {
     event.preventDefault()
     setSaving(true)
@@ -44,35 +46,42 @@ export default function LinuxLaunchOptions({ recordId }) {
     </label>
   )
   return (
-    <details className="mx-6 mt-3 rounded border border-border bg-secondary px-4 py-3" onToggle={open}>
-      <summary className="cursor-pointer font-semibold">Linux launch options</summary>
-      {!draft ? <p role="status">{status || 'Loading launch options…'}</p> : (
-        <form className="mt-3 grid max-w-xl gap-3" onSubmit={save}>
-          <label className="grid gap-1">
-            Runner
-            <select className={inputClass} value={draft.runner} onChange={event => set('runner', event.target.value)}>
-              {options.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
-            </select>
-          </label>
-          {draft.runner === 'wine' && field('wine', 'Wine executable', 'Blank uses system Wine')}
-          {draft.runner === 'proton' && field('proton', 'Installed Proton folder', '/home/you/.steam/root/compatibilitytools.d/GE-Proton…')}
-          {['wine', 'proton'].includes(draft.runner) && field('prefix', 'Wine prefix folder', 'Blank uses a persistent Atlas folder for this title and runner')}
-          {draft.runner !== 'automatic' && <>
-            {field('args', 'Game arguments', 'Quote arguments containing spaces')}
-            {field('cwd', 'Working directory', 'Blank uses the executable’s folder')}
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={draft.gamescope} onChange={event => set('gamescope', event.target.checked)} />
-              Use Gamescope when installed
+    <div className="fixed inset-0 z-[1600] bg-black/60 flex items-center justify-center p-4"
+      onClick={event => { if (!saving && event.target === event.currentTarget) onClose() }}>
+      <div role="dialog" aria-modal="true" aria-label="Linux launch options"
+        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-lg border border-border bg-secondary p-4 shadow-2xl">
+        <div className="flex items-center justify-between gap-4 border-b border-border pb-3 mb-3">
+          <h2 className="font-semibold">Linux launch options</h2>
+          <button type="button" className="px-3 py-1 rounded bg-button hover:bg-buttonHover" onClick={onClose} disabled={saving} autoFocus>Close</button>
+        </div>
+        {!draft ? <p role="status">{status || 'Loading launch options…'}</p> : (
+          <form className="mt-3 grid max-w-xl gap-3" onSubmit={save}>
+            <label className="grid gap-1">
+              Runner
+              <select className={inputClass} value={draft.runner} onChange={event => set('runner', event.target.value)}>
+                {options.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+              </select>
             </label>
-          </>}
-          <div className="flex items-center gap-3">
-            <button className="rounded border border-border bg-primary px-3 py-2 hover:bg-selected" type="submit" disabled={saving}>
-              Save launch options
-            </button>
-            <span role="status">{status}</span>
-          </div>
-        </form>
-      )}
-    </details>
+            {draft.runner === 'wine' && field('wine', 'Wine executable', 'Blank uses system Wine')}
+            {draft.runner === 'proton' && field('proton', 'Installed Proton folder', '/home/you/.steam/root/compatibilitytools.d/GE-Proton…')}
+            {['wine', 'proton'].includes(draft.runner) && field('prefix', 'Wine prefix folder', 'Blank uses a persistent Atlas folder for this title and runner')}
+            {draft.runner !== 'automatic' && <>
+              {field('args', 'Game arguments', 'Quote arguments containing spaces')}
+              {field('cwd', 'Working directory', 'Blank uses the executable’s folder')}
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={draft.gamescope} onChange={event => set('gamescope', event.target.checked)} />
+                Use Gamescope when installed
+              </label>
+            </>}
+            <div className="flex items-center gap-3">
+              <button className="rounded border border-border bg-primary px-3 py-2 hover:bg-selected" type="submit" disabled={saving}>
+                Save launch options
+              </button>
+              <span role="status">{status}</span>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
   )
 }
