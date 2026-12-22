@@ -115,9 +115,36 @@ function imageFolder(recordId) {
   return id ? `data/images/wishlist_${id}` : null
 }
 
-// Ignore arbitrary file paths and symlinked artwork. Only Atlas-owned still
-// files in the title's managed image directory may be replaced.
-async function localArtwork(base, row) {
+const scanMaxAgeMs = 24 * 60 * 60 * 1000
+const scanFingerprint = stat => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':')
+
+// The snapshot contains only relative paths, file fingerprints and format results.
+// Missing, old or malformed state is a normal cache miss; repair is independent.
+async function readFormatScan(file, started) {
+  try {
+    const stat = await fs.lstat(file)
+    if (!stat.isFile() || stat.size > 32 * 1024 * 1024) return null
+    const snapshot = JSON.parse(await fs.readFile(file, 'utf8'))
+    if (!Number.isFinite(snapshot.scannedAt) || snapshot.scannedAt > started ||
+        started - snapshot.scannedAt >= scanMaxAgeMs ||
+        !snapshot.files || typeof snapshot.files !== 'object' || Array.isArray(snapshot.files)) return null
+    return snapshot
+  } catch { return null }
+}
+
+// A failed write must not lose the last usable snapshot or prevent a repair.
+async function saveFormatScan(file, scannedAt, files) {
+  const staged = `${file}.${randomUUID()}.tmp`
+  try {
+    await fs.writeFile(staged, JSON.stringify({ scannedAt, files }), { flag: 'wx', mode: 0o600 })
+    await fs.rename(staged, file)
+  } catch { /* best-effort cache */ }
+  finally { await fs.unlink(staged).catch(() => {}) }
+}
+
+// Ignore arbitrary paths and symlinked artwork. Only reuse a cached format if
+// the same managed file is still present; new/modified files need a real probe.
+async function localArtwork(base, row, prior) {
   const folder = imageFolder(row.record_id)
   if (!folder || path.posix.dirname(row.file) !== folder ||
       !/^[\w-]+\.(?:jpe?g|png|webp|avif|gif)$/i.test(path.posix.basename(row.file)) ||
@@ -126,17 +153,21 @@ async function localArtwork(base, row) {
   try {
     const stat = await fs.lstat(file)
     if (!stat.isFile() || path.normalize(await fs.realpath(file)) !== file) return null
+    const fingerprint = scanFingerprint(stat)
+    const cached = prior?.files[row.file]
+    if (cached?.fingerprint === fingerprint && (typeof cached.format === 'string' || cached.format === null)) {
+      return { file, stat, fingerprint, format: cached.format, reused: true }
+    }
     const meta = await sharp(file).metadata().catch(() => null)
     // Unsupported/corrupt files are not treated as known re-encode candidates.
-    if (!meta || meta.pages > 1) return null
-    return { file, stat, format: compressedFormatOf(meta) }
+    const format = meta && !(meta.pages > 1) ? compressedFormatOf(meta) || null : null
+    return { file, stat, fingerprint, format }
   } catch { return null }
 }
 
 const unchanged = async ({ file, stat }) => {
   const current = await fs.lstat(file).catch(() => null)
-  return current?.ino === stat.ino && current.dev === stat.dev &&
-    current.mtimeMs === stat.mtimeMs && current.size === stat.size
+  return current?.isFile() && scanFingerprint(current) === scanFingerprint(stat)
 }
 
 // Stage on the same volume and install without overwriting any existing file.
@@ -228,8 +259,12 @@ async function appendArtwork(db, base, recordId, url, bytes, ext) {
 // Start from Library and Wishlist records, never the Browse catalog.
 // Installed versions and Favorite state do not affect eligibility.
 async function processF95Artwork({ db, base, repair, onProgress = () => {}, onChanged = () => {},
-  refresh = refreshArtwork, download = fetchArtwork, pace = () => wait(1500) }) {
+  refresh = refreshArtwork, download = fetchArtwork, pace = () => wait(1500), now = Date.now }) {
   const root = await fs.realpath(base)
+  const cachePath = path.join(root, 'data', 'f95-format-scan-v1.json')
+  const started = now()
+  const prior = repair ? await readFormatScan(cachePath, started) : null
+  const files = Object.create(null)
   const titles = await all(db, `SELECT g.record_id,
       COALESCE((SELECT f95_id FROM f95_zone_mappings WHERE record_id = g.record_id),
         (SELECT f95_id FROM f95_zone_data JOIN atlas_mappings USING (atlas_id)
@@ -245,9 +280,12 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     WHERE owned AND lower(url) LIKE 'https://%f95zone.to/%'
     ORDER BY record_id, file`)
   const report = { checked: 0, avif: 0, candidates: 0, titles: titles.length, refreshed: 0,
-    replaced: 0, kept: 0, added: 0, cleanup: 0, limited: false, blocked: false }
+    replaced: 0, kept: 0, added: 0, cleanup: 0, reused: 0, limited: false, blocked: false }
   const seen = new Set()
-  const scanProgress = (processed) => onProgress({ phase: 'scan', processed, total: rows.length })
+  const scanProgress = (processed) => onProgress({
+    phase: 'scan', processed, total: rows.length,
+    ...(prior ? { reusing: true } : {}),
+  })
   scanProgress(0)
   for (const [i, row] of rows.entries()) {
     // Count examined rows (including skipped duplicates) and batch IPC updates.
@@ -258,9 +296,12 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     title.known.add(url)
     if (seen.has(row.file)) continue
     seen.add(row.file)
-    const local = await localArtwork(root, row)
+    const local = await localArtwork(root, row, prior)
     if (!local) continue
+    files[row.file] = { fingerprint: local.fingerprint, format: local.format }
+    if (!local.format) continue
     report.checked++
+    if (local.reused) report.reused++
     if (local.format === 'avif' && /\.avif$/i.test(row.file)) {
       report.avif++
       continue
@@ -269,6 +310,9 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     report.candidates++
   }
   scanProgress(rows.length)
+  // Preserve the previous scan time when reusing any snapshot so retries
+  // cannot keep old detections fresh indefinitely. Save before network access.
+  await saveFormatScan(cachePath, prior?.scannedAt ?? started, files)
   if (!repair) return report
 
   let processed = 0

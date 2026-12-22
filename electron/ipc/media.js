@@ -813,19 +813,31 @@ module.exports = function registerMediaHandlers(ctx) {
     }
   })
 
-  let artworkJobRunning = false
+  let artworkJob = { revision: 0, running: false, progress: null, result: null, error: '' }
+
+  // Keep progress in the main process so closing or changing Settings views
+  // does not discard the running job or its last result.
+  const publishArtworkJob = (delta) => {
+    artworkJob = { ...artworkJob, ...delta, revision: artworkJob.revision + 1 }
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send('f95-artwork-progress', artworkJob)
+      }
+    }
+  }
+
+  // Hydrate a newly mounted Settings view without starting another scan.
+  ipcMain.handle('get-f95-artwork-state', () => artworkJob)
 
   // Asset processing is opt-in and never uses the catalog-wide Browse list.
-  ipcMain.handle('process-f95-artwork', async (event, { repair = false } = {}) => {
-    if (artworkJobRunning) return { success: false, error: 'Asset processing is already running.' }
-    artworkJobRunning = true
+  ipcMain.handle('process-f95-artwork', async (_event, { repair = false } = {}) => {
+    if (artworkJob.running) return { success: false, error: 'Asset processing is already running.' }
+    publishArtworkJob({ running: true, progress: null, result: null, error: '' })
     try {
       let wishlistChanged = false
       const result = await processF95Artwork({
         db: liveMediaDb(), base: getAssetBasePath(), repair: repair === true,
-        onProgress: (progress) => {
-          if (!event.sender.isDestroyed()) event.sender.send('f95-artwork-progress', progress)
-        },
+        onProgress: (progress) => publishArtworkJob({ progress }),
         onChanged: (recordId) => {
           if (String(recordId).startsWith('wishlist:')) {
             wishlistChanged = true
@@ -841,11 +853,11 @@ module.exports = function registerMediaHandlers(ctx) {
           if (!win.isDestroyed()) win.webContents.send('wishlist-updated', { source: 'asset-processing' })
         }
       }
+      publishArtworkJob({ running: false, result: { ...result, repair: repair === true } })
       return { success: true, ...result }
     } catch (err) {
+      publishArtworkJob({ running: false, error: err.message })
       return { success: false, error: err.message }
-    } finally {
-      artworkJobRunning = false
     }
   })
 

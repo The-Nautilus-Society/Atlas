@@ -132,3 +132,36 @@ it('rolls back the staged replacement on a DB failure and stops on a busy source
   expect(await fs.readdir(path.dirname(path.join(base, original)))).toEqual(['banner.webp'])
   expect(await fs.readFile(path.join(base, original))).toEqual(webp)
 })
+
+it('reuses persisted format results after a blocked repair, but checks changed files and expires the scan', async () => {
+  const first = await put('banner', webp)
+  const second = await put('legacy', webp)
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [first, files.banner])
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [second, files.legacy])
+  const started = 1_800_000_000_000
+  const cacheFile = path.join(base, 'data', 'f95-format-scan-v1.json')
+  const noNetwork = vi.fn(async () => {
+    throw Object.assign(new Error('verify'), { blocked: true, status: 403 })
+  })
+  expect(await run({ repair: false, now: () => started, refresh: noNetwork }))
+    .toMatchObject({ checked: 2, candidates: 2, reused: 0 })
+  expect(noNetwork).not.toHaveBeenCalled()
+  const saved = JSON.parse(await fs.readFile(cacheFile, 'utf8'))
+  expect(saved).toMatchObject({ scannedAt: started, files: { [first]: { format: 'webp' }, [second]: { format: 'webp' } } })
+  expect(JSON.stringify(saved)).not.toContain('https://')
+
+  await fs.writeFile(path.join(base, second), jpeg)
+  const onProgress = vi.fn()
+  expect(await run({ repair: true, now: () => started + 1000, refresh: noNetwork, onProgress }))
+    .toMatchObject({ checked: 2, candidates: 2, reused: 1, replaced: 0, blocked: true })
+  expect(onProgress).toHaveBeenCalledWith({ phase: 'scan', processed: 0, total: 2, reusing: true })
+  const updated = JSON.parse(await fs.readFile(cacheFile, 'utf8'))
+  expect(updated).toMatchObject({ scannedAt: started, files: { [second]: { format: 'jpeg' } } })
+
+  expect(await run({ repair: true, now: () => started + 2000, refresh: noNetwork }))
+    .toMatchObject({ reused: 2, replaced: 0 })
+  expect(await run({ repair: true, now: () => started + 24 * 60 * 60 * 1000, refresh: noNetwork }))
+    .toMatchObject({ reused: 0, replaced: 0 })
+  expect(await run({ repair: false, now: () => started + 24 * 60 * 60 * 1000 + 1 }))
+    .toMatchObject({ reused: 0 })
+})

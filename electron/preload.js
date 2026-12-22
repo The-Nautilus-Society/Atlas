@@ -125,6 +125,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("get-manual-mappings", recordId),
   runDbAudit: () => ipcRenderer.invoke("run-db-audit"),
   processF95Artwork: (repair) => ipcRenderer.invoke("process-f95-artwork", { repair: repair === true }),
+  getF95ArtworkState: () => ipcRenderer.invoke("get-f95-artwork-state"),
   onF95ArtworkProgress: (callback) => {
     const handler = (event, data) => callback(data);
     ipcRenderer.on("f95-artwork-progress", handler);
