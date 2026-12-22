@@ -5,7 +5,7 @@ import path from 'node:path'
 import sharp from 'sharp'
 import sqlite3 from 'sqlite3'
 
-const { processF95Artwork, threadArtwork, withWishlistArtwork } = require('../electron/db/f95ArtworkRepair')
+const { processF95Artwork, threadArtwork, withWishlistArtwork, createArtworkThreadRefresh } = require('../electron/db/f95ArtworkRepair')
 const cdn = 'https://attachments.f95zone.to/2023/02/'
 const files = Object.fromEntries(['banner', 'gone', 'legacy', 'bad', 'latest', 'ready', 'wishlist', 'direct']
   .map(name => [name, `${cdn}${name}.jpg`]))
@@ -164,4 +164,28 @@ it('reuses persisted format results after a blocked repair, but checks changed f
     .toMatchObject({ reused: 0, replaced: 0 })
   expect(await run({ repair: false, now: () => started + 24 * 60 * 60 * 1000 + 1 }))
     .toMatchObject({ reused: 0 })
+})
+
+it('uses the normal signed-in thread reader and allows one user verification window per run', async () => {
+  const onVerification = vi.fn()
+  const thread = vi.fn(async (id, options) => {
+    if (id === '101' && options.allowVerificationWindow) options.onVerification()
+    return { html: `<html data-content-key="thread-${id}" data-logged-in="true"><div class="bbWrapper"><img src="${files.banner}"></div></html>` }
+  })
+  const refresh = createArtworkThreadRefresh(onVerification, thread)
+  expect(await refresh('101')).toEqual(new Set([files.banner]))
+  expect(await refresh('102')).toEqual(new Set([files.banner]))
+  expect(onVerification).toHaveBeenCalledTimes(1)
+  expect(thread.mock.calls[0][1]).toMatchObject({
+    allowVerificationWindow: true, challengeOnly: true, seedSession: true, refreshCookies: false,
+  })
+  expect(thread.mock.calls[1][1]).toMatchObject({ allowVerificationWindow: false, seedSession: false })
+})
+
+it('treats a rendered guest thread as signed out instead of accepting its attachments', async () => {
+  const refresh = createArtworkThreadRefresh(() => {}, async () => ({
+    html: `<html data-content-key="thread-101" data-logged-in="false"><div class="bbWrapper"><img src="${files.banner}"></div></html>`,
+  }))
+  await expect(refresh('101')).rejects.toMatchObject({ code: 'NO_SESSION' })
+  expect(await run({ repair: true, refresh })).toMatchObject({ blocked: true, refreshed: 0, replaced: 0 })
 })

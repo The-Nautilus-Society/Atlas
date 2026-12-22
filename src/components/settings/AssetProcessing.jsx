@@ -74,7 +74,9 @@ export default function AssetProcessing() {
         </div>
       </div>
       <div className="text-sm" aria-live="polite">
-        {running && <p>{status}</p>}
+        {running && <p>{progress?.waitingForVerification
+          ? 'Waiting for you to complete F95Zone verification in the sign-in window.'
+          : status}</p>}
         {error && <p className="text-danger">{error}</p>}
         {!running && result && (
           <>
