@@ -66,7 +66,7 @@ async function catalogArtwork(db, threadId) {
     .map(value => f95CdnUrl(String(value || '').trim()))
     .filter(url => url && !/\.(mp4|webm|m4v|mpd)$/i.test(new URL(url).pathname)))
   const groups = new Map([...new Set([bannerUrl, ...previewUrls])].filter(Boolean).map(url => [url, [url]]))
-  return groups.size ? { groups, bannerOnly: previewUrls.has(bannerUrl) ? null : bannerUrl } : null
+  return groups.size ? { groups, bannerUrl, bannerOnly: previewUrls.has(bannerUrl) ? null : bannerUrl } : null
 }
 
 // The AVIF request is unconditional: a 304 against a prior WebP negotiation
@@ -138,19 +138,28 @@ async function localArtwork(base, row, prior) {
     const detected = compressedFormatOf(meta)
     const format = detected === 'gif' || !(meta?.pages > 1) ? detected || null : null
     return { file, stat, fingerprint, format }
-  } catch { return null }
+  } catch (err) {
+    if (err.code === 'ENOENT' && await fs.realpath(path.dirname(file)).catch(() => null) === path.dirname(file)) {
+      return { file, missing: true }
+    }
+    return null
+  }
 }
 
-const unchanged = async ({ file, stat }) => {
-  const current = await fs.lstat(file).catch(() => null)
-  return current?.isFile() && scanFingerprint(current) === scanFingerprint(stat)
+const unchanged = async ({ file, stat, missing }) => {
+  try {
+    const current = await fs.lstat(file)
+    return !missing && current.isFile() && scanFingerprint(current) === scanFingerprint(stat)
+  } catch (err) {
+    return missing && err.code === 'ENOENT' && await fs.realpath(path.dirname(file)).catch(() => null) === path.dirname(file)
+  }
 }
 
 // Stage on the same volume and install without overwriting any existing file.
 // Keep the original through validation and a successful DB commit.
-async function replaceArtwork(db, base, asset, bytes, meta) {
+async function replaceArtwork(db, base, asset, bytes, meta, ext) {
   const { row, local, url } = asset
-  const suffix = /\.avif$/i.test(row.file) ? `_repair_${randomUUID()}.avif` : '.avif'
+  const suffix = local.missing ? `.${ext}` : /\.avif$/i.test(row.file) ? `_repair_${randomUUID()}.avif` : '.avif'
   const relative = row.file.replace(/\.[^.]+$/, suffix)
   const destination = path.join(base, relative)
   const staged = `${destination}.${randomUUID()}.tmp`
@@ -180,6 +189,7 @@ async function replaceArtwork(db, base, asset, bytes, meta) {
   } finally {
     await fs.unlink(staged).catch(() => {})
   }
+  if (local.missing) return null
   // A racing writer or locked file can leave an extra copy, never a lost one.
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -244,7 +254,7 @@ async function appendArtwork(db, base, recordId, url, bytes, ext) {
 // Start from Library and Wishlist records, never the Browse catalog.
 // Installed versions and Favorite state do not affect eligibility.
 async function processF95Artwork({ db, base, repair, onProgress = () => {}, onChanged = () => {},
-  listArtwork = threadId => catalogArtwork(db, threadId), canAddPreviews = async () => false, download = fetchArtwork, pace = () => wait(1500), now = Date.now }) {
+  listArtwork = threadId => catalogArtwork(db, threadId), canDownloadArtwork = async () => false, download = fetchArtwork, pace = () => wait(1500), now = Date.now }) {
   const root = await fs.realpath(base)
   const cachePath = path.join(root, 'data', 'f95-format-scan-v1.json')
   const started = now()
@@ -265,7 +275,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     WHERE owned AND lower(url) LIKE 'https://%f95zone.to/%'
     ORDER BY record_id, file`)
   const report = { checked: 0, avif: 0, candidates: 0, titles: titles.length, refreshed: 0,
-    replaced: 0, kept: 0, added: 0, cleanup: 0, cleanupUnavailable: 0, reused: 0, noCatalogArtwork: 0, skippedLowResolution: 0, limited: false, blocked: false, stopReason: null }
+    replaced: 0, restored: 0, kept: 0, added: 0, cleanup: 0, cleanupUnavailable: 0, reused: 0, noCatalogArtwork: 0, skippedLowResolution: 0, limited: false, blocked: false, stopReason: null }
   const seen = new Set()
   const scanProgress = (processed) => onProgress({
     phase: 'scan', processed, total: rows.length,
@@ -283,6 +293,10 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     seen.add(row.file)
     const local = await localArtwork(root, row, prior)
     if (!local) continue
+    if (local.missing) {
+      if (repair) title.assets.push({ row, local, url })
+      continue
+    }
     files[row.file] = { fingerprint: local.fingerprint, format: local.format }
     if (!local.format) continue
     report.checked++
@@ -325,21 +339,33 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     }
     const source = urls?.groups || urls
     const groups = source instanceof Map ? [...source] : [...(source || [])].map(url => [url, [url]])
-    let addPreferred
+    const permitted = new Map()
+    const permits = async (kind) => {
+      if (!permitted.has(kind)) permitted.set(kind, await canDownloadArtwork({ recordId, threadId, kind }).catch(() => false))
+      return permitted.get(kind)
+    }
     const queued = new Set()
     const pending = []
     for (const [url, aliases] of groups) {
       if (!f95CdnUrl(url)) continue
       const keys = [...new Set([...aliases].flatMap(f95ArtworkKeys))]
-      if (keys.some(key => originals.has(key) || queued.has(key))) continue
-      const matches = [...new Set(keys.flatMap(key => byKey.get(key) || []))]
+      if (keys.some(key => queued.has(key))) continue
+      const alreadySaved = keys.some(key => originals.has(key))
+      const candidates = [...new Set(keys.flatMap(key => byKey.get(key) || []))]
+        .filter(asset => !alreadySaved || asset.local.missing)
+      if (alreadySaved && !candidates.length) continue
+      const matches = []
+      for (const candidate of candidates) {
+        const kind = candidate.row.kind === 'banners' || url === urls?.bannerUrl ? 'banner' : 'preview'
+        if (!candidate.local.missing || await permits(kind)) matches.push(candidate)
+      }
       if (!matches.length) {
+        if (candidates.length) continue
         if (keys.some(key => known.has(key))) continue
         // A new cover is not a gallery preview. Repair its mapped files above,
         // but leave creating a new cover to Atlas's ordinary media refresh.
         if (url === urls?.bannerOnly) continue
-        addPreferred ??= await canAddPreviews({ recordId, threadId }).catch(() => false)
-        if (!addPreferred) continue
+        if (!await permits('preview')) continue
       }
       for (const key of keys) queued.add(key)
       pending.push({ url, matches })
@@ -356,7 +382,8 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
         const image = sharp(bytes, { limitInputPixels: 32 * 1024 * 1024, failOn: 'warning' })
         meta = await image.metadata()
         ext = originalExtensions[compressedFormatOf(meta)]
-        if (!ext || (matches.length && (ext !== 'avif' || meta.pages > 1))) continue
+        if (!ext || (matches.length && !matches.some(asset => asset.local.missing) &&
+          (ext !== 'avif' || meta.pages > 1))) continue
         if (longEdge(meta) < 160 || shortEdge(meta) < 90) {
           report.skippedLowResolution++
           continue
@@ -396,13 +423,17 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
       }
       for (const asset of matches) {
         try {
-          const current = await sharp(asset.local.file).metadata()
-          if (longEdge(meta) < longEdge(current) || shortEdge(meta) < shortEdge(current)) {
-            report.skippedLowResolution++
-            continue
+          if (!asset.local.missing) {
+            if (ext !== 'avif' || meta.pages > 1) continue
+            const current = await sharp(asset.local.file).metadata()
+            if (longEdge(meta) < longEdge(current) || shortEdge(meta) < shortEdge(current)) {
+              report.skippedLowResolution++
+              continue
+            }
           }
-          const leftover = await replaceArtwork(db, root, asset, bytes, meta)
-          report.replaced++
+          const leftover = await replaceArtwork(db, root, asset, bytes, meta, ext)
+          if (asset.local.missing) report.restored++
+          else report.replaced++
           if (leftover) report.cleanup++
           if (leftover === 'unavailable') report.cleanupUnavailable++
           changed = true

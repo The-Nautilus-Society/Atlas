@@ -22,7 +22,7 @@ const put = async (name, bytes, relative = `data/images/1/${name}.webp`) => {
   await fs.writeFile(path.join(base, relative), bytes)
   return relative
 }
-const run = (options) => processF95Artwork({ db, base, pace: async () => {}, canAddPreviews: async () => true, ...options })
+const run = (options) => processF95Artwork({ db, base, pace: async () => {}, canDownloadArtwork: async () => true, ...options })
 
 beforeEach(async () => {
   base = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-art-repair-'))
@@ -239,8 +239,8 @@ it('repairs already-mapped F95 artwork but does not add new F95 previews when an
   await query('UPDATE f95_zone_data SET banner_url = ?, screens = ? WHERE f95_id = 101', [files.banner, files.latest])
   const choose = vi.fn(async () => false)
   const download = vi.fn(async () => avif)
-  expect(await run({ repair: true, canAddPreviews: choose, download })).toMatchObject({ replaced: 1, added: 0 })
-  expect(choose).toHaveBeenCalledWith({ recordId: 1, threadId: 101 })
+  expect(await run({ repair: true, canDownloadArtwork: choose, download })).toMatchObject({ replaced: 1, added: 0 })
+  expect(choose).toHaveBeenCalledWith({ recordId: 1, threadId: 101, kind: 'preview' })
   expect(download.mock.calls).toEqual([[files.banner]])
   expect(await query('SELECT path FROM banners')).toEqual([{ path: 'data/images/1/banner.avif' }])
   expect(await query('SELECT * FROM previews')).toEqual([])
@@ -265,4 +265,27 @@ it('retries a briefly locked old WebP only after the AVIF is committed', async (
     expect(attempts).toBe(2)
     await expect(fs.stat(absolute)).rejects.toMatchObject({ code: 'ENOENT' })
   } finally { mock.mockRestore() }
+})
+
+it('restores deleted mapped files only for the preferred provider and keeps their existing naming stems', async () => {
+  const oldBanner = await put('banner_f95_mc', webp)
+  const oldPreview = await put('preview_f95_003_pr', webp)
+  await query('INSERT INTO banners VALUES (1, ?, ?, ?)', [oldBanner, files.banner, 'large'])
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [oldPreview, files.ready])
+  await query('UPDATE f95_zone_data SET banner_url = ?, screens = ? WHERE f95_id = 101', [files.banner, files.ready])
+  await fs.unlink(path.join(base, oldBanner))
+  await fs.unlink(path.join(base, oldPreview))
+  const download = vi.fn(async url => url === files.banner ? avif : draw('gif'))
+  const steamPreferred = async () => false
+  expect(await run({ repair: true, canDownloadArtwork: steamPreferred, download })).toMatchObject({ restored: 0 })
+  expect(download).not.toHaveBeenCalled()
+  expect(await query('SELECT path FROM previews')).toEqual([{ path: oldPreview }])
+  const onlyPreview = vi.fn(async ({ kind }) => kind === 'preview')
+  expect(await run({ repair: true, canDownloadArtwork: onlyPreview, download })).toMatchObject({ restored: 1, replaced: 0 })
+  expect(download.mock.calls).toEqual([[files.ready]])
+  expect(await query('SELECT path FROM previews')).toEqual([{ path: 'data/images/1/preview_f95_003_pr.gif' }])
+  expect(await query('SELECT path FROM banners')).toEqual([{ path: oldBanner }])
+  expect(await run({ repair: true, canDownloadArtwork: async () => true, download })).toMatchObject({ restored: 1, cleanup: 0 })
+  expect(download.mock.calls).toEqual([[files.ready], [files.banner]])
+  expect(await query('SELECT path FROM banners')).toEqual([{ path: 'data/images/1/banner_f95_mc.avif' }])
 })

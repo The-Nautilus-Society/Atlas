@@ -87,6 +87,7 @@ export default function AssetProcessing() {
             <p>{result.checked.toLocaleString()} images checked · {result.avif.toLocaleString()} already AVIF · {result.candidates.toLocaleString()} repair candidates</p>
             {result.repair && <p>
               {result.refreshed.toLocaleString()} of {result.titles.toLocaleString()} titles with catalog artwork · {result.replaced.toLocaleString()} replaced · {result.kept.toLocaleString()} kept · {result.added.toLocaleString()} new images added
+              {result.restored > 0 && ` · ${result.restored.toLocaleString()} missing files restored`}
               {result.noCatalogArtwork > 0 && ` · ${result.noCatalogArtwork.toLocaleString()} titles had no F95 artwork listed`}
               {result.reused > 0 && ` · Reused formats for ${result.reused.toLocaleString()} unchanged images`}
               {result.cleanup > 0 && ` · ${result.cleanup.toLocaleString()} old copies left on disk`}
