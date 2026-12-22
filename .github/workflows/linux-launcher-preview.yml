@@ -1,0 +1,45 @@
+name: Atlas Linux launcher preview
+on:
+  push:
+    branches: [dot/linux-launch-profiles-523]
+permissions:
+  contents: read
+jobs:
+  appimage:
+    name: Build Linux x64 AppImage
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --legacy-peer-deps
+      - name: Check Linux launch plans
+        run: npx vitest run tests/linux-launch-profiles.test.js tests/linux-launch.test.js
+      - name: Set preview version
+        run: |
+          base=$(node -p "require('./package.json').version")
+          npm version "${base}-linux-test.${GITHUB_RUN_NUMBER}" --no-git-tag-version
+          npm pkg set 'build.extraMetadata.atlasLinuxTest=true' --json
+      - name: Install Linux packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools
+          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2
+      - name: Build renderer and extension
+        run: |
+          npx vite build
+          npm run build:extension
+      - name: Package without publishing
+        run: npx electron-builder --linux AppImage --x64 --publish never
+      - name: Upload Linux preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-linux-launcher-preview-x64
+          path: release/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

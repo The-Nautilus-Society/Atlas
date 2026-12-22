@@ -211,6 +211,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   openExternalUrl: (url) => ipcRenderer.invoke("open-external-url", url),
   listBrowsers: () => ipcRenderer.invoke("browsers-list"),
   selectCustomBrowser: () => ipcRenderer.invoke("select-custom-browser"),
+  getLinuxLaunchProfile: (recordId) => ipcRenderer.invoke("get-linux-launch-profile", recordId),
+  saveLinuxLaunchProfile: (recordId, profile) => ipcRenderer.invoke("save-linux-launch-profile", recordId, profile),
   launchGame: (data) => ipcRenderer.invoke("launch-game", data),
   openGameFolder: (data) => ipcRenderer.invoke("open-game-folder", data),
   openGameImageFolder: (recordId) =>
