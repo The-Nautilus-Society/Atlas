@@ -91,7 +91,11 @@ export default function AssetProcessing() {
               {result.noCatalogArtwork > 0 && ` · ${result.noCatalogArtwork.toLocaleString()} titles had no F95 artwork listed`}
               {result.reused > 0 && ` · Reused formats for ${result.reused.toLocaleString()} unchanged images`}
               {result.cleanup > 0 && ` · ${result.cleanup.toLocaleString()} old copies left on disk`}
-              {result.cleanupUnavailable > 0 && ` (${result.cleanupUnavailable.toLocaleString()} could not be removed)`}
+              {result.cleanup > 0 && Object.keys(result.cleanupReasons || {}).length > 0 &&
+                ` (${Object.entries(result.cleanupReasons).map(([reason, count]) => {
+                  const label = { referenced: 'still referenced', changed: 'changed on disk', unknown: 'unknown error' }[reason] || reason
+                  return `${count.toLocaleString()} ${label}`
+                }).join(', ')})`}
               {result.limited && '. F95Zone asked Atlas to slow down, so the run stopped early.'}
               {result.skippedLowResolution > 0 && ` · ${result.skippedLowResolution.toLocaleString()} low-resolution copies skipped`}
               {result.blocked && `. Stopped early${result.stoppedAtThread ? ` at F95Zone thread ${result.stoppedAtThread}` : ''}. ${stopMessages[result.stopReason] || 'Sign-in or browser verification was required.'}`}

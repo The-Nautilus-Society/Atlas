@@ -5,7 +5,7 @@ import path from 'node:path'
 import sharp from 'sharp'
 import sqlite3 from 'sqlite3'
 
-const { processF95Artwork, withWishlistArtwork } = require('../electron/db/f95ArtworkRepair')
+const { processF95Artwork, withWishlistArtwork, readLocalMetadata } = require('../electron/db/f95ArtworkRepair')
 const cdn = 'https://attachments.f95zone.to/2023/02/'
 const files = Object.fromEntries(['banner', 'gone', 'legacy', 'bad', 'latest', 'ready', 'wishlist', 'direct']
   .map(name => [name, `${cdn}${name}.jpg`]))
@@ -288,4 +288,38 @@ it('restores deleted mapped files only for the preferred provider and keeps thei
   expect(await run({ repair: true, canDownloadArtwork: async () => true, download })).toMatchObject({ restored: 1, cleanup: 0 })
   expect(download.mock.calls).toEqual([[files.ready], [files.banner]])
   expect(await query('SELECT path FROM banners')).toEqual([{ path: 'data/images/1/banner_f95_mc.avif' }])
+})
+
+it('reads Windows metadata from a bounded buffer instead of letting Sharp open the path', async () => {
+  const pathOnDisk = path.join(base, await put('old', webp))
+  const read = vi.spyOn(fs, 'readFile')
+  try {
+    await expect(readLocalMetadata(pathOnDisk, webp.length, 'win32')).resolves.toMatchObject({
+      format: 'webp', width: 240, height: 160,
+    })
+    expect(read.mock.calls).toEqual([[pathOnDisk]])
+    await expect(readLocalMetadata(pathOnDisk, 33 * 1024 * 1024, 'win32')).resolves.toBeNull()
+    expect(read).toHaveBeenCalledTimes(1)
+  } finally { read.mockRestore() }
+})
+
+it('retains an old WebP on a persistent Windows lock and reports the reason after the AVIF commit', async () => {
+  const original = await put('old', webp)
+  const absolute = path.join(base, original)
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [original, files.banner])
+  const unlink = fs.unlink.bind(fs)
+  const mock = vi.spyOn(fs, 'unlink').mockImplementation(async file => {
+    if (file === absolute) {
+      expect(await query('SELECT path FROM previews')).toEqual([{ path: 'data/images/1/old.avif' }])
+      throw Object.assign(new Error('test file lock'), { code: 'EPERM' })
+    }
+    return unlink(file)
+  })
+  try {
+    const report = await run({ repair: true, listArtwork: async id => new Set(id === '101' ? [files.banner] : []),
+      download: async () => avif })
+    expect(report).toMatchObject({ replaced: 1, cleanup: 1, cleanupReasons: { EPERM: 1 } })
+    expect(await fs.readFile(absolute)).toEqual(webp)
+    expect(await fs.readFile(path.join(base, 'data/images/1/old.avif'))).toEqual(avif)
+  } finally { mock.mockRestore() }
 })
