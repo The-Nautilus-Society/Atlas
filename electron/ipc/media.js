@@ -14,7 +14,8 @@ const { userAgent: ATLAS_USER_AGENT } = require('../config/appRepo')
 const {
   downloadImages, withMediaAuthHeaders, buildBannerBaseName,
 } = require('../imageUtils')
-const { orderPreviewsBySource } = require('../db/mediaSources')
+const { orderPreviewsBySource, applyMediaSources } = require('../db/mediaSources')
+const { getWishlistEntries } = require('../db/wishlist')
 const { getSteamIDbyRecord } = require('../db/steam')
 const { fetchAndStoreSteamData } = require('../scanners/steamscanner')
 const { getGogIDbyRecord } = require('../db/gog')
@@ -835,20 +836,28 @@ module.exports = function registerMediaHandlers(ctx) {
     publishArtworkJob({ running: true, progress: null, result: null, error: '' })
     try {
       let wishlistChanged = false
+      let wishlistArtworkEntries
       const result = await processF95Artwork({
         db: liveMediaDb(), base: getAssetBasePath(), repair: repair === true,
-        canAddPreviews: async ({ recordId, threadId }) => {
+        canDownloadArtwork: async ({ recordId, threadId, kind }) => {
           const sourceOrder = getMetadataSourceOrder()
           const wishlistId = /^wishlist:(\d+)$/.exec(String(recordId))?.[1]
-          const entry = wishlistId
-            ? await dbGetSafe('SELECT atlas_id, steam_id, lc_id FROM wishlist_entries WHERE wishlist_id = ?', [wishlistId])
-            : null
-          if (wishlistId && !entry) return false
-          const chosen = wishlistId
-            ? await getBrowsePreviewUrls({
-              atlasId: entry.atlas_id, f95Id: threadId, steamId: entry.steam_id, lcId: entry.lc_id, sourceOrder,
-            })
-            : await getRemotePreviewUrls(recordId, { sourceOrder })
+          let chosen
+          if (wishlistId) {
+            wishlistArtworkEntries ||= new Map((await getWishlistEntries()).map(entry => [entry.wishlist_id, entry]))
+            const entry = wishlistArtworkEntries.get(Number(wishlistId))
+            if (!entry) return false
+            chosen = kind === 'banner'
+              ? [applyMediaSources({ ...entry }, { sourceOrder }).banner_url]
+              : await getBrowsePreviewUrls({
+                atlasId: entry.atlas_id, f95Id: entry.f95_id || threadId, steamId: entry.steam_id,
+                lcId: entry.lc_id, sourceOrder,
+              })
+          } else {
+            chosen = kind === 'banner'
+              ? [await getRemoteBannerUrl(recordId, { sourceOrder })]
+              : await getRemotePreviewUrls(recordId, { sourceOrder })
+          }
           return chosen.some(value => {
             try {
               const url = new URL(value)
