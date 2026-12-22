@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Database** F95Zone artwork repair reuses format results from the last 24 hours for unchanged files, including when a previous run was blocked by sign-in. Progress and results survive navigating away from Database settings.
+
 - **Database** Asset Processing distinguishes a read-only format scan from repair and shows progress through saved artwork and the refresh queue.
 
 - **Updates (#34)** The in-app changelog shows one card per published release, with a date, channel, installed badge, GitHub link, and a filter for notes from the installed version onward.
