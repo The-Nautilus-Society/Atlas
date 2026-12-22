@@ -9,8 +9,8 @@ const { processF95Artwork, threadArtwork, withWishlistArtwork, createArtworkThre
 const cdn = 'https://attachments.f95zone.to/2023/02/'
 const files = Object.fromEntries(['banner', 'gone', 'legacy', 'bad', 'latest', 'ready', 'wishlist', 'direct']
   .map(name => [name, `${cdn}${name}.jpg`]))
-const draw = (format) => sharp({
-  create: { width: 10, height: 10, channels: 3, background: '#c03050' },
+const draw = (format, width = 240, height = 160) => sharp({
+  create: { width, height, channels: 3, background: '#c03050' },
 })[format]().toBuffer()
 
 let base, db, webp, avif, jpeg
@@ -43,7 +43,7 @@ beforeEach(async () => {
     INSERT INTO f95_zone_data VALUES (102, 20), (103, 30);
     INSERT INTO wishlist_entries VALUES (4, 104, NULL);
   `)
-  ;[webp, avif, jpeg] = await Promise.all(['webp', 'avif', 'jpeg'].map(draw))
+  ;[webp, avif, jpeg] = await Promise.all(['webp', 'avif', 'jpeg'].map(format => draw(format)))
 })
 
 afterEach(async () => {
@@ -55,9 +55,9 @@ it('reads only actual attachments listed in the correct thread’s first post', 
   const html = `<html data-content-key="thread-101"><div class="bbWrapper">
     <div><img src="/styles/logo.png" /><img src="/styles/placeholder.svg" data-src="${files.banner}?x=1&amp;y=2"></div>
     <a href="${files.bad}">not embedded artwork</a>
-    <a class="js-lbImage" href="${files.direct}"><img src="https://unrelated.invalid/test.png"></a>
+    <a class="js-lbImage" href="${files.direct}"><img src="${files.bad}"></a><img src="${files.ready}">
   </div><div class="bbWrapper"><img src="${files.gone}"></div></html>`
-  expect([...threadArtwork(html, '101')]).toEqual([`${files.banner}?x=1&y=2`, files.direct])
+  expect([...threadArtwork(html, '101')]).toEqual([`${files.banner}?x=1&y=2`, files.direct, files.ready])
   expect(threadArtwork(html, '102')).toBeNull()
 })
 
@@ -105,7 +105,7 @@ it('audits without network, refreshes each mapped library title, and swaps only 
   expect(download.mock.calls.flat()).not.toContain(files.ready)
   expect(await query('SELECT path, type FROM banners')).toEqual([{ path: 'data/images/1/banner.avif', type: 'large' }])
   expect(await query('SELECT path, width, height FROM media_assets'))
-    .toEqual([{ path: 'data/images/1/banner.avif', width: 10, height: 10 }])
+    .toEqual([{ path: 'data/images/1/banner.avif', width: 240, height: 160 }])
   await expect(fs.stat(path.join(base, banner))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await fs.readFile(path.join(base, 'data/images/1/banner.avif'))).toEqual(avif)
   for (const key of ['gone', 'legacy', 'bad', 'custom']) expect(await fs.readFile(path.join(base, `data/images/1/${key}.webp`))).toEqual(webp)
@@ -188,4 +188,36 @@ it('treats a rendered guest thread as signed out instead of accepting its attach
   }))
   await expect(refresh('101')).rejects.toMatchObject({ code: 'NO_SESSION' })
   expect(await run({ repair: true, refresh })).toMatchObject({ blocked: true, refreshed: 0, replaced: 0 })
+})
+
+it('does not add tiny thumbnails or replace a larger original with a smaller AVIF', async () => {
+  const original = await put('banner', webp)
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [original, files.banner])
+  const tiny = await draw('avif', 100, 57)
+  const smaller = await draw('avif', 200, 120)
+  const refresh = async id => new Set(id === '101' ? [files.banner, files.bad, files.latest] : [])
+  const download = async url => url === files.banner ? smaller : url === files.bad ? tiny : avif
+  expect(await run({ repair: true, refresh, download }))
+    .toMatchObject({ added: 1, replaced: 0, kept: 1, skippedLowResolution: 2 })
+  expect(await fs.readFile(path.join(base, original))).toEqual(webp)
+  expect(await query('SELECT remote_url FROM previews ORDER BY remote_url'))
+    .toEqual([{ remote_url: files.banner }, { remote_url: files.latest }])
+})
+
+it.each([
+  [{ code: 'NO_SESSION' }, 'signed-out'],
+  [{ code: 'CANCELED' }, 'canceled'],
+  [{ name: 'TimeoutError' }, 'timeout'],
+  [{ code: 'VERIFICATION_REQUIRED' }, 'verification'],
+])('reports a specific stop reason without counting the blocked title as finished', async (error, stopReason) => {
+  const refresh = vi.fn(async id => {
+    if (id === '102') throw Object.assign(new Error('not displayed to the user'), error)
+    return new Set()
+  })
+  const onProgress = vi.fn()
+  expect(await run({ repair: true, refresh, onProgress })).toMatchObject({
+    blocked: true, refreshed: 1, stopReason, stoppedAtThread: '102',
+  })
+  expect(refresh.mock.calls).toEqual([['101'], ['102']])
+  expect(onProgress).toHaveBeenLastCalledWith({ phase: 'refresh', processed: 1, total: 3 })
 })

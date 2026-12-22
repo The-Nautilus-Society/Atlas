@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react'
 
+const stopMessages = {
+  'signed-out': 'F95Zone returned a signed-out page.',
+  canceled: 'Browser verification was closed before it finished.',
+  timeout: 'The F95Zone request or verification window timed out.',
+  verification: 'F95Zone asked for browser verification that could not be completed.',
+}
+
 // Keep this separate from automatic maintenance: checking is local and read-only,
 // while refreshing reaches the source once per title and may replace artwork.
 export default function AssetProcessing() {
@@ -87,7 +94,8 @@ export default function AssetProcessing() {
               {result.reused > 0 && ` · Reused formats for ${result.reused.toLocaleString()} unchanged images`}
               {result.cleanup > 0 && ` · ${result.cleanup.toLocaleString()} old copies left on disk`}
               {result.limited && '. F95Zone asked Atlas to slow down, so the run stopped early.'}
-              {result.blocked && '. F95Zone required sign-in or browser verification, so the run stopped early.'}
+              {result.skippedLowResolution > 0 && ` · ${result.skippedLowResolution.toLocaleString()} low-resolution copies skipped`}
+              {result.blocked && `. Stopped early${result.stoppedAtThread ? ` at F95Zone thread ${result.stoppedAtThread}` : ''}. ${stopMessages[result.stopReason] || 'Sign-in or browser verification was required.'}`}
             </p>}
           </>
         )}

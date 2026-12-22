@@ -60,19 +60,27 @@ function threadArtwork(html, threadId) {
   const body = firstPostBody(html, SITES.f95)
   if (body === null) return null
   const urls = new Set()
-  for (const [, tag, attrText] of body.matchAll(/<(img|a)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
+  let fullSizeLinkEnd = 0
+  for (const { 1: tag, 2: attrText, index } of body.matchAll(/<(img|a)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
+    const link = tag.toLowerCase() === 'a'
+    if (!link && index < fullSizeLinkEnd) continue
     const attrs = parseAttributes(attrText)
-    if (tag.toLowerCase() === 'a' && !/\bjs-lbImage\b/.test(attrs.class || '')) continue
-    const values = tag.toLowerCase() === 'img'
-      ? [attrs['data-url'], attrs['data-src'], attrs.src]
-      : [attrs.href]
+    if (link && !/\bjs-lbImage\b/.test(attrs.class || '')) continue
+    const values = link ? [attrs.href] : [attrs['data-url'], attrs['data-src'], attrs.src]
     // Choose the actual artwork once, not both the lazy placeholder and image.
     const url = values.map(value => f95Url(value?.replace(/&amp;/gi, '&'))).find(value => {
       if (!value) return false
       const parsed = new URL(value)
       return parsed.hostname === 'attachments.f95zone.to' || /^\/attachments\//i.test(parsed.pathname)
     })
-    if (url) urls.add(url)
+    if (!url) continue
+    urls.add(url)
+    // A lightbox link wraps a thumbnail of the same artwork. Don't import both.
+    if (link) {
+      const close = /<\/a\s*>/gi
+      close.lastIndex = index
+      fullSizeLinkEnd = close.exec(body)?.index ?? 0
+    }
   }
   return urls
 }
@@ -222,6 +230,9 @@ async function replaceArtwork(db, base, asset, bytes, meta) {
   } catch { return false }
 }
 
+const longEdge = ({ width, height }) => Math.max(width, height)
+const shortEdge = ({ width, height }) => Math.min(width, height)
+
 const originalExtensions = { avif: 'avif', jpeg: 'jpg', png: 'png', webp: 'webp', gif: 'gif' }
 
 // Append newly discovered art without taking over numbered previews or replacing
@@ -289,7 +300,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     WHERE owned AND lower(url) LIKE 'https://%f95zone.to/%'
     ORDER BY record_id, file`)
   const report = { checked: 0, avif: 0, candidates: 0, titles: titles.length, refreshed: 0,
-    replaced: 0, kept: 0, added: 0, cleanup: 0, reused: 0, limited: false, blocked: false }
+    replaced: 0, kept: 0, added: 0, cleanup: 0, reused: 0, skippedLowResolution: 0, limited: false, blocked: false, stopReason: null }
   const seen = new Set()
   const scanProgress = (processed) => onProgress({
     phase: 'scan', processed, total: rows.length,
@@ -345,9 +356,14 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
         if (urls) report.refreshed++
       }
     } catch (err) {
-      report.limited = [429, 503].includes(err.status ?? err.response?.status)
-      report.blocked = err.blocked === true || (err.status ?? err.response?.status) === 401 ||
-        ['NO_SESSION', 'VERIFICATION_REQUIRED', 'CANCELED', 'TIMEOUT'].includes(err.code)
+      const status = err.status ?? err.response?.status
+      report.limited = [429, 503].includes(status)
+      if (err.code === 'NO_SESSION' || status === 401) report.stopReason = 'signed-out'
+      else if (err.code === 'CANCELED') report.stopReason = 'canceled'
+      else if (err.code === 'TIMEOUT' || err.name === 'TimeoutError' || err.code === 'ABORT_ERR') report.stopReason = 'timeout'
+      else if (err.blocked === true || err.code === 'VERIFICATION_REQUIRED') report.stopReason = 'verification'
+      report.blocked = report.stopReason !== null
+      if (report.blocked) report.stoppedAtThread = String(threadId)
     }
     let changed = false
     const byUrl = new Map()
@@ -369,6 +385,10 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
         meta = await image.metadata()
         ext = originalExtensions[compressedFormatOf(meta)]
         if (!ext || (matches.length && (ext !== 'avif' || meta.pages > 1))) continue
+        if (longEdge(meta) < 160 || shortEdge(meta) < 90) {
+          report.skippedLowResolution++
+          continue
+        }
         await image.stats() // Decode pixels, not just an otherwise valid header.
       } catch (err) {
         report.limited = [429, 503].includes(err.status ?? err.response?.status)
@@ -384,6 +404,11 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
       }
       for (const asset of matches) {
         try {
+          const current = await sharp(asset.local.file).metadata()
+          if (longEdge(meta) < longEdge(current) || shortEdge(meta) < shortEdge(current)) {
+            report.skippedLowResolution++
+            continue
+          }
           const removed = await replaceArtwork(db, root, asset, bytes, meta)
           report.replaced++
           if (!removed) report.cleanup++
@@ -392,6 +417,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
       }
     }
     if (changed) onChanged(recordId)
+    if (report.limited || report.blocked) break
     processed++
   }
   onProgress({ phase: 'refresh', processed, total: report.titles })
