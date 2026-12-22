@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Accounts (#519)** Enter a supported F95Zone or LewdCorner one-time verification code directly in Add account. Passkeys and other provider prompts still use the browser sign-in.
+
 - **Database** F95Zone artwork repair uses Atlas’s browser session and offers a single window for user verification if the site asks.
 
 - **Database** F95Zone artwork repair reuses format results from the last 24 hours for unchanged files, including when a previous run was blocked by sign-in. Progress and results survive navigating away from Database settings.

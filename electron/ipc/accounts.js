@@ -18,8 +18,16 @@ module.exports = function registerAccountsHandlers(ctx) {
   // Test credentials without saving; on success the verified session is held
   // server-side. Returns { ok, error? }.
   ipcMain.handle('accounts-verify', async (event, { site, username, password } = {}) => {
-    return accountStore.verifyAccount(site, username, password)
+    return accountStore.verifyAccount(site, username, password, event.sender.id)
   })
+
+  // Submit the user's code only against the live prompt from this window.
+  ipcMain.handle('accounts-verify-two-step', async (event, { site, challengeId, code } = {}) =>
+    accountStore.verifyAccountTwoStep(site, challengeId, code, event.sender.id))
+
+  // Closing or editing the login form should drop any pending continuation.
+  ipcMain.handle('accounts-cancel-two-step', (event, { site, challengeId } = {}) =>
+    accountStore.cancelAccountTwoStep(site, challengeId, event.sender.id))
 
   // Open the embedded browser login (captcha / 2FA). Returns { ok, username?, error? }.
   ipcMain.handle('accounts-verify-browser', async (event, { site } = {}) => {

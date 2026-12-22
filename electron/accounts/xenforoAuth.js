@@ -13,6 +13,7 @@
 const axios = require('axios')
 const { fetchUrlViaWindow, isAvailable } = require('../downloads/forumWindowFetch')
 const { isCloudflareChallenge } = require('../downloads/maskedResolver')
+const { parseAttributes } = require('../downloads/xenforoThreadParser')
 // Endpoints live in a shipped file, not config.ini or a remote fetch, so a
 // stale copy can't point the check at a retired page.
 function getLcTierEndpoints() {
@@ -334,9 +335,84 @@ async function scrapeLcUserTier(cookieArray, lcConfig) {
   return { tier }
 }
 
+// Only follow/submit the forum's own two-step route, never a third-party URL
+// or an arbitrary form found in a login error page.
+function twoStepUrl(value, cfg) {
+  if (!value) return null
+  try {
+    const url = new URL(value.replace(/&amp;/gi, '&'), cfg.base + '/')
+    return url.origin === cfg.base && !url.username && !url.password &&
+      /^\/login\/two-step\/?$/.test(url.pathname) ? url : null
+  } catch { return null }
+}
+
+// Recognize the XenForo code form; WebAuthn and other provider challenges stay
+// in the provider's browser UI and are not emulated by the app.
+function readTwoStepForm(body, cfg) {
+  for (const [, raw, contents] of String(body ?? '').matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)) {
+    const attrs = parseAttributes(raw)
+    const action = twoStepUrl(attrs.action, cfg)
+    if (!action || (attrs.method || '').toUpperCase() !== 'POST') continue
+    const inputs = [...contents.matchAll(/<input\b([^>]*)>/gi)].map(([, attrs]) => parseAttributes(attrs))
+    const field = name => inputs.find(input => input.name === name && input.type === 'hidden')?.value
+    const provider = field('provider') || action.searchParams.get('provider') || ''
+    const token = field('_xfToken')
+    const code = inputs.find(input => input.name === 'code' && /^(?:text|tel|number|password)?$/i.test(input.type || ''))
+    if (!code || !token || !['totp', 'email'].includes(provider)) continue
+    return { action: action.origin + action.pathname, provider, token }
+  }
+  return null
+}
+
+// Keep the pre-verified cookie jar in the main process. Each submit must be
+// initiated by the user; do not remember the device or log the one-time code.
+async function inlineTwoStep(site, cfg, jar, response) {
+  const page = twoStepUrl(response.headers?.location, cfg)
+  let body = response.data
+  if (page) {
+    const r = await axios.get(page.href, {
+      headers: { ...DEFAULT_HEADERS, Cookie: jar.header() },
+      timeout: 30000, maxContentLength: 2 * 1024 * 1024, maxRedirects: 0, validateStatus: () => true,
+    })
+    jar.setFromResponse(r)
+    if (r.status !== 200 || isCloudflareChallenge(String(r.data))) return null
+    body = r.data
+  }
+  let challenge = readTwoStepForm(body, cfg)
+  if (!challenge) return null
+  return async (code) => {
+    const payload = new URLSearchParams({
+      code, provider: challenge.provider, confirm: '1', remember: '1',
+      _xfRedirect: cfg.base + '/', _xfToken: challenge.token,
+    })
+    let r
+    try {
+      r = await axios.post(challenge.action, payload.toString(), {
+        headers: { ...DEFAULT_HEADERS, 'Content-Type': 'application/x-www-form-urlencoded',
+          Referer: page?.href || challenge.action, Origin: cfg.base, Cookie: jar.header() },
+        timeout: 30000, maxContentLength: 2 * 1024 * 1024, maxRedirects: 0, validateStatus: () => true,
+      })
+    } catch {
+      throw new Error('Could not submit the verification code. Try again or use browser sign-in.')
+    }
+    if (r.status === 429 || r.status === 503) {
+      throw Object.assign(new Error('The site is busy. Wait before trying to sign in again.'), { code: 'RESTART_LOGIN' })
+    }
+    if (r.status === 403 || isCloudflareChallenge(String(r.data))) {
+      throw Object.assign(new Error('This site requires browser verification. Use browser sign-in.'), { code: 'RESTART_LOGIN' })
+    }
+    jar.setFromResponse(r)
+    const updated = readTwoStepForm(r.data, cfg)
+    if (updated) challenge = updated
+    const cookies = jar.toArray(cfg.domain)
+    if (isLoggedInHtml(r.data) || (!updated && await checkCookiesLive(site, cookies))) return cookies
+    throw new Error('The verification code was not accepted. Use a fresh code or sign in in the browser.')
+  }
+}
+
 // Full login. Returns a cookie array ({name,value,domain,path}) on success,
 // throws AuthError-style Error on failure (bad creds / captcha / 2FA).
-async function login(site, username, password) {
+async function login(site, username, password, { allowInlineTwoStep = false } = {}) {
   const cfg = SITES[site]
   if (!cfg) throw new Error(`Unsupported site: ${site}`)
   if (!username || !password) throw new Error('Username and password are required.')
@@ -391,7 +467,22 @@ async function login(site, username, password) {
   } catch (err) {
     throw new Error(`Login request to ${cfg.label} failed (${err.message}).`)
   }
+  if (p.status === 429 || p.status === 503) throw new Error(`${cfg.label} is busy. Wait before trying to sign in again.`)
   jar.setFromResponse(p)
+
+  if (allowInlineTwoStep && !isLoggedInHtml(p.data)) {
+    try {
+      const completeTwoStep = await inlineTwoStep(site, cfg, jar, p)
+      if (completeTwoStep) {
+        throw Object.assign(new Error('Enter the verification code from your authenticator or email.'), {
+          code: 'TWO_FACTOR_REQUIRED', completeTwoStep,
+        })
+      }
+    } catch (err) {
+      if (err.code === 'TWO_FACTOR_REQUIRED') throw err
+      throw new Error('Could not load the verification prompt. Use browser sign-in.')
+    }
+  }
 
   const cookieArray = jar.toArray(cfg.domain)
   const live = isLoggedInHtml(p.data) || (await checkCookiesLive(site, cookieArray))
