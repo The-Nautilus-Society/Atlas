@@ -15,7 +15,7 @@ const { toLocalAssetPath, getAssetBasePath, normalizePath, normalizeMediaStorage
         remoteBannerExpression, buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
 const { deletePathWithElevationFallback } = require('../deleteUtils')
 const { isLcMediaUrl, shouldWithholdLcMediaForLcId, shouldWithholdLcMediaForRecord } = require('./gamesPlusGate')
-const { normalizeSourceOrder, parseExternalIds, resolveSteamAppId, sourceFromRemoteUrl, previewTwinKey } = require('./mediaSources')
+const { normalizeSourceOrder, parseExternalIds, resolveSteamAppId, sourceFromRemoteUrl, previewTwinKey, orderF95Artwork } = require('./mediaSources')
 
 function normalizeVersionName(value, fallback = "Unknown") {
   const normalized = String(value ?? "").trim();
@@ -933,7 +933,7 @@ const getPreviews = async (recordId, appPath, isDev, mediaStorageMode = "stream"
     : null;
   try {
     // Fetch sort order, local rows, and remote URLs in parallel.
-    const [sortRows, localRows, remoteAll] = await Promise.all([
+    const [sortRows, localRows, remoteAll, [f95Order]] = await Promise.all([
       dbAll(
         `SELECT identifier, position, created_at FROM preview_sort WHERE record_id = ?`,
         [recordId],
@@ -946,6 +946,7 @@ const getPreviews = async (recordId, appPath, isDev, mediaStorageMode = "stream"
         sourceOrder: mediaStorageMode?.sourceOrder,
         sourceAppId,
       }),
+      dbAll(`SELECT groups_json FROM f95_artwork_order WHERE record_key = ?`, [String(recordId)]).catch(() => []),
     ]);
 
     // Load persisted user sort order into Maps keyed by stable identifier.
@@ -1026,7 +1027,7 @@ const getPreviews = async (recordId, appPath, isDev, mediaStorageMode = "stream"
       ...uniqueRemoteScreenshots,
     ];
 
-    const sortedScreenshots = applyCustomSort(allScreenshots, sortMap, createdAtMap);
+    const sortedScreenshots = applyCustomSort(orderF95Artwork(allScreenshots, f95Order?.groups_json), sortMap, createdAtMap);
 
     const built = [
       ...remoteTrailers,

@@ -434,6 +434,10 @@ const initializeDatabase = (dataDir) => {
       );
     `, () => {});
     db.run(`CREATE INDEX IF NOT EXISTS idx_preview_sort_record ON preview_sort (record_id);`, () => {});
+    // Provider order is separate from the user's preview_sort overrides.
+    db.run(`CREATE TABLE IF NOT EXISTS f95_artwork_order (
+      record_key TEXT PRIMARY KEY, groups_json TEXT NOT NULL
+    );`, () => {});
     // One-time migration: normalize any backslash identifiers to forward
     // slashes so sort keys are consistent across platforms.
     db.run(`UPDATE preview_sort SET identifier = replace(identifier, '\\', '/') WHERE identifier LIKE '%\\%'`, () => {});

@@ -33,6 +33,7 @@ beforeEach(async () => {
     CREATE TABLE f95_zone_data (f95_id INTEGER, atlas_id INTEGER);
     CREATE TABLE atlas_mappings (record_id INTEGER, atlas_id INTEGER);
     CREATE TABLE wishlist_entries (wishlist_id INTEGER PRIMARY KEY, f95_id INTEGER, atlas_id INTEGER);
+    CREATE TABLE f95_artwork_order (record_key TEXT PRIMARY KEY, groups_json TEXT NOT NULL);
     CREATE TABLE f95_wishlist_artwork (wishlist_id INTEGER, path TEXT UNIQUE, remote_url TEXT);
     CREATE TABLE banners (record_id INTEGER, path TEXT UNIQUE, remote_url TEXT, type TEXT);
     CREATE TABLE previews (record_id INTEGER, path TEXT UNIQUE, remote_url TEXT, is_custom INTEGER);
@@ -57,7 +58,7 @@ it('reads only actual attachments listed in the correct thread’s first post', 
     <a href="${files.bad}">not embedded artwork</a>
     <a class="js-lbImage" href="${files.direct}"><img src="${files.bad}"></a><img src="${files.ready}">
   </div><div class="bbWrapper"><img src="${files.gone}"></div></html>`
-  expect([...threadArtwork(html, '101')]).toEqual([`${files.banner}?x=1&y=2`, files.direct, files.ready])
+  expect([...threadArtwork(html, '101').keys()]).toEqual([`${files.banner}?x=1&y=2`, files.direct, files.ready])
   expect(threadArtwork(html, '102')).toBeNull()
 })
 
@@ -173,8 +174,8 @@ it('uses the normal signed-in thread reader and allows one user verification win
     return { html: `<html data-content-key="thread-${id}" data-logged-in="true"><div class="bbWrapper"><img src="${files.banner}"></div></html>` }
   })
   const refresh = createArtworkThreadRefresh(onVerification, thread)
-  expect(await refresh('101')).toEqual(new Set([files.banner]))
-  expect(await refresh('102')).toEqual(new Set([files.banner]))
+  expect(await refresh('101')).toEqual(new Map([[files.banner, new Set([files.banner])]]))
+  expect(await refresh('102')).toEqual(new Map([[files.banner, new Set([files.banner])]]))
   expect(onVerification).toHaveBeenCalledTimes(1)
   expect(thread.mock.calls[0][1]).toMatchObject({
     allowVerificationWindow: true, challengeOnly: true, seedSession: true, refreshCookies: false,
@@ -220,4 +221,26 @@ it.each([
   })
   expect(refresh.mock.calls).toEqual([['101'], ['102']])
   expect(onProgress).toHaveBeenLastCalledWith({ phase: 'refresh', processed: 1, total: 3 })
+})
+
+it('does not request saved AVIF and GIF aliases; fingerprints unmatched copies and saves source order', async () => {
+  const gif = await draw('gif')
+  const savedAvif = await put('avif', avif, 'data/images/1/preview_f95_007_pr.avif')
+  const savedGif = await put('gif', gif, 'data/images/1/preview_f95_001_pr.gif')
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [savedAvif, files.ready])
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [savedGif, files.banner])
+  const readyAlias = files.ready + '?t=1234'
+  const refresh = async id => id !== '101' ? new Map() : new Map([
+    [files.latest, new Set([files.latest])],
+    [files.direct, new Set([files.direct, files.banner])], // enclosing lightbox links to a stored GIF
+    [readyAlias, new Set([readyAlias])],
+    [files.bad, new Set([files.bad])], // unrelated URL with the exact same AVIF bytes
+  ])
+  const download = vi.fn(async url => url === files.bad ? avif : jpeg)
+  expect(await run({ repair: true, refresh, download })).toMatchObject({ added: 1, avif: 1, candidates: 0, replaced: 0 })
+  expect(download.mock.calls).toEqual([[files.latest], [files.bad]])
+  const [order] = await query('SELECT groups_json FROM f95_artwork_order WHERE record_key = ?', ['1'])
+  expect(JSON.parse(order.groups_json)).toEqual([[files.latest], [files.direct, files.banner], [readyAlias], [files.bad]])
+  expect(await fs.readFile(path.join(base, savedAvif))).toEqual(avif)
+  expect(await fs.readFile(path.join(base, savedGif))).toEqual(gif)
 })
