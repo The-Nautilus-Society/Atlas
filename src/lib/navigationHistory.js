@@ -38,6 +38,28 @@ export function goBack(history) {
   return { history: { entries: history.entries, index }, snapshot: history.entries[index] }
 }
 
+// A detail page is drawn over the grid that opened it, and that grid keeps its
+// filters, saved filter and scroll while the page is up. Back to that view should
+// uncover it. Rebuilding it from the snapshot reloads the view default instead,
+// which dropped a saved filter's sort and jumped to the top. A page restored on
+// reload has no live view under it, so that case still applies the snapshot.
+export function uncoversViewUnderDetail(snapshot, { detailOpen, viewIsLive }) {
+  return Boolean(detailOpen && viewIsLive && snapshot && snapshot.view !== 'detail')
+}
+
+// The detail page's own Back (button and Esc) leaves the detail stack for the
+// view underneath, however many titles were opened in a row from the game list
+// or from links on the page. Mouse Back and Ctrl+Left keep stepping one entry at
+// a time through goBack. Null when no earlier view entry exists.
+export function backToView(history) {
+  for (let index = history.index - 1; index >= 0; index -= 1) {
+    if (history.entries[index]?.view !== 'detail') {
+      return { history: { entries: history.entries, index }, snapshot: history.entries[index] }
+    }
+  }
+  return null
+}
+
 export function goForward(history) {
   if (history.index >= history.entries.length - 1) return null
   const index = history.index + 1

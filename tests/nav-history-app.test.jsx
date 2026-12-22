@@ -43,10 +43,13 @@ describe('view history wired into App', () => {
   it('steps back through history when leaving a detail page', () => {
     const src = readApp()
     const detailBack = bodyOf(src, 'const handleDetailBack = useCallback(')
-    has(detailBack, 'handleGoBack()')
+    // The page's own Back lands on the view under the detail stack, not the
+    // previous title; mouse Back and Ctrl+Left keep using handleGoBack.
+    has(detailBack, 'stepBackTo(backToView(viewHistory))')
+    lacks(detailBack, 'handleGoBack()')
     has(detailBack, 'goBackToLibrary()')
     has(src, 'onBack={handleDetailBack}')
-    has(bodyOf(src, 'const handleGoBack = useCallback('), 'return true')
+    has(bodyOf(src, 'const stepBackTo = useCallback('), 'return true')
   })
 
   it('records explicit page visits with their filter identity', () => {
@@ -64,7 +67,7 @@ describe('view history wired into App', () => {
     for (const [declaration, call] of visits) {
       has(bodyOf(src, declaration), call)
     }
-    lacks(bodyOf(src, 'const handleGoBack = useCallback('), 'recordNavigation')
+    lacks(bodyOf(src, 'const stepBackTo = useCallback('), 'recordNavigation')
     lacks(bodyOf(src, 'const handleGoForward = useCallback('), 'recordNavigation')
   })
 
@@ -131,9 +134,9 @@ describe('view history wired into App', () => {
 
   it('moves the history index and applies the returned snapshot', () => {
     const src = readApp()
-    const back = bodyOf(src, 'const handleGoBack = useCallback(')
+    const back = bodyOf(src, 'const stepBackTo = useCallback(')
     const forward = bodyOf(src, 'const handleGoForward = useCallback(')
-    has(back, 'goBack(viewHistory)')
+    has(src, 'const handleGoBack = useCallback(() => stepBackTo(goBack(viewHistory)), [viewHistory, stepBackTo])')
     has(forward, 'goForward(viewHistory)')
     has(back, 'setViewHistory(result.history)')
     has(forward, 'setViewHistory(result.history)')
