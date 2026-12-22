@@ -6,14 +6,16 @@ import LinuxLaunchOptions from '../src/components/detail/LinuxLaunchOptions.jsx'
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 test('launch options dialog loads the title, saves edited settings and consumes Escape', async () => {
-  const profile = { runner: 'automatic', wine: '', proton: '', prefix: '', args: '', cwd: '', gamescope: false }
+  const profile = { runner: 'default', wine: '', proton: '', prefix: '', args: '', cwd: '', gamescope: false }
   const load = vi.fn().mockResolvedValue(profile)
   const save = vi.fn().mockImplementation((_recordId, draft) => Promise.resolve(draft))
   const close = vi.fn()
-  vi.stubGlobal('electronAPI', { getLinuxLaunchProfile: load, saveLinuxLaunchProfile: save })
+  vi.stubGlobal('electronAPI', { getLinuxLaunchProfile: load, saveLinuxLaunchProfile: save, getLinuxLaunchDefaults: vi.fn().mockResolvedValue({ defaults: { runner: 'wine' }, versions: { wine: [{ label: 'Wine GE', path: '/opt/Wine GE/bin/wine' }] } }) })
   render(<LinuxLaunchOptions recordId={42} onClose={close} />)
   expect(screen.getByRole('dialog')).toBeTruthy()
   fireEvent.change(await screen.findByLabelText('Runner'), { target: { value: 'wine' } })
+  fireEvent.change(screen.getByLabelText('Wine version'), { target: { value: '/opt/Wine GE/bin/wine' } })
+  expect(screen.getByLabelText('Wine executable').value).toBe('/opt/Wine GE/bin/wine')
   fireEvent.change(screen.getByLabelText('Wine executable'), { target: { value: '/usr/bin/wine' } })
   fireEvent.click(screen.getByText('Save launch options'))
   await waitFor(() => expect(screen.getByText('Launch options saved.')).toBeTruthy())

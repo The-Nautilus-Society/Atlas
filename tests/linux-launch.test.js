@@ -288,7 +288,7 @@ test('the emulator branch passes a working directory', () => {
   )
   // Anchored on getEmulatorForFile since the lookup gained a file-name pass;
   // the cwd contract this guards is the same either way.
-  const start = src.indexOf('const emulator = await getEmulatorForFile')
+  const start = src.indexOf('if (emulator === undefined) emulator = await getEmulatorForFile')
   expect(start).toBeGreaterThan(-1)
   const branch = src.slice(start, start + 900)
   expect(branch).toContain('resolveEmulatorLaunch')

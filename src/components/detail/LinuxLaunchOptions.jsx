@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useEscapeKey } from '../../hooks/useEscapeKey.js'
+import LinuxRunnerField from './LinuxRunnerField.jsx'
 
 const inputClass = 'w-full rounded border border-border bg-primary p-2'
 const options = [
+  ['default', 'Use global default'],
   ['automatic', 'Automatic (existing behavior)'],
   ['native', 'Native Linux'],
   ['wine', 'Wine'],
@@ -11,6 +13,7 @@ const options = [
 
 export default function LinuxLaunchOptions({ recordId, onClose }) {
   const [draft, setDraft] = useState(null)
+  const [global, setGlobal] = useState(null)
   const [status, setStatus] = useState('')
   const [saving, setSaving] = useState(false)
   const set = (key, value) => {
@@ -20,6 +23,7 @@ export default function LinuxLaunchOptions({ recordId, onClose }) {
   useEscapeKey(() => { if (!saving) onClose() })
   useEffect(() => {
     let cancelled = false
+    window.electronAPI.getLinuxLaunchDefaults?.().then(result => { if (!cancelled) setGlobal(result) }, err => { if (!cancelled) setStatus(err.message) })
     window.electronAPI.getLinuxLaunchProfile(recordId).then(profile => {
       if (!cancelled) setDraft(profile)
     }, err => {
@@ -62,10 +66,10 @@ export default function LinuxLaunchOptions({ recordId, onClose }) {
                 {options.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
               </select>
             </label>
-            {draft.runner === 'wine' && field('wine', 'Wine executable', 'Blank uses system Wine')}
-            {draft.runner === 'proton' && field('proton', 'Installed Proton folder', '/home/you/.steam/root/compatibilitytools.d/GE-Proton…')}
-            {['wine', 'proton'].includes(draft.runner) && field('prefix', 'Wine prefix folder', 'Blank uses a persistent Atlas folder for this title and runner')}
-            {draft.runner !== 'automatic' && <>
+            {draft.runner === 'default' && <p className="text-sm">Uses the Windows-game default from Settings → Emulators{global?.defaults ? ' (' + global.defaults.runner + ')' : ''}. Existing emulator mappings and native launches remain unchanged.</p>}
+            {['wine', 'proton'].includes(draft.runner) && <LinuxRunnerField runner={draft.runner} value={draft[draft.runner]} versions={global?.versions?.[draft.runner]} inherited onChange={value => set(draft.runner, value)} />}
+            {['wine', 'proton'].includes(draft.runner) && field('prefix', 'Wine prefix folder', 'Blank uses the persistent managed prefix in Settings → Emulators')}
+            {!['automatic', 'default'].includes(draft.runner) && <>
               {field('args', 'Game arguments', 'Quote arguments containing spaces')}
               {field('cwd', 'Working directory', 'Blank uses the executable’s folder')}
               <label className="flex items-center gap-2">
