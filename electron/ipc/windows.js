@@ -87,9 +87,8 @@ async function openExternalThroughBrowser(rawUrl, browserId, deps = {}) {
   return target.action === 'fallback' ? { success: true, fallback: true } : undefined
 }
 
-// Async because openFolder REPORTS. Every other action is still fire-and-forget
-// and returns nothing, which run-context-action reads as success -- so only the
-// case that has something to say has to say it.
+// Actions with a visible result return it to the React context menu.
+// Other actions may still return nothing.
 async function handleContextAction(data, sender, ctx) {
   if (!data || typeof data.action === "undefined") {
     console.error("handleContextAction: Invalid or missing data object", data);
@@ -97,30 +96,23 @@ async function handleContextAction(data, sender, ctx) {
   }
 
   switch (data.action) {
-    case "launch":
-      ctx.getTrustedVersion(data.recordId, data.version)
-        .then((selectedVersion) => {
-          const execPath = selectedVersion.exec_path || "";
-          const extension = execPath.includes(".")
-            ? execPath.split(".").pop().toLowerCase()
-            : "";
-          return launchGame({
-            execPath,
-            gamePath: selectedVersion.game_path || "",
-            extension,
-            recordId: data.recordId,
-            version: selectedVersion.version,
-            // Forwarded so this matches the launch-game IPC handler in
-            // ipc/games.js. Without them launchGame falls back to
-            // getSteamIDbyRecord, which resolves the TITLE mapping -- so a
-            // title holding two Steam versions launched whichever one that
-            // pointed at, regardless of the version clicked.
-            source: selectedVersion.source || null,
-            sourceAppId: selectedVersion.source_app_id || null,
-          });
-        })
-        .catch((err) => console.error("Context launch failed:", err));
-      break;
+    case "launch": {
+      const selectedVersion = await ctx.getTrustedVersion(data.recordId, data.version);
+      const execPath = selectedVersion.exec_path || "";
+      const extension = execPath.includes(".") ? execPath.split(".").pop().toLowerCase() : "";
+      // Return the same launcher outcome as the Play button rather than
+      // claiming success before the executable and runner have been checked.
+      const warning = await launchGame({
+        execPath,
+        gamePath: selectedVersion.game_path || "",
+        extension,
+        recordId: data.recordId,
+        version: selectedVersion.version,
+        source: selectedVersion.source || null,
+        sourceAppId: selectedVersion.source_app_id || null,
+      });
+      return { success: true, warning };
+    }
     case "openFolder":
       // Returned rather than logged. This used to end in a .catch that wrote to
       // a console the user does not have open, so a folder that could not be
@@ -345,7 +337,15 @@ function processTemplate(items, sender, ctx) {
         // is logged here rather than surfaced. Only the collection menus still
         // come through this path; game menus use the React one.
         Promise.resolve(handleContextAction(data, sender, ctx))
-          .catch((err) => console.error("Context action failed:", err));
+          .then((result) => {
+            if (data.action === "launch" && result?.warning) {
+              return dialog.showMessageBox({ type: "warning", message: result.warning });
+            }
+          })
+          .catch((err) => {
+            console.error("Context action failed:", err);
+            if (data.action === "launch") dialog.showErrorBox("Could not launch this game", err.message);
+          });
         ctx.contextMenuData.delete(id);
       };
       delete newItem.data;

@@ -1014,6 +1014,16 @@ const App = () => {
       })
       return
     }
+    if (data.action === 'launch') {
+      window.electronAPI.runContextAction?.(data).then((result) => {
+        if (result?.success === false) {
+          toast.error('Could not launch this game', { message: result.error || 'Unknown error' })
+        } else if (result?.warning) {
+          toast.warning('Launch notice', { message: result.warning })
+        }
+      }).catch((err) => toast.error('Could not launch this game', { message: err.message }))
+      return
+    }
     window.electronAPI.runContextAction?.(data)
   }, [toast])
 
