@@ -837,6 +837,25 @@ module.exports = function registerMediaHandlers(ctx) {
       let wishlistChanged = false
       const result = await processF95Artwork({
         db: liveMediaDb(), base: getAssetBasePath(), repair: repair === true,
+        canAddPreviews: async ({ recordId, threadId }) => {
+          const sourceOrder = getMetadataSourceOrder()
+          const wishlistId = /^wishlist:(\d+)$/.exec(String(recordId))?.[1]
+          const entry = wishlistId
+            ? await dbGetSafe('SELECT atlas_id, steam_id, lc_id FROM wishlist_entries WHERE wishlist_id = ?', [wishlistId])
+            : null
+          if (wishlistId && !entry) return false
+          const chosen = wishlistId
+            ? await getBrowsePreviewUrls({
+              atlasId: entry.atlas_id, f95Id: threadId, steamId: entry.steam_id, lcId: entry.lc_id, sourceOrder,
+            })
+            : await getRemotePreviewUrls(recordId, { sourceOrder })
+          return chosen.some(value => {
+            try {
+              const url = new URL(value)
+              return url.protocol === 'https:' && url.hostname === 'attachments.f95zone.to' && !isVideoUrl(url.pathname)
+            } catch { return false }
+          })
+        },
         onProgress: (progress) => publishArtworkJob({ progress }),
         onChanged: (recordId) => {
           if (String(recordId).startsWith('wishlist:')) {

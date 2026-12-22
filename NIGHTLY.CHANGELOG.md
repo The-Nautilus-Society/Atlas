@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Database (#519)** Bulk F95 artwork repair can upgrade existing F95 files, but only adds screenshots when F95 is the preferred available screenshot source. Covers are not imported as screenshots. Locked old files get one safe removal retry.
+
 - **Media (#519)** Directly mapped F95 titles use their current AtlasDB artwork in normal refreshes and imports. Wishlist F95 artwork follows the synced catalog without overriding another provider’s saved art.
 
 - **Database (#519)** F95 artwork repair now uses the synced AtlasDB artwork list used by normal media downloads, without opening each forum thread. Sync AtlasDB before checking for newly cataloged artwork.

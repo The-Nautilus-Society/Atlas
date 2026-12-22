@@ -61,13 +61,12 @@ const restrictedRequest = {
 async function catalogArtwork(db, threadId) {
   const [row] = await all(db, 'SELECT banner_url, screens FROM f95_zone_data WHERE f95_id = ?', [threadId])
   const screens = await all(db, 'SELECT screen_url FROM f95_zone_screens WHERE f95_id = ? ORDER BY rowid', [threadId])
-  const groups = new Map()
-  for (const value of [row?.banner_url, ...String(row?.screens || '').split(','), ...screens.map(r => r.screen_url)]) {
-    const url = f95CdnUrl(String(value || '').trim())
-    if (!url || /\.(mp4|webm|m4v|mpd)$/i.test(new URL(url).pathname)) continue
-    groups.set(url, [url])
-  }
-  return groups.size ? groups : null
+  const bannerUrl = f95CdnUrl(row?.banner_url)
+  const previewUrls = new Set([...String(row?.screens || '').split(','), ...screens.map(r => r.screen_url)]
+    .map(value => f95CdnUrl(String(value || '').trim()))
+    .filter(url => url && !/\.(mp4|webm|m4v|mpd)$/i.test(new URL(url).pathname)))
+  const groups = new Map([...new Set([bannerUrl, ...previewUrls])].filter(Boolean).map(url => [url, [url]]))
+  return groups.size ? { groups, bannerOnly: previewUrls.has(bannerUrl) ? null : bannerUrl } : null
 }
 
 // The AVIF request is unconditional: a 304 against a prior WebP negotiation
@@ -182,12 +181,18 @@ async function replaceArtwork(db, base, asset, bytes, meta) {
     await fs.unlink(staged).catch(() => {})
   }
   // A racing writer or locked file can leave an extra copy, never a lost one.
-  try {
-    const refs = await all(db, `SELECT 1 FROM (${assetRows}) WHERE file = ? COLLATE NOCASE LIMIT 1`, [row.file])
-    if (!refs.length && await unchanged(local)) await fs.unlink(local.file)
-    else return false
-    return true
-  } catch { return false }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const refs = await all(db, `SELECT 1 FROM (${assetRows}) WHERE file = ? COLLATE NOCASE LIMIT 1`, [row.file])
+      if (refs.length || !await unchanged(local)) return 'retained'
+      await fs.unlink(local.file)
+      return null
+    } catch (err) {
+      if (err.code === 'ENOENT') return null
+      if (attempt === 0 && ['EBUSY', 'EPERM', 'EACCES'].includes(err.code)) await wait(150)
+      else return 'unavailable'
+    }
+  }
 }
 
 const longEdge = ({ width, height }) => Math.max(width, height)
@@ -239,7 +244,7 @@ async function appendArtwork(db, base, recordId, url, bytes, ext) {
 // Start from Library and Wishlist records, never the Browse catalog.
 // Installed versions and Favorite state do not affect eligibility.
 async function processF95Artwork({ db, base, repair, onProgress = () => {}, onChanged = () => {},
-  listArtwork = threadId => catalogArtwork(db, threadId), download = fetchArtwork, pace = () => wait(1500), now = Date.now }) {
+  listArtwork = threadId => catalogArtwork(db, threadId), canAddPreviews = async () => false, download = fetchArtwork, pace = () => wait(1500), now = Date.now }) {
   const root = await fs.realpath(base)
   const cachePath = path.join(root, 'data', 'f95-format-scan-v1.json')
   const started = now()
@@ -260,7 +265,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
     WHERE owned AND lower(url) LIKE 'https://%f95zone.to/%'
     ORDER BY record_id, file`)
   const report = { checked: 0, avif: 0, candidates: 0, titles: titles.length, refreshed: 0,
-    replaced: 0, kept: 0, added: 0, cleanup: 0, reused: 0, noCatalogArtwork: 0, skippedLowResolution: 0, limited: false, blocked: false, stopReason: null }
+    replaced: 0, kept: 0, added: 0, cleanup: 0, cleanupUnavailable: 0, reused: 0, noCatalogArtwork: 0, skippedLowResolution: 0, limited: false, blocked: false, stopReason: null }
   const seen = new Set()
   const scanProgress = (processed) => onProgress({
     phase: 'scan', processed, total: rows.length,
@@ -308,7 +313,7 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
       if (!refreshedThreads.has(key)) refreshedThreads.set(key, await listArtwork(key))
       urls = refreshedThreads.get(key)
     }
-    if (urls?.size) report.refreshed++
+    if ((urls?.groups || urls)?.size) report.refreshed++
     else report.noCatalogArtwork++
     let changed = false
     const byKey = new Map()
@@ -318,7 +323,9 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
         byKey.get(key).push(asset)
       }
     }
-    const groups = urls instanceof Map ? [...urls] : [...(urls || [])].map(url => [url, [url]])
+    const source = urls?.groups || urls
+    const groups = source instanceof Map ? [...source] : [...(source || [])].map(url => [url, [url]])
+    let addPreferred
     const queued = new Set()
     const pending = []
     for (const [url, aliases] of groups) {
@@ -326,7 +333,14 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
       const keys = [...new Set([...aliases].flatMap(f95ArtworkKeys))]
       if (keys.some(key => originals.has(key) || queued.has(key))) continue
       const matches = [...new Set(keys.flatMap(key => byKey.get(key) || []))]
-      if (!matches.length && keys.some(key => known.has(key))) continue
+      if (!matches.length) {
+        if (keys.some(key => known.has(key))) continue
+        // A new cover is not a gallery preview. Repair its mapped files above,
+        // but leave creating a new cover to Atlas's ordinary media refresh.
+        if (url === urls?.bannerOnly) continue
+        addPreferred ??= await canAddPreviews({ recordId, threadId }).catch(() => false)
+        if (!addPreferred) continue
+      }
       for (const key of keys) queued.add(key)
       pending.push({ url, matches })
     }
@@ -387,9 +401,10 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
             report.skippedLowResolution++
             continue
           }
-          const removed = await replaceArtwork(db, root, asset, bytes, meta)
+          const leftover = await replaceArtwork(db, root, asset, bytes, meta)
           report.replaced++
-          if (!removed) report.cleanup++
+          if (leftover) report.cleanup++
+          if (leftover === 'unavailable') report.cleanupUnavailable++
           changed = true
         } catch { /* A bad path, collision or failed write leaves the original alone. */ }
       }
