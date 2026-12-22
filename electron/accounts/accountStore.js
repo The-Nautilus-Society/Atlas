@@ -10,6 +10,7 @@
 // webRequest.onBeforeSendHeaders hook (which must run synchronously) can attach
 // it to streamed <img> requests without touching disk or decrypting per call.
 
+const { randomUUID } = require('node:crypto')
 const fs = require('fs')
 const path = require('path')
 const { safeStorage } = require('electron')
@@ -51,6 +52,16 @@ let lcApiPlus = null
 // steps populate this; commitAccount() persists it without logging in again.
 // { username, password (nullable), cookies, method: 'password' | 'browser' }
 const pending = new Map()
+// Unsaved two-step continuations are scoped to the opening window and site.
+// No password or verification code is kept in this map.
+const pendingTwoStep = new Map()
+
+function clearTwoStep(site) {
+  const challenge = pendingTwoStep.get(site)
+  if (!challenge) return
+  clearTimeout(challenge.expiry)
+  pendingTwoStep.delete(site)
+}
 
 function encryptionAvailable() {
   try {
@@ -262,7 +273,7 @@ function listAccounts() {
 // Attempt a headless login WITHOUT saving. On success the verified session is
 // held in `pending` so commitAccount() can persist it without a second login.
 // Used by the Verify button.
-async function verifyAccount(site, username, password) {
+async function verifyAccount(site, username, password, owner = null) {
   if (!SITES[site]) return { ok: false, error: `Unsupported site: ${site}` }
   if (!encryptionAvailable()) {
     return {
@@ -272,14 +283,58 @@ async function verifyAccount(site, username, password) {
         'cannot be stored safely. (On Linux this usually means no keyring is set up.)',
     }
   }
+  clearTwoStep(site)
   try {
-    const cookies = await login(site, username, password)
+    const cookies = owner === null
+      ? await login(site, username, password)
+      : await login(site, username, password, { allowInlineTwoStep: true })
     pending.set(site, { username, password, cookies, method: 'password' })
     return { ok: true }
   } catch (err) {
     pending.delete(site)
+    if (err.code === 'TWO_FACTOR_REQUIRED' && owner !== null) {
+      const id = randomUUID()
+      const challenge = { id, owner, username, complete: err.completeTwoStep, busy: false }
+      challenge.expiry = setTimeout(() => {
+        if (pendingTwoStep.get(site) === challenge) clearTwoStep(site)
+      }, 5 * 60 * 1000)
+      challenge.expiry.unref?.()
+      pendingTwoStep.set(site, challenge)
+      return { ok: false, code: err.code, challengeId: id, error: err.message }
+    }
     return { ok: false, error: err.message }
   }
+}
+
+// Submitting a code cannot operate on a different window's or provider's login.
+async function verifyAccountTwoStep(site, challengeId, value, owner) {
+  const challenge = pendingTwoStep.get(site)
+  if (!challenge || challenge.id !== challengeId || challenge.owner !== owner) {
+    return { ok: false, code: 'RESTART_LOGIN', error: 'This verification prompt expired. Verify your login again.' }
+  }
+  const code = String(value ?? '').trim()
+  if (!/^[0-9]{6,8}$/.test(code)) return { ok: false, error: 'Enter a 6–8 digit verification code.' }
+  if (challenge.busy) return { ok: false, error: 'Verification is already running.' }
+  challenge.busy = true
+  try {
+    const cookies = await challenge.complete(code)
+    if (pendingTwoStep.get(site) !== challenge) return { ok: false, code: 'RESTART_LOGIN', error: 'This verification prompt closed.' }
+    clearTwoStep(site)
+    pending.set(site, { username: challenge.username, password: null, cookies, method: 'password' })
+    return { ok: true }
+  } catch (err) {
+    if (err.code === 'RESTART_LOGIN' && pendingTwoStep.get(site) === challenge) clearTwoStep(site)
+    return { ok: false, code: err.code, error: err.message }
+  } finally {
+    challenge.busy = false
+  }
+}
+
+// Leaving the UI invalidates the verification prompt without changing a saved account.
+function cancelAccountTwoStep(site, challengeId, owner) {
+  const challenge = pendingTwoStep.get(site)
+  if (challenge && challenge.id === challengeId && challenge.owner === owner) clearTwoStep(site)
+  return { ok: true }
 }
 
 // Open the embedded browser login (handles captcha / 2FA). On success the
@@ -295,6 +350,7 @@ async function verifyAccountBrowser(site) {
         'account cannot be saved safely.',
     }
   }
+  clearTwoStep(site)
   const result = await loginWithBrowser(site)
   if (!result.ok) {
     pending.delete(site)
@@ -360,6 +416,8 @@ function commitAccount(site) {
 }
 
 function removeAccount(site) {
+  clearTwoStep(site)
+  pending.delete(site)
   if (store[site]) {
     delete store[site]
     persist()
@@ -634,6 +692,8 @@ module.exports = {
   init,
   listAccounts,
   verifyAccount,
+  verifyAccountTwoStep,
+  cancelAccountTwoStep,
   verifyAccountBrowser,
   commitAccount,
   removeAccount,

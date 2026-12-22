@@ -713,6 +713,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // ── Site accounts (F95 / LewdCorner auth for gated media) ────────────────
   listAccounts: () => ipcRenderer.invoke("accounts-list"),
   verifyAccount: (payload) => ipcRenderer.invoke("accounts-verify", payload),
+  verifyAccountTwoStep: (payload) => ipcRenderer.invoke("accounts-verify-two-step", payload),
+  cancelAccountTwoStep: (payload) => ipcRenderer.invoke("accounts-cancel-two-step", payload),
   verifyAccountBrowser: (payload) => ipcRenderer.invoke("accounts-verify-browser", payload),
   saveAccount: (payload) => ipcRenderer.invoke("accounts-save", payload),
   removeAccount: (payload) => ipcRenderer.invoke("accounts-remove", payload),

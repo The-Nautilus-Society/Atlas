@@ -292,6 +292,8 @@ const AddAccountModal = ({ sites, initialSite = null, onClose, onSaved }) => {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [verified, setVerified] = useState(false)
+  const [twoStep, setTwoStep] = useState(null)
+  const [code, setCode] = useState('')
   const [verify, setVerify] = useState({ status: 'idle', message: '' })
   const [saving, setSaving] = useState(false)
 
@@ -299,12 +301,23 @@ const AddAccountModal = ({ sites, initialSite = null, onClose, onSaved }) => {
 
   const busy = verify.status === 'verifying' || saving
   const canVerify = site && username.trim() && password && !busy
+  const canSubmitCode = twoStep && /^[0-9]{6,8}$/.test(code.trim()) && !busy
   const canBrowser = site && !busy
   const canAdd = verified && !busy
+
+  // Cancel main-process state when the prompt is replaced, edited or closed.
+  useEffect(() => {
+    if (!twoStep) return undefined
+    return () => {
+      window.electronAPI.cancelAccountTwoStep?.(twoStep).catch(() => {})
+    }
+  }, [twoStep])
 
   // Any change to the identity invalidates the prior verification.
   const invalidate = () => {
     setVerified(false)
+    setTwoStep(null)
+    setCode('')
     if (verify.status !== 'idle') setVerify({ status: 'idle', message: '' })
   }
 
@@ -321,7 +334,32 @@ const AddAccountModal = ({ sites, initialSite = null, onClose, onSaved }) => {
       if (result?.ok) {
         setVerified(true)
         setVerify({ status: 'ok', message: 'Login verified.' })
+      } else if (result?.code === 'TWO_FACTOR_REQUIRED' && result.challengeId) {
+        setTwoStep({ site, challengeId: result.challengeId })
+        setPassword('')
+        setVerify({ status: 'two-step', message: result.error })
       } else {
+        setVerify({ status: 'error', message: result?.error || 'Verification failed.' })
+      }
+    } catch (err) {
+      setVerify({ status: 'error', message: err.message || 'Verification failed.' })
+    }
+  }
+
+  const handleTwoStep = async (event) => {
+    event?.preventDefault()
+    if (!canSubmitCode) return
+    setVerify({ status: 'verifying', message: 'Checking your verification code…' })
+    const submitted = code.trim()
+    setCode('')
+    try {
+      const result = await window.electronAPI.verifyAccountTwoStep({ ...twoStep, code: submitted })
+      if (result?.ok) {
+        setTwoStep(null)
+        setVerified(true)
+        setVerify({ status: 'ok', message: 'Login verified.' })
+      } else {
+        if (result?.code === 'RESTART_LOGIN') setTwoStep(null)
         setVerify({ status: 'error', message: result?.error || 'Verification failed.' })
       }
     } catch (err) {
@@ -331,6 +369,8 @@ const AddAccountModal = ({ sites, initialSite = null, onClose, onSaved }) => {
 
   const handleBrowserLogin = async () => {
     if (!canBrowser) return
+    setTwoStep(null)
+    setCode('')
     setVerify({ status: 'verifying', message: 'Complete the login in the browser window…' })
     setVerified(false)
     try {
@@ -403,6 +443,7 @@ const AddAccountModal = ({ sites, initialSite = null, onClose, onSaved }) => {
             <select
               className="bg-primary border border-border text-text rounded p-2"
               value={site}
+              disabled={busy}
               onChange={(e) => {
                 setSite(e.target.value)
                 invalidate()
@@ -423,6 +464,7 @@ const AddAccountModal = ({ sites, initialSite = null, onClose, onSaved }) => {
               autoComplete="off"
               className="bg-primary border border-border text-text rounded p-2"
               value={username}
+              disabled={busy || !!twoStep}
               onChange={(e) => {
                 setUsername(e.target.value)
                 invalidate()
@@ -430,24 +472,38 @@ const AddAccountModal = ({ sites, initialSite = null, onClose, onSaved }) => {
             />
           </label>
 
-          <label className="flex flex-col gap-1 text-sm text-text">
+          {!twoStep && <label className="flex flex-col gap-1 text-sm text-text">
             Password
             <input
               type="password"
               autoComplete="off"
               className="bg-primary border border-border text-text rounded p-2"
               value={password}
+              disabled={busy}
               onChange={(e) => {
                 setPassword(e.target.value)
                 invalidate()
               }}
             />
-          </label>
+          </label>}
+
+          {twoStep && (
+            <form id="atlas-two-step-form" onSubmit={handleTwoStep}>
+              <label className="flex flex-col gap-1 text-sm text-text">
+                Verification code
+                <input type="password" inputMode="numeric" autoComplete="one-time-code" maxLength={8}
+                  className="bg-primary border border-border text-text rounded p-2"
+                  value={code} disabled={busy} autoFocus onChange={(event) => setCode(event.target.value)} />
+              </label>
+              {verify.status === 'two-step' && <p className="mt-1 text-xs text-muted">{verify.message}</p>}
+              <button type="button" className="mt-1 text-xs underline" disabled={busy} onClick={invalidate}>
+                Start over
+              </button>
+            </form>
+          )}
 
           <p className="text-xs text-text/50 -mt-1">
-            If the site asks for a captcha or two-factor code, use “Log in with
-            browser” instead — you’ll complete it in a real window and Atlas will
-            capture the session.
+            Use browser sign-in for a passkey, security key, CAPTCHA, or another provider prompt.
           </p>
 
           {verify.status === 'ok' && (
@@ -477,13 +533,17 @@ const AddAccountModal = ({ sites, initialSite = null, onClose, onSaved }) => {
             <i className="fas fa-globe mr-2" />
             Log in with browser
           </button>
-          <button
-            onClick={handleVerify}
-            disabled={!canVerify}
-            className="px-4 py-2 text-sm rounded bg-primary border border-border text-text hover:bg-highlight transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            Verify
-          </button>
+          {twoStep ? (
+            <button type="submit" form="atlas-two-step-form" disabled={!canSubmitCode}
+              className="px-4 py-2 text-sm rounded bg-primary border border-border text-text hover:bg-highlight disabled:opacity-40">
+              Verify code
+            </button>
+          ) : (
+            <button onClick={handleVerify} disabled={!canVerify}
+              className="px-4 py-2 text-sm rounded bg-primary border border-border text-text hover:bg-highlight disabled:opacity-40">
+              Verify
+            </button>
+          )}
           <button
             onClick={handleAdd}
             disabled={!canAdd}
