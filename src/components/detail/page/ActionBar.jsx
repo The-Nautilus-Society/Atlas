@@ -20,7 +20,7 @@ export default function ActionBar({
   canBlacklist = false, blacklistBusy = false, onBlacklist = null,
   canManageFavorite = false, isFavorite = false, favoriteBusy = false,
   launchState, isRefreshingMedia, canManageLocalTitle = true,
-  onLaunch, onOpenProperties, onToggleWishlist, onRefreshMedia,
+  onLaunch, onOpenProperties, onToggleWishlist, onRefreshMedia, onOpenLinuxLaunchOptions = null,
   onOpenWebsite, onOpenSteam, onOpenGog, onUninstallSteam, onToggleFavorite, onToggleLocalImport,
   onRemoveTitle, onDeleteTitle, onBack, onToggleEditLayout, editingLayout = false,
   onToggleInfo, showInfo = false, showBack = false,
@@ -62,7 +62,8 @@ export default function ActionBar({
   // With no UPDATE it hangs off PLAY/INSTALL instead, and takes that button's
   // colour, so it is green beside PLAY and accent beside INSTALL or UPDATE.
   const showInstallMenu = routes.showInstallMenu
-  const caretHost = !showInstallMenu ? 'none' : game.isUpdateAvailable ? 'update' : 'primary'
+  const showLinuxLaunchOptions = canLaunch && !showInstallCta && typeof onOpenLinuxLaunchOptions === 'function'
+  const caretHost = showLinuxLaunchOptions ? 'primary' : !showInstallMenu ? 'none' : game.isUpdateAvailable ? 'update' : 'primary'
   // ── Download Version ──────────────────────────────────────────────────────
   //
   // Opens the same downloads modal the UPDATE button does: every build and
@@ -91,7 +92,7 @@ export default function ActionBar({
   // a catalog row, 'Update / Import Files' for a library title -- from
   // canManageWishlist, so a single handler serves both and only the wording here
   // differs.
-  const installMenuItems = [
+  const installMenuItems = showInstallMenu ? [
     {
       id: 'download-version',
       label: 'Download Version',
@@ -111,7 +112,14 @@ export default function ActionBar({
       icon: 'fas fa-file-import',
       onSelect: onToggleLocalImport,
     },
-  ]
+  ] : []
+  if (showLinuxLaunchOptions) installMenuItems.unshift({
+    id: 'linux-launch-options',
+    label: 'Linux launch options',
+    description: 'Choose Wine, Proton, or native launch settings for this title.',
+    icon: 'fas fa-gears',
+    onSelect: onOpenLinuxLaunchOptions,
+  })
   // The INSTALL button is an INSTALL button. It used to become a Steam handoff
   // whenever a Steam mapping existed -- glyph and all -- which both hid the
   // other sources and told the user the decision had already been made. The
@@ -217,7 +225,7 @@ export default function ActionBar({
                   already green only when the button really is PLAY. */}
               {caretHost === 'primary' ? (
                 <SplitButtonMenu
-                  label="More install options"
+                  label={showLinuxLaunchOptions ? 'More play options' : 'More install options'}
                   items={installMenuItems}
                   caretBackground={playBg}
                   caretColor={playColor}

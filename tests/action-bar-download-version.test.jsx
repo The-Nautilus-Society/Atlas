@@ -117,3 +117,22 @@ test('the entry is also present for an uninstalled title', () => {
   fireEvent.click(screen.getByText('Download Version'))
   expect(onOpenUpdate).toHaveBeenCalledTimes(1)
 })
+
+
+test('Linux launch options appear under Play even when Update is available, alongside the install actions', () => {
+  const onOpenLinuxLaunchOptions = vi.fn()
+  renderBar({ game: { ...INSTALLED_GAME, isUpdateAvailable: true }, onOpenUpdate: vi.fn(), onOpenLinuxLaunchOptions })
+  const caret = screen.getByLabelText('More play options')
+  expect(caret.parentElement.textContent).toContain('PLAY')
+  fireEvent.click(caret)
+  expect(screen.getByText('Download Version')).toBeTruthy()
+  expect(screen.getByText('Manual Install')).toBeTruthy()
+  fireEvent.click(screen.getByText('Linux launch options'))
+  expect(onOpenLinuxLaunchOptions).toHaveBeenCalledTimes(1)
+})
+
+test('Linux launch options do not appear for nonlaunchable titles', () => {
+  renderBar({ canLaunch: false, canInstallFromDetail: true, onOpenLinuxLaunchOptions: vi.fn() })
+  openCaret()
+  expect(screen.queryByText('Linux launch options')).toBeNull()
+})
