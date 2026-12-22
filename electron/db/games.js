@@ -8,7 +8,7 @@ const getDb = () => dbModule.db
 const { toLocalAssetPath, normalizeMediaStorageMode,
         buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
 const { mapVersionRow, getVersionPathsForRecord } = require('./versions')
-const { collectGameMedia, cleanupGameMedia } = require('./media')
+const { collectGameMedia, cleanupGameMedia, cleanupGameArtworkFolder } = require('./media')
 const { withTransaction, withWriteLock } = require('./writeLock')
 const { normalizePlaystate } = require('./playstates')
 const { OVERRIDE_FIELDS, OVERRIDE_COLUMNS, extractOverridePatch,
@@ -83,13 +83,18 @@ const addGame = (game) => {
           ? Number(game.date_added || game.dateAdded)
           : Math.floor(Date.now() / 1000);
         getDb().run(
-          `INSERT INTO games (title, creator, engine, last_played_r, total_playtime, date_added)
-           VALUES (?, ?, ?, 0, 0, ?)`,
+          `INSERT INTO games (record_id, title, creator, engine, last_played_r, total_playtime, date_added)
+           SELECT last_id + 1, ?, ?, ?, 0, 0, ?
+           FROM game_record_id_highwater WHERE singleton = 1 AND last_id < 9007199254740991`,
           [title, creator, engine, dateAdded],
           function (err) {
             if (err) {
               console.error("Error inserting game:", err);
               reject(err);
+              return;
+            }
+            if (!this.changes) {
+              reject(new Error("Could not allocate a new game record ID"));
               return;
             }
             // Return the new record_id
@@ -863,7 +868,7 @@ const deleteVersion = (recordId, version) =>
 
 // Full cleanup (images + mappings + versions + game record)
 
-const deleteGameCompletely = async (recordId, appPath, isDev) => {
+const deleteGameCompletely = async (recordId, appPath, isDev, { deleteArtworkFolder = false } = {}) => {
   const warnings = [];
 
   try {
@@ -902,9 +907,16 @@ const deleteGameCompletely = async (recordId, appPath, isDev) => {
 
     // Files cannot be rolled back. Cleanup failures must not report a failed SQL delete.
     try {
-      await cleanupGameMedia(media, appPath, isDev);
+      await cleanupGameMedia(media, appPath, isDev, { skipArtworkRecordId: deleteArtworkFolder === true ? recordId : null });
     } catch (err) {
       warnings.push(`Media cleanup: ${err.message}`);
+    }
+    if (deleteArtworkFolder === true) {
+      try {
+        await withWriteLock('games.deleteArtworkFolder', () => cleanupGameArtworkFolder(recordId, appPath, isDev));
+      } catch (err) {
+        warnings.push(`Artwork folder retained: ${err.message}`);
+      }
     }
 
     // The delete committed, so the games row is gone. Clear the deleted record's

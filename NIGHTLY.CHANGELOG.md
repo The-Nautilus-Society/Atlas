@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Library (#424)** Prevent new titles from reusing deleted game IDs or pre-existing artwork folders. Title removal and deletion offer an unchecked option to remove leftover artwork, while retaining folders still referenced by other titles.
+
 - **Linux (#523)** Per-title native, Wine and Proton launch profiles are available from the Play dropdown, with persistent prefixes, arguments, working directory and optional Gamescope. The existing emulator setup and Automatic launch behavior remain unchanged.
 
 - **Navigation (#92)** Leaving a game page with Back, Esc or Backspace returns to the Library or Browse grid it was opened from, with its sort, saved filter and scroll position as they were. Back no longer steps through every title opened in a row first; mouse Back and Ctrl+Left still go one page at a time.

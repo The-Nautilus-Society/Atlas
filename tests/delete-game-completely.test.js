@@ -5,7 +5,7 @@ const path = require('path')
 const sqlite3 = require('sqlite3').verbose()
 
 const dbIndex = require('../electron/db/index.js')
-const { deleteGameCompletely } = require('../electron/db/games.js')
+const { addGame, deleteGameCompletely } = require('../electron/db/games.js')
 const { runClientAudit, repairClientAuditSection } = require('../electron/db/clientAudit.js')
 
 const freshDataDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-delete-game-'))
@@ -166,5 +166,87 @@ describe('deleteGameCompletely purges all tables', () => {
 
     const rows = await getDbAll("SELECT * FROM gog_mappings WHERE record_id = 999")
     expect(rows).toHaveLength(0)
+  })
+})
+
+
+describe('title artwork folder cleanup and stable record IDs (#424)', () => {
+  async function fixture() {
+    const base = freshDataDir()
+    const dataDir = path.join(base, 'data')
+    const images = path.join(dataDir, 'images')
+    fs.mkdirSync(path.join(images, '40'), { recursive: true })
+    fs.writeFileSync(path.join(images, '40', 'old.webp'), 'archived artwork')
+    dbIndex.initializeDatabase(dataDir)
+    return { base, images }
+  }
+  const add = title => addGame({ title, creator: 'TestCreator', engine: 'TestEngine' })
+  const run = (sql, params) => new Promise((resolve, reject) =>
+    dbIndex.db.run(sql, params, err => err ? reject(err) : resolve()))
+
+  it('reserves existing orphan folders and never reuses even a fully deleted highest ID', async () => {
+    const { base, images } = await fixture()
+    const id = await add('Actual title')
+    expect(id).toBe(41)
+    const folder = path.join(images, String(id))
+    fs.mkdirSync(folder)
+    fs.writeFileSync(path.join(folder, 'tracked.webp'), 'tracked')
+    fs.writeFileSync(path.join(folder, 'leftover.webp'), 'leftover')
+    await run('INSERT INTO banners(record_id,path,type) VALUES (?,?,?)', [id, `data/images/${id}/tracked.webp`, 'large'])
+    expect((await deleteGameCompletely(id, base, false)).success).toBe(true)
+    expect(fs.existsSync(path.join(folder, 'tracked.webp'))).toBe(false)
+    expect(fs.existsSync(path.join(folder, 'leftover.webp'))).toBe(true)
+    expect(await add('New title')).toBe(42)
+    expect(fs.existsSync(path.join(images, '40', 'old.webp'))).toBe(true)
+    expect(fs.existsSync(path.join(images, '42'))).toBe(false)
+  })
+
+  it('removes the whole title artwork folder only when opted in and still never reuses the ID', async () => {
+    const { base, images } = await fixture()
+    const id = await add('Delete with artwork')
+    const folder = path.join(images, String(id))
+    fs.mkdirSync(path.join(folder, 'nested'), { recursive: true })
+    fs.writeFileSync(path.join(folder, 'custom.png'), 'custom')
+    fs.writeFileSync(path.join(folder, 'nested', 'leftover.webp'), 'untracked')
+    const result = await deleteGameCompletely(id, base, false, { deleteArtworkFolder: true })
+    expect(result).toEqual({ success: true })
+    expect(fs.existsSync(folder)).toBe(false)
+    // Restart with no games left, and no folder for the removed title.
+    await new Promise((resolve, reject) => dbIndex.db.close(err => err ? reject(err) : resolve()))
+    dbIndex.initializeDatabase(path.join(base, 'data'))
+    expect(await add('After delete and restart')).toBeGreaterThan(id)
+    expect(fs.existsSync(path.join(images, '40', 'old.webp'))).toBe(true)
+  })
+
+  it('retains the entire artwork directory when another title still references a file in it', async () => {
+    const { base, images } = await fixture()
+    const id = await add('Shared artwork source')
+    const other = await add('Shared artwork recipient')
+    const folder = path.join(images, String(id))
+    fs.mkdirSync(folder)
+    const file = path.join(folder, 'shared.webp')
+    fs.writeFileSync(file, 'shared')
+    await run('INSERT INTO banners(record_id,path,type) VALUES (?,?,?)', [id, `data/images/${id}/shared.webp`, 'large'])
+    await run('INSERT INTO banners(record_id,path,type) VALUES (?,?,?)', [other, file, 'large'])
+    const result = await deleteGameCompletely(id, base, false, { deleteArtworkFolder: true })
+    expect(result.success).toBe(true)
+    expect(result.warnings.join(' ')).toContain('Another title still references')
+    expect(fs.readFileSync(file, 'utf8')).toBe('shared')
+    expect(await getDbGet('SELECT * FROM games WHERE record_id = ?', [other])).not.toBeNull()
+  })
+
+  it.skipIf(process.platform === 'win32')('retains linked directories rather than recursively touching their target', async () => {
+    const { base, images } = await fixture()
+    const id = await add('Link title')
+    const folder = path.join(images, String(id))
+    const external = path.join(base, 'untouched')
+    fs.mkdirSync(folder)
+    fs.mkdirSync(external)
+    fs.writeFileSync(path.join(external, 'keep.txt'), 'keep')
+    fs.symlinkSync(external, path.join(folder, 'linked'), 'dir')
+    const result = await deleteGameCompletely(id, base, false, { deleteArtworkFolder: true })
+    expect(result.success).toBe(true)
+    expect(result.warnings.join(' ')).toContain('linked or special')
+    expect(fs.readFileSync(path.join(external, 'keep.txt'), 'utf8')).toBe('keep')
   })
 })

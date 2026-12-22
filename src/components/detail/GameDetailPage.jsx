@@ -1206,8 +1206,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       body: `Remove "${game.title}" from the local library?\n\nGame files will be kept on disk.`,
       confirmLabel: 'Remove Title',
       tone: 'danger',
-      onConfirm: () => runDialogAction(async () => {
-        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: false })
+      checkboxLabel: 'Also delete the remaining artwork folder, including custom files inside it',
+      onConfirm: (deleteArtworkFolder) => runDialogAction(async () => {
+        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: false, deleteArtworkFolder })
         if (!result.success) { showAlert('Remove failed', result.error || 'Unknown error'); return }
         onBack?.()
       }),
@@ -1223,8 +1224,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       body: `Delete "${game.title}" and all linked files from disk?${pathList}\n\nThis cannot be undone.`,
       confirmLabel: 'Delete Everything',
       tone: 'danger',
-      onConfirm: () => runDialogAction(async () => {
-        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: true })
+      checkboxLabel: 'Also delete the remaining artwork folder, including custom files inside it',
+      onConfirm: (deleteArtworkFolder) => runDialogAction(async () => {
+        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: true, deleteArtworkFolder })
         if (!result.success) { showAlert('Delete failed', result.error || 'Unknown error'); return }
         onBack?.()
       }),
@@ -1871,6 +1873,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         confirmLabel={dialog?.confirmLabel}
         cancelLabel={dialog?.cancelLabel}
         tone={dialog?.tone}
+        checkboxLabel={dialog?.checkboxLabel}
         alert={dialog?.alert}
         busy={dialogBusy}
         onConfirm={dialog?.onConfirm}

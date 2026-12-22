@@ -741,8 +741,9 @@ const GameDetailWindow = () => {
         body: `Remove "${game.title}" from the local library?\n\nThis is the last version. Game files will be kept on disk.`,
         confirmLabel: 'Remove',
         tone: 'danger',
-        onConfirm: () => runDialogAction(async () => {
-          const dbResult = await window.electronAPI.deleteGameCompletely(game.record_id)
+        checkboxLabel: 'Also delete the remaining artwork folder, including custom files inside it',
+        onConfirm: (deleteArtworkFolder) => runDialogAction(async () => {
+          const dbResult = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: false, deleteArtworkFolder })
           if (!dbResult.success) { showAlert('Remove failed', dbResult.error || 'Unknown error'); return }
           window.electronAPI.closeWindow()
         }),
@@ -792,8 +793,9 @@ const GameDetailWindow = () => {
       body: `Remove "${game.title}" from the local library?\n\nGame files will be kept on disk.`,
       confirmLabel: 'Remove Title',
       tone: 'danger',
-      onConfirm: () => runDialogAction(async () => {
-        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: false })
+      checkboxLabel: 'Also delete the remaining artwork folder, including custom files inside it',
+      onConfirm: (deleteArtworkFolder) => runDialogAction(async () => {
+        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: false, deleteArtworkFolder })
         if (!result.success) { showAlert('Remove failed', result.error || 'Unknown error'); return }
         window.electronAPI.closeWindow()
       }),
@@ -808,8 +810,9 @@ const GameDetailWindow = () => {
       body: `Delete "${game.title}" and all linked files from disk?${pathList}\n\nThis cannot be undone.`,
       confirmLabel: 'Delete Everything',
       tone: 'danger',
-      onConfirm: () => runDialogAction(async () => {
-        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: true })
+      checkboxLabel: 'Also delete the remaining artwork folder, including custom files inside it',
+      onConfirm: (deleteArtworkFolder) => runDialogAction(async () => {
+        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: true, deleteArtworkFolder })
         if (!result.success) { showAlert('Delete failed', result.error || 'Unknown error'); return }
         window.electronAPI.closeWindow()
       }),
@@ -1234,6 +1237,7 @@ const GameDetailWindow = () => {
         confirmLabel={dialog?.confirmLabel}
         cancelLabel={dialog?.cancelLabel}
         tone={dialog?.tone}
+        checkboxLabel={dialog?.checkboxLabel}
         alert={dialog?.alert}
         busy={dialogBusy}
         onConfirm={dialog?.onConfirm}

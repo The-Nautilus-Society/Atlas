@@ -398,8 +398,8 @@ function registerGamesHandlers(ctx) {
     return result
   })
 
-  ipcMain.handle('delete-title', async (_, { recordId, deleteFiles = false }) => {
-    return await deleteTitleRecord(recordId, { deleteFiles })
+  ipcMain.handle('delete-title', async (_, { recordId, deleteFiles = false, deleteArtworkFolder = false }) => {
+    return await deleteTitleRecord(recordId, { deleteFiles, deleteArtworkFolder: deleteArtworkFolder === true })
   })
 
   ipcMain.handle('set-game-favorite', async (_, { recordId, isFavorite } = {}) => {

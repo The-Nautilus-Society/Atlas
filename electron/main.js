@@ -1120,18 +1120,25 @@ async function deleteLinkedGameFolders(recordId, versionPaths) {
   }
 }
 
-async function deleteTitleRecord(recordId, { deleteFiles = false } = {}) {
+async function deleteTitleRecord(recordId, { deleteFiles = false, deleteArtworkFolder = false } = {}) {
   if (!recordId) return { success: false, error: 'Missing record id' }
   try {
     const versionPaths = await getVersionPathsForRecord(recordId)
     if (deleteFiles) {
       await deleteLinkedGameFolders(recordId, versionPaths)
     }
-    const result = await deleteGameCompletely(recordId, getAssetBasePath(), process.defaultApp)
+    const result = await deleteGameCompletely(recordId, getAssetBasePath(), process.defaultApp, { deleteArtworkFolder: deleteArtworkFolder === true })
     if (!result.success) return result
     recentlyDeleted.remember(recordId, versionPaths)
     broadcastGameDeleted(recordId)
-    return { success: true }
+    if (deleteArtworkFolder === true && result.warnings?.length) {
+      await dialog.showMessageBox({
+        type: 'warning', title: 'Title removed',
+        message: 'The title was removed, but some artwork could not be cleaned up.',
+        detail: result.warnings.join('\n'),
+      }).catch(err => console.warn('Artwork cleanup warning:', err.message))
+    }
+    return result
   } catch (err) {
     console.error('delete-title failed:', err)
     return { success: false, error: err.message }
