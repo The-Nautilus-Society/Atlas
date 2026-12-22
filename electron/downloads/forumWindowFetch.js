@@ -314,7 +314,7 @@ async function withWindowFallback(threadId, cookieHeader, {
     || (!challengeOnly && status === 403)
     || ((response.ok || status === 403 && challengeOnly) && isCloudflareChallenge(body = await response.text()));
   if (challenged && allowVerificationWindow && isAvailable()) return viaWindow();
-  if (!response.ok || challenged) {
+  if (!response.ok || (challenged && challengeOnly)) {
     throw Object.assign(new Error(`${siteLabel} returned ${status} for thread ${threadId}`), {
       status,
       code: challenged ? "VERIFICATION_REQUIRED" : "",
