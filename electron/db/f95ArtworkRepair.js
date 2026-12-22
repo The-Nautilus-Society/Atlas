@@ -4,12 +4,10 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID, createHash } = require('node:crypto')
 const { setTimeout: wait } = require('node:timers/promises')
-const axios = require('axios')
 const sharp = require('sharp')
 const { withDbTransaction } = require('./writeLock')
 const { SITES, firstPostBody, parseAttributes } = require('../downloads/xenforoThreadParser')
 const { compressedFormatOf, conditionalFetchImage, withMediaAuthHeaders } = require('../imageUtils')
-const { userAgent } = require('../config/appRepo')
 
 const origin = 'https://f95zone.to'
 const sources = [
@@ -79,22 +77,33 @@ function threadArtwork(html, threadId) {
   return urls
 }
 
-// Read the live thread once per affected title. Never fall back to stale
-// catalog links or attempt to bypass a blocked/challenged request.
-async function refreshArtwork(threadId) {
-  const url = `${origin}/threads/${threadId}/`
-  const response = await axios.get(url, {
-    ...restrictedRequest,
-    maxContentLength: 4 * 1024 * 1024,
-    responseType: 'text',
-    validateStatus: status => status >= 200 && status < 300 || status === 403,
-    headers: withMediaAuthHeaders(url, { 'User-Agent': userAgent, Accept: 'text/html' }),
-  })
-  if (response.headers?.['cf-mitigated'] === 'challenge') {
-    throw Object.assign(new Error('F95Zone requires browser verification'), { status: 403, blocked: true })
+// Reuse the normal browser session for a manually requested repair. A bulk
+// run may present one provider verification window; user cancellation or a
+// second challenge stops the run rather than prompting for each title.
+function createArtworkThreadRefresh(onVerification, fetchThread = (...args) =>
+  require('../ipc/updateLinks').fetchThreadHtml(...args)) {
+  let prepared = false
+  let verificationUsed = false
+  return async (threadId) => {
+    const seedSession = !prepared
+    prepared = true
+    const { html } = await fetchThread(threadId, {
+      refreshCookies: false,
+      seedSession,
+      requestTimeoutMs: 25000,
+      challengeOnly: true,
+      allowVerificationWindow: !verificationUsed,
+      onVerification: () => {
+        verificationUsed = true
+        onVerification()
+      },
+    })
+    const attrs = html.match(/<html\b([^>]*)>/i)?.[1]
+    if (attrs && parseAttributes(attrs)['data-logged-in'] === 'false') {
+      throw Object.assign(new Error('F95Zone returned a signed-out page'), { code: 'NO_SESSION' })
+    }
+    return threadArtwork(html, threadId)
   }
-  if (response.status === 403) return null
-  return threadArtwork(String(response.data), threadId)
 }
 
 // The AVIF request is unconditional: a 304 against a prior WebP negotiation
@@ -259,7 +268,7 @@ async function appendArtwork(db, base, recordId, url, bytes, ext) {
 // Start from Library and Wishlist records, never the Browse catalog.
 // Installed versions and Favorite state do not affect eligibility.
 async function processF95Artwork({ db, base, repair, onProgress = () => {}, onChanged = () => {},
-  refresh = refreshArtwork, download = fetchArtwork, pace = () => wait(1500), now = Date.now }) {
+  refresh, download = fetchArtwork, pace = () => wait(1500), now = Date.now }) {
   const root = await fs.realpath(base)
   const cachePath = path.join(root, 'data', 'f95-format-scan-v1.json')
   const started = now()
@@ -317,6 +326,9 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
 
   let processed = 0
   const refreshedThreads = new Map()
+  const refreshThread = refresh || createArtworkThreadRefresh(() => {
+    onProgress({ phase: 'refresh', processed, total: report.titles, waitingForVerification: true })
+  })
   for (const [recordId, { threadId, assets, known }] of byTitle) {
     if (report.limited || report.blocked) break
     onProgress({ phase: 'refresh', processed, total: report.titles })
@@ -327,14 +339,15 @@ async function processF95Artwork({ db, base, repair, onProgress = () => {}, onCh
         if (!refreshedThreads.has(key)) {
           await pace()
           refreshedThreads.set(key, null)
-          refreshedThreads.set(key, await refresh(key))
+          refreshedThreads.set(key, await refreshThread(key))
         }
         urls = refreshedThreads.get(key)
         if (urls) report.refreshed++
       }
     } catch (err) {
       report.limited = [429, 503].includes(err.status ?? err.response?.status)
-      report.blocked = err.blocked === true || err.response?.status === 401
+      report.blocked = err.blocked === true || (err.status ?? err.response?.status) === 401 ||
+        ['NO_SESSION', 'VERIFICATION_REQUIRED', 'CANCELED', 'TIMEOUT'].includes(err.code)
     }
     let changed = false
     const byUrl = new Map()
@@ -411,4 +424,4 @@ async function withWishlistArtwork(db, base, entries) {
   })
 }
 
-module.exports = { processF95Artwork, threadArtwork, withWishlistArtwork }
+module.exports = { processF95Artwork, threadArtwork, withWishlistArtwork, createArtworkThreadRefresh }
