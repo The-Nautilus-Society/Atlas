@@ -59,7 +59,7 @@ import { formatPercent, formatProgressNumber, sanitizePercentText } from './util
 import { BROWSE_MODE_ENABLED } from './features.js'
 import {
   createHistory, currentSnapshot, loadHistory, pushSnapshot, saveHistory,
-  goBack, goForward,
+  goBack, goForward, backToView, uncoversViewUnderDetail,
 } from './lib/navigationHistory.js'
 import {
   comboFromEvent, comboFromMouseEvent, readBindings, buildShortcutIndex, settingsPageActionId,
@@ -358,8 +358,12 @@ const App = () => {
   const hadSavedHistoryRef = useRef(viewHistory.entries.length > 0)
   const bootSnapshotRef = useRef(currentSnapshot(viewHistory))
   const configReadyRef = useRef(false)
+  // False only while a detail page restored on reload sits over a grid that was
+  // never set up as its view; Back must then rebuild that view from history.
+  const viewUnderDetailIsLiveRef = useRef(true)
 
   const recordNavigation = useCallback((view, game = null, identity = {}) => {
+    if (view !== 'detail') viewUnderDetailIsLiveRef.current = true
     setViewHistory((previous) => pushSnapshot(previous, {
       view,
       game,
@@ -400,6 +404,7 @@ const App = () => {
       }
       return
     }
+    viewUnderDetailIsLiveRef.current = true
     setSelectedGame(null)
     const isBrowse = snapshot.view === 'browse' && canBrowse
     const targetMode = isBrowse ? 'catalog' : snapshot.view === 'wishlist' ? 'wishlist' : 'local'
@@ -442,13 +447,26 @@ const App = () => {
     }
   }, [handleFilterChange, wishlistIdentityKeys])
 
-  const handleGoBack = useCallback(() => {
-    const result = goBack(viewHistory)
+  // Shared by the step-by-step Back (goBack) and the detail page's Back
+  // (backToView), which differ only in how far back they land.
+  const stepBackTo = useCallback((result) => {
     if (!result) return false
     setViewHistory(result.history)
+    // Leaving a detail page uncovers the grid under it as it was; see
+    // uncoversViewUnderDetail. Same steps as goBackToLibrary, declared below.
+    if (uncoversViewUnderDetail(result.snapshot, {
+      detailOpen: Boolean(selectedGame),
+      viewIsLive: viewUnderDetailIsLiveRef.current,
+    })) {
+      pendingLibraryScrollTopRestoreRef.current = libraryScrollTopRef.current || 0
+      setSelectedGame(null)
+      return true
+    }
     applySnapshot(result.snapshot)
     return true
-  }, [viewHistory, applySnapshot])
+  }, [applySnapshot, selectedGame])
+
+  const handleGoBack = useCallback(() => stepBackTo(goBack(viewHistory)), [viewHistory, stepBackTo])
 
   const handleGoForward = useCallback(() => {
     const result = goForward(viewHistory)
@@ -764,9 +782,9 @@ const App = () => {
   // first. Closing without a history entry would leave Forward with nothing
   // to return to.
   const handleDetailBack = useCallback(() => {
-    if (handleGoBack()) return
+    if (stepBackTo(backToView(viewHistory))) return
     goBackToLibrary()
-  }, [handleGoBack, goBackToLibrary])
+  }, [stepBackTo, viewHistory, goBackToLibrary])
 
   const goHome = useCallback(() => {
     recordNavigation('library', null, { savedFilterId: '', collectionId: null })
@@ -1836,12 +1854,21 @@ const App = () => {
         // A stored view wins over the usual local-library boot; without one
         // there is nothing to restore, so keep the default startup view.
         if (!hadSavedHistoryRef.current) setLibraryMode('local')
+        // Seed that startup Library as the first entry. With an empty history the
+        // first game's Back had nothing to return to, so a second game's Back
+        // reopened the first game instead of the grid.
+        if (!hadSavedHistoryRef.current) {
+          setViewHistory((previous) => previous.entries.length > 0 ? previous : pushSnapshot(previous, {
+            view: 'library', game: null, savedFilterId: '', collectionId: null,
+          }))
+        }
         // An early user toggle already settled this, so leave it alone.
         if (!filterSidebarTouchedRef.current && config?.Interface?.showFilterSidebar === true) {
           setShowSearchSidebar(true)
         }
         if (!configReadyRef.current && bootSnapshotRef.current) {
           configReadyRef.current = true
+          viewUnderDetailIsLiveRef.current = bootSnapshotRef.current.view !== 'detail'
           applySnapshot(bootSnapshotRef.current, browseOk)
         }
       })
@@ -2221,11 +2248,15 @@ const App = () => {
     fetchGames()
   }, [activeFilters.lastSeen, libraryMode, fetchGames, lastSeenRef])
 
+  // activeFilters is a trigger too: a saved filter or reset that keeps the same
+  // result count queues a scroll to the top, and until it runs onScroll stops
+  // recording, so Back from a detail page restored the top instead.
   useEffect(() => {
     if (selectedGame) return
     restoreLibraryScrollIfNeeded()
   }, [
     selectedGame,
+    activeFilters,
     filteredGames.length,
     bannerSize.bannerHeight,
     showLibrarySidebar,
@@ -2240,11 +2271,13 @@ const App = () => {
     const handleKeyDown = (event) => {
       if (!selectedGame || event.key !== 'Backspace' || isTextInputTarget(event.target)) return
       event.preventDefault()
-      goBackToLibrary()
+      // Same exit as the page's Back button and Esc, so all three land on the
+      // view under the page and keep history in step.
+      handleDetailBack()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [selectedGame, goBackToLibrary])
+  }, [selectedGame, handleDetailBack])
 
   // Escape / Backspace on a grid returns to the unfiltered view (#148).
   // Bubble phase, so overlays and the detail page's back key run first.

@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Navigation (#92)** Leaving a game page with Back, Esc or Backspace returns to the Library or Browse grid it was opened from, with its sort, saved filter and scroll position as they were. Back no longer steps through every title opened in a row first; mouse Back and Ctrl+Left still go one page at a time.
+
 - **Database (#519)** Windows artwork repair avoids leaving its own image handles open while deleting a successfully replaced original, and reports why any old copies were retained. Previously retained files are not removed automatically.
 
 - **Database (#519)** Bulk artwork repair restores a missing mapped F95 file only if F95 is the preferred available source for that cover or screenshot. It keeps the original filename stem and uses the downloaded format.
