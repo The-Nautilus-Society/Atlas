@@ -75,7 +75,7 @@ export default function AssetProcessing() {
             aria-describedby="f95-image-repair-help" disabled={!!running} onClick={() => run(true)}>
             Refresh links and repair images
           </button>
-          <p id="f95-image-repair-help" className="text-xs text-muted">Uses your synced AtlasDB artwork list, not live forum threads. Replaces old artwork only after saving a verified AVIF.</p>
+          <p id="f95-image-repair-help" className="text-xs text-muted">Uses your synced AtlasDB artwork list. New screenshots follow your source priority; existing F95 artwork is replaced only after saving a verified AVIF.</p>
         </div>
       </div>
       <div className="text-sm" aria-live="polite">
@@ -90,6 +90,7 @@ export default function AssetProcessing() {
               {result.noCatalogArtwork > 0 && ` · ${result.noCatalogArtwork.toLocaleString()} titles had no F95 artwork listed`}
               {result.reused > 0 && ` · Reused formats for ${result.reused.toLocaleString()} unchanged images`}
               {result.cleanup > 0 && ` · ${result.cleanup.toLocaleString()} old copies left on disk`}
+              {result.cleanupUnavailable > 0 && ` (${result.cleanupUnavailable.toLocaleString()} could not be removed)`}
               {result.limited && '. F95Zone asked Atlas to slow down, so the run stopped early.'}
               {result.skippedLowResolution > 0 && ` · ${result.skippedLowResolution.toLocaleString()} low-resolution copies skipped`}
               {result.blocked && `. Stopped early${result.stoppedAtThread ? ` at F95Zone thread ${result.stoppedAtThread}` : ''}. ${stopMessages[result.stopReason] || 'Sign-in or browser verification was required.'}`}

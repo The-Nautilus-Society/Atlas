@@ -22,7 +22,7 @@ const put = async (name, bytes, relative = `data/images/1/${name}.webp`) => {
   await fs.writeFile(path.join(base, relative), bytes)
   return relative
 }
-const run = (options) => processF95Artwork({ db, base, pace: async () => {}, ...options })
+const run = (options) => processF95Artwork({ db, base, pace: async () => {}, canAddPreviews: async () => true, ...options })
 
 beforeEach(async () => {
   base = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-art-repair-'))
@@ -218,8 +218,8 @@ it('uses synced catalog artwork by default for direct, Atlas-linked and Wishlist
   const pace = vi.fn(async () => {})
   const download = vi.fn(async () => null)
   expect(await run({ repair: true, download, pace })).toMatchObject({ titles: 3, refreshed: 3, noCatalogArtwork: 0 })
-  expect(download.mock.calls.flat()).toEqual([files.banner, files.ready, files.latest, files.direct, files.wishlist])
-  expect(pace.mock.calls).toHaveLength(5) // only image requests, never forum pages
+  expect(download.mock.calls.flat()).toEqual([files.ready, files.latest, files.direct, files.wishlist])
+  expect(pace.mock.calls).toHaveLength(4) // only image requests, never forum pages
   const [row] = await query('SELECT groups_json FROM f95_artwork_order WHERE record_key = ?', ['1'])
   expect(JSON.parse(row.groups_json)).toEqual([[files.banner], [files.ready], [files.latest]])
 })
@@ -231,4 +231,38 @@ it('counts uncataloged titles without fetching HTML or touching their files', as
   expect(await run({ repair: true, download })).toMatchObject({ titles: 3, noCatalogArtwork: 3, kept: 1, added: 0 })
   expect(download).not.toHaveBeenCalled()
   expect(await fs.readFile(path.join(base, saved))).toEqual(webp)
+})
+
+it('repairs already-mapped F95 artwork but does not add new F95 previews when another source wins', async () => {
+  const original = await put('banner', webp)
+  await query('INSERT INTO banners VALUES (1, ?, ?, ?)', [original, files.banner, 'large'])
+  await query('UPDATE f95_zone_data SET banner_url = ?, screens = ? WHERE f95_id = 101', [files.banner, files.latest])
+  const choose = vi.fn(async () => false)
+  const download = vi.fn(async () => avif)
+  expect(await run({ repair: true, canAddPreviews: choose, download })).toMatchObject({ replaced: 1, added: 0 })
+  expect(choose).toHaveBeenCalledWith({ recordId: 1, threadId: 101 })
+  expect(download.mock.calls).toEqual([[files.banner]])
+  expect(await query('SELECT path FROM banners')).toEqual([{ path: 'data/images/1/banner.avif' }])
+  expect(await query('SELECT * FROM previews')).toEqual([])
+})
+
+it('retries a briefly locked old WebP only after the AVIF is committed', async () => {
+  const original = await put('banner', webp)
+  const absolute = path.join(base, original)
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)', [original, files.banner])
+  const unlink = fs.unlink.bind(fs)
+  let attempts = 0
+  const mock = vi.spyOn(fs, 'unlink').mockImplementation(async file => {
+    if (file === absolute) {
+      expect(await query('SELECT path FROM previews')).toEqual([{ path: 'data/images/1/banner.avif' }])
+      if (++attempts === 1) throw Object.assign(new Error('file locked'), { code: 'EBUSY' })
+    }
+    return unlink(file)
+  })
+  try {
+    expect(await run({ repair: true, listArtwork: async id => new Set(id === '101' ? [files.banner] : []),
+      download: async () => avif })).toMatchObject({ replaced: 1, cleanup: 0 })
+    expect(attempts).toBe(2)
+    await expect(fs.stat(absolute)).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally { mock.mockRestore() }
 })
