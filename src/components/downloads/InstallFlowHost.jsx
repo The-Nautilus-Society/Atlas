@@ -246,8 +246,8 @@ const InstallFlowHost = forwardRef(function InstallFlowHost(
           setInstallTarget(null)
         }}
         onInstalled={(result) => {
+          // Confirm already closed this prompt. A later download may now own the dialog.
           const pending = installTarget?.item
-          setInstallTarget(null)
           onInstalled?.(result)
           // DownloadsPage used to call its own refresh() here, back when it
           // owned this dialog. A window event rather than a prop chain because

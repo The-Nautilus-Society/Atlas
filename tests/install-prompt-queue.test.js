@@ -1,4 +1,8 @@
-import { describe, it, expect } from 'vitest'
+// @vitest-environment jsdom
+import { describe, it, expect, vi } from 'vitest'
+import { createElement } from 'react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import InstallFlowHost from '../src/components/downloads/InstallFlowHost.jsx'
 import {
   canPresentInstall,
   installPromptWaitReason,
@@ -18,6 +22,39 @@ import {
 //      meant for the mirror underneath it.
 
 const item = (id, extra = {}) => ({ id, title: `Item ${id}`, installable: true, ...extra })
+
+it('keeps the second queued prompt open when the first install completes', async () => {
+  let completed
+  let finishFirst
+  const downloadsInstall = vi.fn()
+    .mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve }))
+    .mockResolvedValue({ success: true })
+  const onInstalled = vi.fn()
+  vi.stubGlobal('electronAPI', {
+    downloadsInstall,
+    onDownloadComplete: callback => { completed = callback },
+    getConfig: async () => ({ Library: {
+      gameFolder: '/library', structurePrompted: true, autoInstallPrompt: true,
+    } }),
+  })
+  const host = render(createElement(InstallFlowHost, { onInstalled }))
+  try {
+    await act(async () => { completed(item(1, { version: '1.0' })) })
+    await screen.findByRole('heading', { name: 'Install Item 1' })
+    await act(async () => { completed(item(2, { version: '2.0' })) })
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+    await screen.findByRole('heading', { name: 'Install Item 2' })
+    await act(async () => { finishFirst({ success: true }) })
+    expect(onInstalled).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('heading', { name: 'Install Item 2' })).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })) })
+    expect(downloadsInstall.mock.calls.map(([request]) => request.id)).toEqual([1, 2])
+    expect(onInstalled).toHaveBeenCalledTimes(2)
+  } finally {
+    host.unmount()
+    vi.unstubAllGlobals()
+  }
+})
 
 describe('enqueueInstallPrompt', () => {
   it('takes a finished, uninstalled download', () => {
