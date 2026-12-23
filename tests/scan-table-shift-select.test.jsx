@@ -59,3 +59,18 @@ describe('ScanTable shift-click (#119)', () => {
     expect(fireEvent.mouseDown(input, { shiftKey: true })).toBe(true)
   })
 })
+
+it('restores a manually resized Database Match column after reopening the scanner (#155)', () => {
+  const first = mount()
+  const headers = [...first.container.querySelectorAll('thead th')]
+  const index = headers.findIndex(cell => cell.textContent.includes('Database Match'))
+  const handle = headers[index].querySelector('[role=separator]')
+  const width = parseInt(first.container.querySelectorAll('col')[index].style.width, 10)
+  fireEvent.mouseDown(handle, { clientX: 100 })
+  fireEvent.mouseMove(document, { clientX: 165 })
+  fireEvent.mouseUp(document)
+  first.unmount()
+  const second = mount()
+  expect(second.container.querySelectorAll('col')[index].style.width).toBe((width + 65) + 'px')
+  window.localStorage.removeItem('atlas.scanTable.widths')
+})
