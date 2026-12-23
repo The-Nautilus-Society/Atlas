@@ -21,6 +21,20 @@ const SCAN_TABLE_COLUMNS = [
 
 const DEFAULT_COLUMN_WIDTHS = Object.fromEntries(SCAN_TABLE_COLUMNS.map((column) => [column.key, column.width]))
 const MIN_COLUMN_WIDTHS = Object.fromEntries(SCAN_TABLE_COLUMNS.map((column) => [column.key, column.minWidth]))
+const WIDTHS_KEY = 'atlas.scanTable.widths'
+
+// Only explicit drag choices survive a scan. In particular, a calculated
+// Database Match width must stay free to adapt to the next set of results.
+function readManualWidths() {
+  const widths = {}
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(WIDTHS_KEY))
+    for (const { key, minWidth } of SCAN_TABLE_COLUMNS) {
+      if (Number.isFinite(saved?.[key]) && saved[key] >= minWidth) widths[key] = saved[key]
+    }
+  } catch { /* Storage unavailable or invalid. Keep the scanner usable. */ }
+  return widths
+}
 
 // In-row editable controls render with a transparent background (so the row
 // color shows through) and no border or vertical padding — the surrounding
@@ -98,9 +112,10 @@ export default function ScanTable({
   onToggleWishlist,
 }) {
   const selectAllRef = useRef(null)
-  const [columnWidths, setColumnWidths] = useState(DEFAULT_COLUMN_WIDTHS)
+  const [savedWidths] = useState(readManualWidths)
+  const [columnWidths, setColumnWidths] = useState(() => ({ ...DEFAULT_COLUMN_WIDTHS, ...savedWidths }))
   // Columns the user has dragged to resize — auto-sizing leaves these alone.
-  const manualResizeRef = useRef(new Set())
+  const manualResizeRef = useRef(savedWidths)
   const visibleColumns = useMemo(
     () => SCAN_TABLE_COLUMNS.filter((column) => {
       if (column.key === 'replaceVersion') return showReplaceVersion
@@ -136,7 +151,7 @@ export default function ScanTable({
   }, [sortedRows])
 
   useEffect(() => {
-    if (manualResizeRef.current.has('databaseMatch')) return
+    if (manualResizeRef.current.databaseMatch !== undefined) return
     setColumnWidths((prev) => (
       prev.databaseMatch === databaseMatchWidth ? prev : { ...prev, databaseMatch: databaseMatchWidth }
     ))
@@ -159,16 +174,20 @@ export default function ScanTable({
   const beginColumnResize = (event, columnKey) => {
     event.preventDefault()
     event.stopPropagation()
-    manualResizeRef.current.add(columnKey)
     const startX = event.clientX
     const startWidth = columnWidths[columnKey] || DEFAULT_COLUMN_WIDTHS[columnKey]
     const minWidth = MIN_COLUMN_WIDTHS[columnKey] || 80
 
     const handleMouseMove = (moveEvent) => {
       const nextWidth = Math.max(minWidth, startWidth + moveEvent.clientX - startX)
+      manualResizeRef.current = { ...manualResizeRef.current, [columnKey]: nextWidth }
       setColumnWidths((current) => ({ ...current, [columnKey]: nextWidth }))
     }
     const handleMouseUp = () => {
+      // Persist once per drag, never on every mouse move.
+      try {
+        window.localStorage.setItem(WIDTHS_KEY, JSON.stringify(manualResizeRef.current))
+      } catch { /* The current session can still use the resized columns. */ }
       document.removeEventListener('mousemove', handleMouseMove)
       document.removeEventListener('mouseup', handleMouseUp)
       document.body.style.cursor = ''
