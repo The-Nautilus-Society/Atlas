@@ -236,6 +236,10 @@ function registerDownloadsHandlers(ctx = {}) {
       const result = await plugin.probe(url, credentialStore.getCredentials(plugin.id));
       if (!result?.ok) return { ok: false, error: result?.error || "Could not read this folder" };
       if (result.choices) return { ok: true, choices: result.choices };
+      // Show a file share by its archive name so the user can confirm the build.
+      if (result.isFileShare) {
+        return { ok: true, choices: [{ name: result.fileName, size: result.fileSize, directUrl: result.directUrl }] };
+      }
       // Single file: hand the direct URL back so the modal queues it without
       // a second probe spending guest budget.
       return { ok: true, directUrl: result.directUrl, fileName: result.fileName, fileSize: result.fileSize };
