@@ -9,6 +9,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 ## Unreleased
 
 - **Browse (#231)** Installing a local game from Browse now fetches missing artwork in Download mode.
+- Resolve pixeldrain.net share links and flag HTML responses before installation.
 - Show Gofile direct-file shares in the update dialog.
 - Preserve search between Library and Browse (#196), let banner layouts control the install-state badge and its colors (#346), and apply compatible saved sort orders in Browse (#352).
 
