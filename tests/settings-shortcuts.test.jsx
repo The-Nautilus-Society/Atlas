@@ -124,7 +124,7 @@ describe('Shortcuts settings editor', () => {
     has(remove, 'persist(actionId)')
     const clear = bodyOf(src, 'const clear = (actionId) =>')
     has(clear, '[actionId]: []')
-    has(src, 'aria-label={`Remove ${value}`}')
+    has(src, 'aria-label={`Remove ${label}`}')
     has(src, 'remove(action.id, value)')
     has(src, 'aria-label={`Clear all shortcuts for ${action.label}`}')
     has(src, 'clear(action.id)')

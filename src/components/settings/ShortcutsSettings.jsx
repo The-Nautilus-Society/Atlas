@@ -201,6 +201,7 @@ const ShortcutsSettings = () => {
                       onKeyDown={isRecording ? undefined : startOnKey(action.id)}
                     >
                       {values.map((value, index) => {
+                        const label = ({ Mouse1: 'Middle click', Mouse3: 'Mouse Back', Mouse4: 'Mouse Forward' })[value] || value
                         const active = selected?.id === action.id && selected.index === index
                         return (
                           <span key={`${value}-${index}`} className="flex items-center gap-1">
@@ -211,12 +212,12 @@ const ShortcutsSettings = () => {
                               }}
                               className={`bg-button border border-border text-[11px] px-1.5 py-0.5 rounded cursor-pointer${active ? ' ring-1 ring-accent' : ''}`}
                             >
-                              {value}
+                              {label}
                             </kbd>
                             {active && (
                               <button
                                 type="button"
-                                aria-label={`Remove ${value}`}
+                                aria-label={`Remove ${label}`}
                                 onClick={(event) => { event.stopPropagation(); remove(action.id, value) }}
                                 className="w-4 h-4 flex items-center justify-center rounded bg-tertiary text-[11px] leading-none hover:bg-selected"
                               >

@@ -17,7 +17,7 @@ const NAMED_KEYS = new Set([
   'Space', 'Escape', 'Backspace', 'Tab', 'Enter', 'Delete', 'Insert',
   'Home', 'End', 'PageUp', 'PageDown',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'Mouse3', 'Mouse4',
+  'Mouse1', 'Mouse3', 'Mouse4',
   ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
 ])
 
@@ -83,7 +83,7 @@ export const DEFAULT_SHORTCUT_BINDINGS = {
   openViewCollections: ['Ctrl+4'],
   openViewWishlist: ['Ctrl+5'],
   openViewDownloads: ['Ctrl+D'],
-  navigateBack: ['Mouse3', 'Ctrl+ArrowLeft'],
+  navigateBack: ['Mouse1', 'Mouse3', 'Ctrl+ArrowLeft'],
   navigateForward: ['Mouse4', 'Ctrl+ArrowRight'],
   focusSearch: ['Ctrl+F'],
   toggleFilterSidebar: ['F'],
@@ -118,6 +118,7 @@ export function shouldClearFiltersOnKey(event, { selectedGame, libraryView, isTe
 
 export function comboFromMouseEvent(event) {
   if (!event) return null
+  if (event.button === 1) return 'Mouse1'
   if (event.button === 3) return 'Mouse3'
   if (event.button === 4) return 'Mouse4'
   return null
