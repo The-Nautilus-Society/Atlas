@@ -8,6 +8,7 @@
 // and which came from a source.
 
 import TagEditor from '../../tags/TagEditor.jsx'
+import { formatOverrideValue } from '../page/gameDetailUtils.js'
 
 const LEFT_FIELDS = [
   { name: 'title', label: 'Title' },
@@ -70,7 +71,7 @@ function CustomBadge({ label, onReset, base = false, resettable = true }) {
 function Field({ field, value, override, onChange, onReset }) {
   const { name, label, disabled } = field
   const isCustom = Boolean(override?.overridden)
-  const inherited = override?.inherited || ''
+  const inherited = formatOverrideValue(name, override?.inherited) || ''
 
   return (
     <div className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-2">
