@@ -90,3 +90,22 @@ test('#488 cancelling a missing 7-Zip prompt leaves the next import usable', asy
     fs.rmSync(dataDir, { recursive: true, force: true })
   }
 })
+
+// #230: punctuation in the upload name must not turn a build into a sequel.
+test.each([
+  ['dream-team-0-6-7-Public-windows.zip', 'dream team', '0.6.7'],
+  ['Pandoras_Box_v2-0.43-pc.zip', 'Pandoras Box', '0.43'],
+])('scanner and downloader agree on the version in %s (#230)', (name, title, version) => {
+  const { parseNameMetadata } = require('../electron/scanners/f95scanner')
+  const { versionFromFileName } = require('../electron/downloads/versionFromFile')
+  expect(parseNameMetadata(name)).toMatchObject({ title, version })
+  expect(versionFromFileName(name).version).toBe(version)
+})
+
+test('compact upload digits only agree with a matching catalog release (#230)', () => {
+  const { suggestVersion } = require('../electron/downloads/versionFromFile')
+  const name = 'adebtpaid-v0331-pc.zip'
+  expect(suggestVersion(name, 'Ch.1 v0.331')).toMatchObject({ mismatch: false, version: 'Ch.1 v0.331' })
+  expect(suggestVersion(name, 'Ch.1 v0.332')).toMatchObject({ mismatch: true, fileVersion: 'v0331' })
+  expect(suggestVersion('Game-2024-02-12.zip').version).toBe('')
+})
