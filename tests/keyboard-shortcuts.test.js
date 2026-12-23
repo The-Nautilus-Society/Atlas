@@ -86,7 +86,7 @@ describe('keyboardShortcuts action list', () => {
       openViewCollections: ['Ctrl+4'],
       openViewWishlist: ['Ctrl+5'],
       openViewDownloads: ['Ctrl+D'],
-      navigateBack: ['Mouse3', 'Ctrl+ArrowLeft'],
+      navigateBack: ['Mouse1', 'Mouse3', 'Ctrl+ArrowLeft'],
       navigateForward: ['Mouse4', 'Ctrl+ArrowRight'],
       focusSearch: ['Ctrl+F'],
       toggleFilterSidebar: ['F'],
@@ -160,12 +160,13 @@ describe('comboFromEvent', () => {
 
 describe('comboFromMouseEvent', () => {
   it('maps the back and forward mouse buttons to combos', () => {
+    expect(comboFromMouseEvent({ button: 1 })).toBe('Mouse1')
     expect(comboFromMouseEvent({ button: 3 })).toBe('Mouse3')
     expect(comboFromMouseEvent({ button: 4 })).toBe('Mouse4')
   })
 
   it('ignores other buttons and missing events', () => {
-    for (const event of [null, undefined, {}, { button: 0 }, { button: 1 }, { button: 2 }, { button: 5 }]) {
+    for (const event of [null, undefined, {}, { button: 0 }, { button: 2 }, { button: 5 }]) {
       expect(comboFromMouseEvent(event)).toBeNull()
     }
   })
@@ -244,7 +245,7 @@ describe('config encode and decode', () => {
     const bindings = readBindings(CONFIG(JSON.stringify({ focusSearch: ['Ctrl+F'] })))
     expect(bindings.focusSearch).toEqual(['Ctrl+F'])
     expect(bindings.openViewLibrary).toEqual(['Ctrl+1'])
-    expect(bindings.navigateBack).toEqual(['Mouse3', 'Ctrl+ArrowLeft'])
+    expect(bindings.navigateBack).toEqual(['Mouse1', 'Mouse3', 'Ctrl+ArrowLeft'])
     expect(bindings.navigateForward).toEqual(['Mouse4', 'Ctrl+ArrowRight'])
   })
 
@@ -285,7 +286,7 @@ describe('config encode and decode', () => {
       openViewCollections: ['Ctrl+4'],
       openViewWishlist: ['Ctrl+5'],
       openViewDownloads: ['Ctrl+D'],
-      navigateBack: ['Mouse3', 'Ctrl+ArrowLeft'],
+      navigateBack: ['Mouse1', 'Mouse3', 'Ctrl+ArrowLeft'],
       navigateForward: ['Mouse4', 'Ctrl+ArrowRight'],
       toggleFilterSidebar: ['F'],
       toggleGameList: ['G'],
