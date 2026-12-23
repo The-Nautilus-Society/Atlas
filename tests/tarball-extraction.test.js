@@ -1,5 +1,9 @@
 import { test, expect } from 'vitest'
 import fs from 'fs'
+import os from 'os'
+import { Worker } from 'worker_threads'
+import { execFileSync } from 'child_process'
+import { path7za } from '7zip-bin'
 import path from 'path'
 
 // These moved from ipc/importer.js to library/importRules.js. The source-text
@@ -81,4 +85,63 @@ test('unwrapping is bounded and only acts on a lone tar', () => {
   // The outer extraction already succeeded, so a failed unwrap must not fail
   // the whole import.
   expect(body).toContain('console.warn')
+})
+
+// #413: an unattended child used to wait on stdin forever, locking the file.
+// Use real encrypted files and prove the lock is gone before the UI asks again.
+test.each(['zip', '7z'])('encrypted %s releases the archive and accepts a retry (#413)', async (ext) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-413-'))
+  const archivePath = path.join(root, 'game.' + ext)
+  const sevenZipBin = path.join(root, path.basename(path7za))
+  const password = 'test 413!'
+  // A bounded wait turns a missing worker response into a regression failure.
+  async function attempt(name, secret) {
+    const extractPath = path.join(root, name)
+    const worker = new Worker(path.join(__dirname, '../workers/extractWorker.js'), {
+      workerData: { archivePath, extractPath, sevenZipBin, password: secret },
+    })
+    let timer
+    try {
+      return await new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+          worker.postMessage('cancel')
+          reject(new Error('Extraction hung waiting for password input'))
+        }, 3000)
+        worker.on('error', reject)
+        worker.on('message', msg => {
+          if (msg.type === 'done') resolve(msg)
+        })
+      })
+    } finally {
+      clearTimeout(timer)
+      await worker.terminate()
+    }
+  }
+  try {
+    fs.copyFileSync(path7za, sevenZipBin)
+    fs.chmodSync(sevenZipBin, 0o755)
+    fs.writeFileSync(path.join(root, 'sample.txt'), 'contents')
+    execFileSync(sevenZipBin, ['a', archivePath, '-p' + password, 'sample.txt'], { cwd: root })
+    for (const secret of [undefined, 'incorrect']) {
+      const message = await attempt(secret || 'initial', secret)
+      expect(message).toMatchObject({ success: false, passwordRequired: true })
+      expect(JSON.stringify(message)).not.toContain(secret || password)
+      fs.renameSync(archivePath, archivePath + '.check')
+      fs.renameSync(archivePath + '.check', archivePath)
+    }
+    expect(await attempt('retry', password)).toMatchObject({ success: true })
+    expect(fs.readFileSync(path.join(root, 'retry/sample.txt'), 'utf8')).toBe('contents')
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+}, 15000)
+
+test('archive password and retry use the owner theme in the isolated prompt', () => {
+  const dialog = src.split('async function askArchivePassword')[1].split('async function extractArchive')[0]
+  expect(dialog).toContain('getComputedStyle(document.documentElement)')
+  expect(dialog).toContain('style.setProperty')
+  for (const token of ['primary', 'text', 'button', 'accent', 'accent-hover', 'border']) {
+    expect(dialog).toContain('var(--color-' + token + ',')
+  }
+  expect(dialog).toContain('sandbox: true')
 })

@@ -1,4 +1,5 @@
 const fs = require("fs");
+const { normalizeUploadName } = require("../downloads/versionFromFile");
 const path = require("path");
 const {
   searchAtlas,
@@ -150,7 +151,7 @@ function parseNameMetadata(rawName) {
     .replace(/\.(zip|rar|7z)$/i, "")
     .replace(/\[(.*?)\]/g, "$1")
     .trim();
-  const normalized = stripReleaseSuffixes(withoutExt);
+  const normalized = normalizeUploadName(stripReleaseSuffixes(withoutExt));
   // A sequel number or year belongs to the title when a stronger version follows.
   const patterns = [
     /^(.*?)[-_\s]+v(\d+(?:\.\d+)*[a-z]*(?:[-_\s]*(?:part|p)\s*\d+)?)(?:[-_\s].*)?$/i,

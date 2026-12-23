@@ -34,3 +34,18 @@ test('GameDetailPage files a ticked import under the latest version', () => {
   expect(src).toMatch(/const version = String\(localUseLatestVersion && latestVersionString\s*\?\s*latestVersionString/)
   expect(src).toMatch(/disabled=\{localImportBusy \|\| catalogImportBusy \|\| \(importPanelMode === 'local' && localUseLatestVersion\)\}/)
 })
+
+// The detail view supplies a version before IPC, so fixing only the main
+// process would still file a dropped archive under the wrong version.
+test.each([
+  ['dream-team-0-6-7-Public-windows.zip', '0.6.7'],
+  ['Pandoras_Box_v2-0.43-pc.zip', '0.43'],
+  ['adebtpaid-v0331-pc.zip', 'Ch.1 v0.331'],
+  ['adebtpaid-v0330-pc.zip', 'v0330'],
+])('local and Browse installs agree on %s (#230)', async (name, expected) => {
+  const { inferImportVersion } = await import('../src/components/detail/GameDetailPage.jsx')
+  const { inferCatalogImportVersion } = require('../electron/library/importRules')
+  const game = { latestVersion: 'Ch.1 v0.331' }
+  expect(inferCatalogImportVersion(name, game)).toBe(expected)
+  expect(inferImportVersion(game, name)).toBe(expected)
+})
