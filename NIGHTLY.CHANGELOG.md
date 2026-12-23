@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Keep the next queued install prompt open when the previous install finishes.
+
+- Record download completion, install prompt waits and extraction stages in the application log.
+
 - Navigate back with middle click and record mouse shortcuts by name (#520).
 - **Imports (#230)** Recognize zero-major versions such as 0-6-7 and v2-0.43 in filenames. Match a compact build such as v0331 to a catalog label only when the digits agree.
 - **Browse (#231)** Installing a local game from Browse now fetches missing artwork in Download mode.

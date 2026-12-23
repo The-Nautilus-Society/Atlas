@@ -5,6 +5,7 @@ const { ipcMain, dialog, BrowserWindow, app } = require('electron')
 const { downloadImages, buildBannerBaseName } = require('../imageUtils')
 const { findNewRemoteUrls, sourceFromRemoteUrl } = require('../db/mediaSources')
 const path = require('path')
+const appLog = require('../appLog')
 const fs = require('fs')
 const fsp = require('fs').promises
 const cp = require('child_process')
@@ -402,7 +403,9 @@ async function extractArchive(archivePath, finalPath, sevenZipBin, session, prog
         progressWindow, useBundledRarExtractor, label, containmentRoot, password);
     } catch (err) {
       if (err.code !== "PASSWORD_REQUIRED") throw err;
+      if (session?.downloadId) appLog.write("download-install", { id: session.downloadId, stage: "awaiting-password" });
       password = await askArchivePassword(progressWindow, archivePath, Boolean(password), session);
+      if (session?.downloadId) appLog.write("download-install", { id: session.downloadId, stage: "extraction-retrying" });
     }
   }
 }
@@ -4834,11 +4837,13 @@ ipcMain.handle("downloads-install", async (event, { id, version, onComplete, kee
   // "install_failed" keeps file_path intact, so the archive stays on disk and
   // Install stays available.
   const fail = async (message, step = "install") => {
+    appLog.write("download-install", { id, stage: "install-failed", step });
     console.log("[downloads-install] failed", JSON.stringify({ downloadId: id, step, message }));
     await downloadManager.setItemState(id, "install_failed", { error: message });
     return { success: false, error: message, step };
   };
 
+  appLog.write("download-install", { id, stage: "install-requested", runningId: installInProgress });
   if (installInProgress !== null) {
     console.log("[downloads-install] refused, already installing", JSON.stringify({
       requested: id,
@@ -5076,12 +5081,13 @@ ipcMain.handle("downloads-install", async (event, { id, version, onComplete, kee
     });
     if (!resolvedSevenZip?.path) return fail("7-Zip is required to install this download.", "no-7zip");
 
+    appLog.write("download-install", { id, stage: "extraction-started" });
     const extraction = await extractArchiveWithFallback({
       archivePath: item.filePath,
       finalPath: targetBase,
       containmentRoot: targetLibrary || path.dirname(path.resolve(targetBase)),
       sevenZipBin: resolvedSevenZip.path,
-      session: { canceled: false, cancelRequested: false },
+      session: { canceled: false, cancelRequested: false, downloadId: id },
       progressWindow: ownerWindow,
       useBundledRarExtractor:
         isRarArchivePath(item.filePath) && resolvedSevenZip.source === "bundled",
@@ -5091,6 +5097,7 @@ ipcMain.handle("downloads-install", async (event, { id, version, onComplete, kee
       notify: (text) => notify(text, 40),
       label: record.title || item.title || "",
     });
+    appLog.write("download-install", { id, stage: "extraction-finished" });
     let gamePath = extraction.finalPath || targetBase;
 
     // Archives routinely wrap everything in one folder. Flatten it, or every
@@ -5345,6 +5352,7 @@ ipcMain.handle("downloads-install", async (event, { id, version, onComplete, kee
     // Released on every path, including the early returns above — a lock left
     // set by a failed install would block every later one until a restart.
     installInProgress = null;
+    appLog.write("download-install", { id, stage: "install-lock-released" });
   }
 });
 

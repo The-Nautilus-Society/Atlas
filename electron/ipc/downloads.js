@@ -248,6 +248,17 @@ function registerDownloadsHandlers(ctx = {}) {
     }
   });
 
+  // Renderer-only prompt gates explain why a verified archive can sit idle.
+  // Only fixed stage names and queue IDs belong in the persistent support log.
+  ipcMain.handle("downloads-trace-prompt", (_event, { id, stage } = {}) => {
+    if (Number.isSafeInteger(id) && [
+      "prompt-queued", "manual-install-required", "prompt-config-unavailable",
+      "app-modal", "another-install", "install-dialog", "opening-prompt",
+      "manual-request", "prompt-dequeued", "awaiting-folder", "awaiting-structure",
+      "awaiting-confirmation", "prompt-closed", "prompt-hidden",
+    ].includes(stage)) appLog.write("download-install", { id, stage });
+  });
+
   // Version suggestion for the install prompt. Lives here rather than in the
   // renderer because it reconciles the archive filename against the catalog's
   // version, and the parser and the record both sit on this side.

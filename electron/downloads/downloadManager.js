@@ -137,6 +137,7 @@ const publish = async (id) => {
 
 const setState = async (id, state, patch = {}) => {
   await downloadsDb.updateDownload(id, { state, ...patch });
+  appLog.write("download-install", { id, stage: state });
   // Completions go to the front of Completed; cancellations keep their queue place.
   if (state === "done") await downloadsDb.moveDownloadToFront(id);
   return publish(id);
@@ -449,6 +450,9 @@ const startTransfer = async (item) => {
     let lastReport = 0;
     response.on("data", (chunk) => {
       received += chunk.length;
+      if (totalBytes > 0 && received === totalBytes) {
+        appLog.write("download-install", { id: item.id, stage: "expected-bytes-received", received });
+      }
       const stamp = Date.now();
       if (stamp - lastReport >= PROGRESS_INTERVAL_MS) {
         lastReport = stamp;
@@ -488,6 +492,7 @@ const startTransfer = async (item) => {
     await (decryptStream
       ? pipeline(response, decryptStream, fileStream)
       : pipeline(response, fileStream));
+    appLog.write("download-install", { id: item.id, stage: "stream-finished", received });
 
     if (controller.canceled) {
       await fsp.rm(filePath, { force: true }).catch(() => {});

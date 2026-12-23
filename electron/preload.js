@@ -376,6 +376,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // External library imports (F95Checker etc). Reachable from Settings ->
   // Import; they open the normal importer window with a source id.
   // ── Download manager ──────────────────────────────────────────────────
+  downloadsTracePrompt: (payload) => ipcRenderer.invoke("downloads-trace-prompt", payload),
   downloadsList: (options) => ipcRenderer.invoke("downloads-list", options),
   downloadsEnqueue: (payload) => ipcRenderer.invoke("downloads-enqueue", payload),
   downloadsAction: (params) => ipcRenderer.invoke("downloads-action", params),
