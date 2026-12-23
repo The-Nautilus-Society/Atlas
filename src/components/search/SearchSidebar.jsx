@@ -262,6 +262,7 @@ const SearchSidebar = ({
 
     const filterToSave = {
       id: existing?.id,
+      sortMode: isCatalogMode ? "catalog" : "local",
       name,
       filters: normalizeFilterState({ ...selectedFilters, text: searchText }),
     };
