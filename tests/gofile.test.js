@@ -226,6 +226,17 @@ describe('probe', () => {
     expect(result.error).toMatch(/atlas/i)
   })
 
+  it('resolves a share whose listing is the file itself', async () => {
+    const file = { type: 'file', name: 'Game.rar', size: 2759073091, link: 'https://example.invalid/Game.rar' }
+    stubFetch([
+      ['/accounts', guestAccount()],
+      ['/contents/', json({ status: 'ok', data: file })],
+    ])
+    expect(await gofile.probe('https://gofile.io/d/AbCdEfGh')).toMatchObject({
+      ok: true, directUrl: file.link, fileName: file.name, fileSize: file.size,
+    })
+  })
+
   it('calls an empty folder empty or expired, not a failure', async () => {
     stubFetch([
       ['/accounts', guestAccount()],
