@@ -39,19 +39,24 @@ export function enqueueInstallPrompt(queue = [], item, prompted = new Set()) {
 // refuses a second concurrent install, so prompting for the next archive while
 // one is extracting produces a dialog whose only possible outcome is "another
 // install is already running".
-export function canPresentInstall({
+export function installPromptWaitReason({
   queue = [],
   blocked = false,
   installing = false,
   activeTarget = null,
   pendingPrompt = false,
 } = {}) {
-  if (queue.length === 0) return false
-  if (blocked) return false
-  if (installing) return false
-  if (activeTarget) return false
-  if (pendingPrompt) return false
-  return true
+  if (!queue.length) return 'empty'
+  if (blocked) return 'app-modal'
+  if (installing) return 'another-install'
+  if (activeTarget) return 'install-dialog'
+  if (pendingPrompt) return 'opening-prompt'
+  return null
+}
+
+// Keep the boolean query consistent with the reason reported in diagnostics.
+export function canPresentInstall(options) {
+  return installPromptWaitReason(options) === null
 }
 
 // Pop the head. Returns both halves so the caller does not have to remember to

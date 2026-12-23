@@ -4,11 +4,16 @@ import LibraryFolderModal from './LibraryFolderModal.jsx'
 import LibraryStructureModal from './LibraryStructureModal.jsx'
 import { getLibraryConfig } from '../../utils/librarySettings.js'
 import {
-  canPresentInstall,
+  installPromptWaitReason,
   dropInstallPrompt,
   enqueueInstallPrompt,
   takeNextInstall,
 } from './installPromptQueue.js'
+
+// Diagnostics must never hold up a prompt if the main window is closing.
+function tracePrompt(id, stage) {
+  window.electronAPI.downloadsTracePrompt?.({ id, stage })?.catch(() => {})
+}
 
 // ── Install flow host ────────────────────────────────────────────────────────
 //
@@ -59,6 +64,7 @@ const InstallFlowHost = forwardRef(function InstallFlowHost(
   // Without it the presentation effect fires again on the next event while the
   // config read is still in flight and starts a second flow for the next item.
   const openingRef = useRef(false)
+  const lastWait = useRef(null)
 
   // The version suggestion is derived in the main process, where the parser and
   // the catalog version both live; the modal only presents it.
@@ -72,6 +78,15 @@ const InstallFlowHost = forwardRef(function InstallFlowHost(
     setInstallTarget({ item, suggestion: suggestion?.ok ? suggestion : null })
     openingRef.current = false
   }, [])
+
+  // A prior install's completion can clear a newer prompt. Record its actual
+  // lifetime even when the user never clicked a button on that prompt.
+  useEffect(() => {
+    if (!installTarget) return undefined
+    const id = installTarget.item.id
+    tracePrompt(id, 'awaiting-confirmation')
+    return () => tracePrompt(id, 'prompt-hidden')
+  }, [installTarget])
 
   // Ordered, one question at a time. The folder comes first because it is the
   // only one that actually blocks - without it there is nowhere to unpack - and
@@ -90,11 +105,13 @@ const InstallFlowHost = forwardRef(function InstallFlowHost(
       const known = Object.keys(library).length > 0
 
       if (known && !String(library.gameFolder || '').trim()) {
+        tracePrompt(item.id, 'awaiting-folder')
         setFolderPrompt({ item, reason: 'preflight' })
         openingRef.current = false
         return
       }
       if (known && library.structurePrompted !== true) {
+        tracePrompt(item.id, 'awaiting-structure')
         setStructurePrompt({ item, gameFolder: String(library.gameFolder || '') })
         openingRef.current = false
         return
@@ -112,6 +129,7 @@ const InstallFlowHost = forwardRef(function InstallFlowHost(
   useImperativeHandle(ref, () => ({
     requestInstall: (item) => {
       if (!item?.id) return
+      tracePrompt(item.id, 'manual-request')
       promptedRef.current.add(item.id)
       setQueue((previous) => dropInstallPrompt(previous, item.id))
       openInstall(item)
@@ -154,10 +172,12 @@ const InstallFlowHost = forwardRef(function InstallFlowHost(
       getLibraryConfig()
         .then((library) => {
           const enabled = library?.autoInstallPrompt === true || library?.autoInstallPrompt === 'true'
+          tracePrompt(item.id, enabled ? 'prompt-queued' : 'manual-install-required')
           if (!enabled) return
           setQueue((previous) => enqueueInstallPrompt(previous, item, promptedRef.current))
         })
         .catch(() => {
+          tracePrompt(item.id, 'prompt-config-unavailable')
           // A failed config read means the setting is unknown, and the safe
           // reading of unknown is "do not put a dialog on the user's screen".
         })
@@ -176,17 +196,21 @@ const InstallFlowHost = forwardRef(function InstallFlowHost(
   // canPresentInstall, so a run ending or a dialog closing is what releases the
   // next one - there is no polling and nothing to keep in sync.
   useEffect(() => {
-    const presentable = canPresentInstall({
+    const reason = installPromptWaitReason({
       queue,
       blocked,
       installing: installingIds.size > 0,
       activeTarget: installTarget || folderPrompt || structurePrompt || installNotice,
       pendingPrompt: openingRef.current,
     })
-    if (!presentable) return
+    const wait = queue.length && reason ? `${queue[0].id}:${reason}` : null
+    if (wait && wait !== lastWait.current) tracePrompt(queue[0].id, reason)
+    lastWait.current = wait
+    if (reason) return
     const { item, rest } = takeNextInstall(queue)
     if (!item) return
     promptedRef.current.add(item.id)
+    tracePrompt(item.id, 'prompt-dequeued')
     setQueue(rest)
     openInstall(item)
   }, [queue, blocked, installingIds, installTarget, folderPrompt, structurePrompt, installNotice, openInstall])
@@ -217,10 +241,13 @@ const InstallFlowHost = forwardRef(function InstallFlowHost(
         item={installTarget?.item}
         suggestion={installTarget?.suggestion}
         open={Boolean(installTarget)}
-        onClose={() => setInstallTarget(null)}
-        onInstalled={(result) => {
-          const pending = installTarget?.item
+        onClose={() => {
+          if (installTarget) tracePrompt(installTarget.item.id, 'prompt-closed')
           setInstallTarget(null)
+        }}
+        onInstalled={(result) => {
+          // Confirm already closed this prompt. A later download may now own the dialog.
+          const pending = installTarget?.item
           onInstalled?.(result)
           // DownloadsPage used to call its own refresh() here, back when it
           // owned this dialog. A window event rather than a prop chain because
