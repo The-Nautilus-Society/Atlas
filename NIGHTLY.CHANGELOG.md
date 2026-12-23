@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Browse (#231)** Installing a local game from Browse now fetches missing artwork in Download mode.
+
 - **Linux (#523)** Set global Wine/Proton runner and managed-prefix defaults in Settings > Emulators, discover versions from chosen folders, and override them per title. Existing emulator mappings, native launches and previously created prefixes are retained.
 
 - **Library (#424)** Prevent new titles from reusing deleted game IDs or pre-existing artwork folders. Title removal and deletion offer an unchecked option to remove leftover artwork, while retaining folders still referenced by other titles.
