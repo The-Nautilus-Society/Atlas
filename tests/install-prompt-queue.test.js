@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   canPresentInstall,
+  installPromptWaitReason,
   dropInstallPrompt,
   enqueueInstallPrompt,
   takeNextInstall,
@@ -51,6 +52,17 @@ describe('enqueueInstallPrompt', () => {
 })
 
 describe('canPresentInstall', () => {
+  it('reports which gate is holding the head of a nonempty queue', () => {
+    const queue = [item(1)]
+    for (const [gate, reason] of Object.entries({
+      blocked: 'app-modal', installing: 'another-install',
+      activeTarget: 'install-dialog', pendingPrompt: 'opening-prompt',
+    })) {
+      expect(installPromptWaitReason({ queue, [gate]: true })).toBe(reason)
+    }
+    expect(installPromptWaitReason({ queue })).toBeNull()
+  })
+
   const base = { queue: [item(1)], blocked: false, installing: false, activeTarget: null, pendingPrompt: false }
 
   it('presents when nothing is in the way', () => {
