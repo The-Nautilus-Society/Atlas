@@ -9,6 +9,7 @@ const {
   sevenZipBin,
   useBundledRarExtractor,
   rarWasmPath,
+  password,
 } = workerData;
 
 let child = null;
@@ -76,6 +77,7 @@ async function extractRarInWorker() {
     filepath: archivePath,
     targetPath: extractPath,
     wasmBinary,
+    password,
   });
   const headers = [...extractor.getFileList().fileHeaders];
   const totalFiles = headers.filter((header) => !header.flags.directory).length;
@@ -140,7 +142,7 @@ function extractInWorker() {
     try {
       child = spawn(
         sevenZipBin,
-        ["x", archivePath, `-o${extractPath}`, "-y", "-bb0", "-bsp1"],
+        ["x", archivePath, `-o${extractPath}`, "-y", "-bb0", "-bsp1", "-sccUTF-8"],
         { windowsHide: true },
       );
     } catch (spawnErr) {
@@ -160,9 +162,22 @@ function extractInWorker() {
       return;
     }
 
+    // #413: 7-Zip prompts through stdin even with -y. Always finish the pipe
+    // so an unattended attempt cannot wait forever. Keep secrets out of argv.
+    // A non-encrypted file can close the pipe without ever reading it.
+    child.stdin.on("error", (err) => {
+      if (err.code !== "EPIPE" && err.code !== "EOF") child?.kill();
+    });
+    child.stdin.end((password ?? "") + "\n");
+
+    let passwordError = false;
     let output = "";
     const collect = (data) => {
       output += data.toString();
+      // Preserve the diagnostic even if a long list of files rolls it out.
+      if (/wrong password|enter password \(will not be echoed\)|cannot open encrypted archive/i.test(output)) {
+        passwordError = true;
+      }
       if (output.length > 12000) output = output.slice(-12000);
       parseSevenZipProgress(data);
     };
@@ -181,6 +196,12 @@ function extractInWorker() {
       child = null;
       if (canceled) {
         reject(createCanceledError());
+        return;
+      }
+
+      // Wait for close before asking, so Cancel leaves the archive unlocked.
+      if (code !== 0 && passwordError) {
+        reject(Object.assign(new Error("Archive password required"), { code: "PASSWORD_REQUIRED" }));
         return;
       }
 
@@ -234,6 +255,10 @@ extraction
       type: "done",
       success: false,
       canceled: err.code === "IMPORT_CANCELED",
+      passwordRequired: err.code === "PASSWORD_REQUIRED" ||
+        err.reason === "ERAR_MISSING_PASSWORD" || err.reason === "ERAR_BAD_PASSWORD" ||
+        // Encrypted RAR4 headers can report a CRC failure for an incorrect key.
+        (Boolean(password) && err.reason === "ERAR_BAD_DATA"),
       error: err.message,
     });
   });

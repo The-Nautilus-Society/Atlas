@@ -8,6 +8,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Imports (#413)** Password-protected archives now prompt for a password. Retry or cancel without leaving the archive locked.
 - **Scanner (#155)** Manually resized columns retain their widths when the scanner reopens.
 - Resolve pixeldrain.net share links and flag HTML responses before installation.
 - Show Gofile direct-file shares in the update dialog.

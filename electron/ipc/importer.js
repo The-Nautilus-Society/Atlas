@@ -304,7 +304,111 @@ async function unwrapNestedTarball(targetDir, sevenZipBin, session, depth = 0) {
   await unwrapNestedTarball(targetDir, sevenZipBin, session, depth + 1);
 }
 
-async function extractArchive(
+// Keep credentials inside a disposable sandbox. No preload, persistent form,
+// URL parameters or global IPC channel that another window could answer.
+async function askArchivePassword(owner, archivePath, retry, session) {
+  throwIfImportCanceled(session);
+  if (owner?.isDestroyed()) throw createImportCancelledError();
+  // A rejected attempt may have reported 99%. Clear that stale progress
+  // while awaiting input, including when the user leaves via Cancel.
+  owner?.webContents.send("import-progress", { text: "", progress: 0, total: 0, canCancel: false });
+  // The sandboxed prompt has no preload. Copy only presentation tokens
+  // from the active Atlas renderer, with defaults for headless imports.
+  const theme = await owner?.webContents.executeJavaScript(`(() => {
+    const style = getComputedStyle(document.documentElement)
+    const keys = ['primary', 'secondary', 'tertiary', 'border', 'text', 'button',
+      'button-hover', 'accent', 'accent-hover'].map(key => '--color-' + key)
+    keys.push('--radius-button-active')
+    return Object.fromEntries(keys.map(key => [key, style.getPropertyValue(key).trim()]))
+  })()`).catch(() => null);
+  throwIfImportCanceled(session);
+  if (owner?.isDestroyed()) throw createImportCancelledError();
+  const prompt = new BrowserWindow({
+    parent: owner || undefined, modal: Boolean(owner), show: false,
+    width: 448, height: 254, useContentSize: true, resizable: false,
+    title: "Atlas • Archive password", backgroundColor: theme?.["--color-secondary"] || "#242629",
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false },
+  });
+  prompt.removeMenu();
+  // A closed window, including cancellation from the parent, must settle
+  // the outstanding request even when the form has never been submitted.
+  const closed = new Promise(resolve => prompt.once("closed", () => resolve(null)));
+  if (session) session.passwordPrompt = prompt;
+  try {
+    const html = `<!doctype html><meta charset="utf-8">
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'">
+      <style>
+        body{margin:0;padding:20px 24px;background:var(--color-secondary,#242629);color:var(--color-text,#d2d2d2);font:14px system-ui;border-top:3px solid var(--color-accent,#2C8EA9)}
+        h1{font-size:19px;margin:0 0 6px} #file{opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        label{display:block;margin:18px 0 7px}
+        input,button{font:inherit;color:inherit;border-radius:var(--radius-button-active,4px);padding:9px}
+        input{width:100%;box-sizing:border-box;background:var(--color-primary,#19191c);border:1px solid var(--color-border,#51535A)}
+        :focus-visible{outline:2px solid var(--color-accent,#2C8EA9);outline-offset:1px}
+        footer{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+        button{border:0;background:var(--color-button,#313338);padding:9px 17px;cursor:pointer}
+        button:hover{background:var(--color-button-hover,#404249)}
+        button[type=submit]{background:var(--color-accent,#2C8EA9);color:white;font-weight:600}
+        button[type=submit]:hover{background:var(--color-accent-hover,#24748A)}
+      </style>
+      <h1>Archive password</h1><div id="file"></div>
+      <form autocomplete="off">
+        <label for="key">${retry ? "Could not unlock archive. Check the password and retry." : "Enter the password to extract this archive."}</label>
+        <input id="key" type="password" required autocomplete="off" autofocus>
+        <footer><button type="button">Cancel</button><button type="submit">${retry ? "Retry" : "Extract"}</button></footer>
+      </form>`;
+    await prompt.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+    const contents = prompt.webContents;
+    if (theme) {
+      await contents.executeJavaScript(`for (const [key, value] of Object.entries(${JSON.stringify(theme)})) {
+        if (value) document.documentElement.style.setProperty(key, value)
+      }`);
+    }
+    // Assign the untrusted filename as text, never as markup.
+    const answer = contents.executeJavaScript(`new Promise(resolve => {
+      const file = document.getElementById('file')
+      file.textContent = file.title = ${JSON.stringify(path.basename(archivePath))}
+      const key = document.getElementById('key')
+      document.querySelector('form').onsubmit = event => {
+        event.preventDefault()
+        resolve(key.value)
+      }
+      document.querySelector('button').onclick = () => resolve(null)
+      document.onkeydown = event => { if (event.key === 'Escape') resolve(null) }
+      key.focus()
+    })`);
+    prompt.show();
+    contents.focus();
+    const password = await Promise.race([answer, closed]);
+    if (!password) throw createImportCancelledError();
+    return password;
+  } catch (err) {
+    if (prompt.isDestroyed() || session?.cancelRequested) throw createImportCancelledError();
+    throw err;
+  } finally {
+    if (session?.passwordPrompt === prompt) session.passwordPrompt = null;
+    if (!prompt.isDestroyed()) prompt.destroy();
+  }
+}
+
+// Each attempt owns its staging directory. An unsuccessful attempt must
+// finish cleanup before the user can retry or walk away from the prompt.
+async function extractArchive(archivePath, finalPath, sevenZipBin, session, progressWindow,
+  useBundledRarExtractor, label, containmentRoot) {
+  let password;
+  for (;;) {
+    throwIfImportCanceled(session);
+    try {
+      return await extractArchiveAttempt(archivePath, finalPath, sevenZipBin, session,
+        progressWindow, useBundledRarExtractor, label, containmentRoot, password);
+    } catch (err) {
+      if (err.code !== "PASSWORD_REQUIRED") throw err;
+      password = await askArchivePassword(progressWindow, archivePath, Boolean(password), session);
+    }
+  }
+}
+
+// The worker must exit before a rejected password is surfaced to the caller.
+async function extractArchiveAttempt(
   archivePath,
   finalPath,
   sevenZipBin,
@@ -313,6 +417,7 @@ async function extractArchive(
   useBundledRarExtractor = false,
   label = "",
   containmentRoot = null,
+  password,
 ) {
   // Staging and failure cleanup both delete inside this tree, so it has to be
   // named explicitly rather than inferred from the path being removed.
@@ -335,6 +440,7 @@ async function extractArchive(
       workerData: {
         archivePath,
         extractPath: tempPath,
+        password,
         sevenZipBin,
         useBundledRarExtractor,
         rarWasmPath: useBundledRarExtractor
@@ -382,7 +488,8 @@ async function extractArchive(
         settle(async () => {
           if (!msg.success) {
             await removePathIfExists(tempPath, cleanupRoot);
-            if (msg.canceled) reject(createImportCancelledError());
+            if (msg.canceled || session?.cancelRequested) reject(createImportCancelledError());
+            else if (msg.passwordRequired) reject(Object.assign(new Error("Password required"), { code: "PASSWORD_REQUIRED" }));
             else reject(new Error(msg.error || "Extraction failed"));
             return;
           }
@@ -2673,6 +2780,7 @@ ipcMain.handle("cancel-import", async () => {
 
   ctx.activeImportSession.cancelRequested = true;
   ctx.activeImportSession.currentExtractionWorker?.postMessage("cancel");
+  ctx.activeImportSession.passwordPrompt?.destroy();
   mainWindow?.webContents.send("import-progress", {
     text: "Cancel requested. Cleaning up current import...",
     progress: ctx.activeImportSession.progress || 0,
@@ -5223,6 +5331,11 @@ ipcMain.handle("downloads-install", async (event, { id, version, onComplete, kee
       wishlistRemoved,
     };
   } catch (err) {
+    // A canceled password prompt leaves the verified download ready to install.
+    if (isImportCancelledError(err)) {
+      await downloadManager.setItemState(id, "ready", { error: "" });
+      return { success: false, canceled: true };
+    }
     console.error("downloads-install failed:", err);
     return fail(err.message || String(err), "unhandled");
   } finally {
