@@ -2358,6 +2358,9 @@ ipcMain.handle("import-catalog-entry", async (event, payload = {}) => {
       recordId,
     );
 
+    // A Browse drop bypasses downloads-install. Wait until the version and
+    // its mappings are durable before asking for missing art in Download mode.
+    startBackgroundMediaFill(recordId, "import-catalog-entry");
     notify(`Imported ${importGame.title}`, 100);
     const refreshedGame = await getGame(recordId, getAssetBasePath(), process.defaultApp, getMediaStorageMode()).catch(() => null);
     BrowserWindow.getAllWindows().forEach((win) => {
