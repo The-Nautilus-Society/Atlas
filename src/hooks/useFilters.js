@@ -414,6 +414,18 @@ export const browseEntryFilters = (current = {}, defaults = defaultFilters) =>
     ...(current?.text ? { text: current.text, type: current.type, searchFields: current.searchFields } : {}),
   })
 
+// Older presets stored both sort fields without identifying the active view.
+// Use the non-default Library sort as the origin hint for those presets.
+export function sortForSavedBrowseFilter(preset, currentSort) {
+  const filters = normalizeFilterState(preset.filters)
+  const fromLibrary = preset.sortMode === 'local' || (!preset.sortMode
+    && filters.sort !== defaultFilters.sort)
+  if (!fromLibrary) return filters.browseSort
+  const prefix = { name: 'title', creator: 'creator', lastUpdated: 'threadUpdated',
+    likes: 'likes', rating: 'rating', newRelease: 'newRelease' }[filters.sort]
+  return prefix ? prefix + (filters.sortDirection === 'asc' ? 'Asc' : 'Desc') : currentSort
+}
+
 const parseMetric = (value) => {
   if (typeof value === 'number') return value
   const normalized = String(value || '')
