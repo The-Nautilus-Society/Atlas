@@ -11,7 +11,7 @@ import ExternalLinksEditor from './ExternalLinksEditor.jsx'
 import { sanitizePercentText } from '../../utils/formatPercent.js'
 import { effectiveTitlePlaystate } from '../../utils/playstates.js'
 import { formatVersionDate } from '../../utils/formatVersionDate.js'
-import { formatReleaseDate } from './page/gameDetailUtils.js'
+import { formatOverrideValue, formatReleaseDate } from './page/gameDetailUtils.js'
 import { toMediaSrc } from '../../utils/mediaSrc.js'
 
 const DETAILS_TABS = ['Record', 'Versions', 'Media', 'Mappings']
@@ -865,7 +865,7 @@ const GameDetailWindow = () => {
     // Values are clipped because Description can hold a full synopsis, which
     // would otherwise push the dialog buttons off screen.
     const clip = (text, max = 160) => {
-      const value = String(text ?? '').replace(/\s+/g, ' ').trim()
+      const value = String(formatOverrideValue(formKey, text) ?? '').replace(/\s+/g, ' ').trim()
       return value.length > max ? `${value.slice(0, max).trimEnd()}…` : value
     }
     // Title/Engine/Developer are base games columns with no override row, so a

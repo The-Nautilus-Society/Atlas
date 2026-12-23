@@ -69,3 +69,12 @@ describe('Record tab form wiring', () => {
     expect(payload).not.toHaveProperty('original_name')
   })
 })
+
+it('shows a readable restore date without treating numeric titles as timestamps (#289)', () => {
+  const fields = ['release_date', 'title'].map(formKey => ({
+    formKey, overridden: true, inherited: '1704067200',
+  }))
+  render(<RecordTab formData={formData()} overrides={{ fields }} onChange={() => {}} />)
+  expect(screen.queryByText('2024-01-01')).not.toBeNull()
+  expect(screen.getAllByText('1704067200')).toHaveLength(1)
+})

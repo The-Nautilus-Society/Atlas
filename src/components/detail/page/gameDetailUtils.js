@@ -307,6 +307,11 @@ export const formatReleaseDate = (game = {}) => {
   return gog || null
 }
 
+// Overrides can hold either Unix seconds or date text. Keep their raw values
+// for saving and use the same display value in the preview and reset dialog.
+export const formatOverrideValue = (key, value) =>
+  key === 'release_date' ? formatReleaseDate({ release_date: value }) ?? value : value
+
 export const LAUNCH_STATE = { IDLE: 'idle', LAUNCHING: 'launching', RUNNING: 'running' }
 
 export const STEAM_GREEN  = 'var(--color-detail-play)'      // Play (idle)
