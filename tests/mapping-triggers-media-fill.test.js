@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import Module from 'module'
+import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -19,9 +20,13 @@ beforeAll(() => {
     if (request === 'electron') {
       return {
         ipcMain: { handle: (channel, fn) => ipcHandlers.set(channel, fn) },
-        BrowserWindow: { getAllWindows: () => [] },
+        BrowserWindow: { getAllWindows: () => [], fromWebContents: () => null },
         shell: {}, app: {}, dialog: {},
       }
+    }
+    // Only the post-install refresh needs a live library connection.
+    if (request === '../db/versions' && parent.filename.endsWith('importer.js')) {
+      return { getGame: async () => null }
     }
     return originalLoad.call(this, request, parent, isMain)
   }
@@ -64,4 +69,36 @@ describe('mapping saves start a media fill (#84)', () => {
     expect(handler.indexOf('startBackgroundMediaFill(recordId')).toBeGreaterThan(handler.indexOf('await addAtlasMapping('))
     expect(src).toContain('ctx.startBackgroundMediaFill = startBackgroundMediaFill')
   })
+})
+
+// Run the real Browse drop handler with a fresh title, without network or a user database.
+it.each(['download', 'stream'])('Browse install fills missing artwork only in download mode (%s, #231)', async mode => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-browse-'))
+  try {
+    const sourcePath = path.join(root, 'game.exe')
+    fs.writeFileSync(sourcePath, 'fixture')
+    const ctx = {
+      db: { get: (_sql, _params, cb) => cb(null, null) },
+      appConfig: { Library: { gameFolder: root } },
+      addGame: async () => 7, addAtlasMapping: vi.fn(),
+      upsertVersion: vi.fn(), getAssetBasePath: () => root,
+      getMediaStorageMode: () => mode, getMetadataSourceOrder: () => [],
+      GetAtlasIDbyRecord: vi.fn(async () => 42),
+      getRemoteBannerUrl: async () => null, getRemotePreviewUrls: async () => [],
+      getStoredPreviewUrls: async () => [], getStoredBannerUrls: async () => [],
+    }
+    require_('../electron/ipc/importer.js')(ctx)
+    const result = await ipcHandlers.get('import-catalog-entry')({}, {
+      catalog: { title: 'Sample', creator: 'Fixture', atlas_id: 42 }, sourcePath, version: '1.0',
+    })
+    expect(result.error).toBeUndefined()
+    expect(result.success).toBe(true)
+    expect(ctx.GetAtlasIDbyRecord).toHaveBeenCalledTimes(mode === 'download' ? 1 : 0)
+    if (mode === 'download') {
+      expect(ctx.GetAtlasIDbyRecord).toHaveBeenCalledWith(7)
+      expect(ctx.upsertVersion.mock.invocationCallOrder[0]).toBeLessThan(ctx.GetAtlasIDbyRecord.mock.invocationCallOrder[0])
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })

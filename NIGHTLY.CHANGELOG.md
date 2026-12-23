@@ -8,6 +8,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Browse (#231)** Installing a local game from Browse now fetches missing artwork in Download mode.
 - **Properties (#289)** Show readable release dates in the source preview and reset confirmation.
 - **Imports (#413)** Password-protected archives now prompt for a password. Retry or cancel without leaving the archive locked.
 - **Scanner (#155)** Manually resized columns retain their widths when the scanner reopens.
