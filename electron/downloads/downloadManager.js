@@ -408,6 +408,12 @@ const startTransfer = async (item) => {
       throw new Error(`Server responded ${status}`);
     }
 
+    if (/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(response.headers["content-type"] || "")) {
+      response.destroy();
+      await handleFailure(item.id, "fatal", "The host returned an HTML page instead of a download. Try another mirror.");
+      return;
+    }
+
     // A server that ignores Range replies 200 and restarts the body, so the
     // partial file has to be thrown away rather than appended to.
     const isResume = status === 206 && existingBytes > 0;
@@ -552,6 +558,19 @@ const finishFile = async (id, filePath, receivedBytes) => {
   if (!stat || stat.size === 0) {
     await setState(id, "failed", { error: "Downloaded file is missing or empty" });
     return;
+  }
+  // Share pages can also arrive as octet-stream. Inspect the assembled file
+  // so resumed downloads and watched-folder imports get the same check.
+  const file = await fsp.open(filePath, "r");
+  try {
+    const prefix = Buffer.alloc(1024);
+    const { bytesRead } = await file.read(prefix, 0, prefix.length, 0);
+    if (/^\s*(?:<!doctype\s+html\b|<html\b|<head\b)/i.test(prefix.toString("utf8", 0, bytesRead))) {
+      await setState(id, "failed", { error: "The host returned an HTML page instead of a download. Try another mirror." });
+      return;
+    }
+  } finally {
+    await file.close();
   }
   if (item.totalBytes > 0 && stat.size !== item.totalBytes) {
     await setState(id, "failed", {

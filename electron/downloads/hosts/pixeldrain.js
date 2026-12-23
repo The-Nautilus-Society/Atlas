@@ -65,12 +65,25 @@ const id = "pixeldrain";
 const label = "Pixeldrain";
 const supportsAnonymous = true;
 
+// Both public domains share the same file IDs and canonical API. Match the
+// hostname before parsing the path so unrelated links cannot select this host.
+function canonicalShareUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol)
+      || !/(^|\.)pixeldrain\.(com|net)$/i.test(parsed.hostname)) return '';
+    return BASE + parsed.pathname;
+  } catch {
+    return '';
+  }
+}
+
 function matches(url) {
-  return /(^|\/\/|\.)pixeldrain\.com\//i.test(String(url || ""));
+  return Boolean(canonicalShareUrl(url));
 }
 
 function fileIdFrom(url) {
-  const text = String(url || "");
+  const text = canonicalShareUrl(url);
   for (const pattern of FILE_PATTERNS) {
     const match = text.match(pattern);
     if (match) return match[1];
@@ -80,7 +93,7 @@ function fileIdFrom(url) {
 
 /** The filesystem path a /d/ link addresses, or null. */
 function filesystemPathFrom(url) {
-  const match = String(url || "").match(FILESYSTEM_PATTERN);
+  const match = canonicalShareUrl(url).match(FILESYSTEM_PATTERN);
   if (!match) return null;
   // Trailing slash removed so "/d/Bucket/" and "/d/Bucket" address one thing.
   const path = match[1].replace(/\/+$/, "").trim();
@@ -89,7 +102,7 @@ function filesystemPathFrom(url) {
 
 /** Which URL shape this is, for diagnostics and for honest error wording. */
 function shapeOf(url) {
-  const text = String(url || "");
+  const text = canonicalShareUrl(url);
   if (/pixeldrain\.com\/api\/file\//i.test(text)) return "api";
   if (/pixeldrain\.com\/u\//i.test(text)) return "u";
   if (/pixeldrain\.com\/d\//i.test(text)) return "d";
@@ -98,7 +111,7 @@ function shapeOf(url) {
 }
 
 function listIdFrom(url) {
-  const match = String(url || "").match(LIST_PATTERN);
+  const match = canonicalShareUrl(url).match(LIST_PATTERN);
   return match ? match[1] : null;
 }
 

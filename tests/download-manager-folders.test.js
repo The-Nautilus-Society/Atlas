@@ -109,4 +109,30 @@ describe('download manager folder guard', () => {
     const item = await waitForState(queued.id, 'failed')
     expect(item.error).toMatch(/2 files\. Pick one/i)
   })
+  it('routes a .net share page to the Pixeldrain archive API', async () => {
+    const hosts = require('../electron/downloads/hosts')
+    const url = 'https://pixeldrain.net/u/QA123456'
+    expect(hosts.pluginFor(url)?.id).toBe('pixeldrain')
+    globalThis.fetch = async () => json({ name: 'Game.rar', size: 12345 })
+    expect(await hosts.resolveDirectUrl(url)).toMatchObject({
+      ok: true, plugin: 'pixeldrain', directUrl: 'https://pixeldrain.com/api/file/QA123456?download',
+      fileName: 'Game.rar',
+    })
+  })
+
+  it.each(['application/octet-stream', 'text/html'])('rejects an HTML share page served as %s', async (contentType) => {
+    const server = require('node:http').createServer((_req, res) => {
+      res.setHeader('Content-Type', contentType)
+      res.end('  <!DOCTYPE html><title>Game.rar ~ pixeldrain</title>')
+    })
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const { id } = await manager.enqueue({ title: 'Game', url: 'http://127.0.0.1:' + server.address().port + '/Game.rar' })
+      const item = await waitForState(id, 'failed', 70)
+      expect(item.error).toMatch(/HTML/i)
+    } finally {
+      server.close()
+    }
+  })
+
 })
