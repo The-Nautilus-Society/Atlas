@@ -34,3 +34,8 @@ describe('entering Browse keeps the search (#196)', () => {
     expect(app).toMatch(/const browseFilters = browseEntryFilters\(catalogQueryFilters, loadViewDefault\('catalog'\)\)/)
   })
 })
+
+it('carries the Browse query into the Library defaults on return', () => {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'App.jsx'), 'utf8')
+  expect(app).toContain("browseEntryFilters(activeFilters, loadViewDefault('local'))")
+})

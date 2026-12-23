@@ -9,6 +9,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 ## Unreleased
 
 - Navigate back with middle click and record mouse shortcuts by name (#520).
+- Preserve search between Library and Browse (#196), let banner layouts control the install-state badge and its colors (#346), and apply compatible saved sort orders in Browse (#352).
 
 - **Linux (#523)** Set global Wine/Proton runner and managed-prefix defaults in Settings > Emulators, discover versions from chosen folders, and override them per title. Existing emulator mappings, native launches and previously created prefixes are retained.
 

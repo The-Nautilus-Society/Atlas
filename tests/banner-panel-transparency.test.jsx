@@ -24,3 +24,14 @@ describe('banner panels can be transparent (#261)', () => {
     expect(region?.className).toMatch(/bg-\[#1F2937\]/)
   })
 })
+
+it('uses independent uninstalled badge and text colors while preserving installed colors', () => {
+  const layout = { fields: [{ id: 'installedState', visible: true, badge: true, textColor: '#112233',
+    badgeColor: '#223344', uninstalledTextColor: '#445566', uninstalledBadgeColor: '#556677' }] }
+  const game = { record_id: 1, title: 'Example', hasInstalledVersion: true }
+  const { getByText, rerender } = render(<BannerLayoutRenderer game={game} layout={layout} />)
+  expect(getByText('Installed').style.color).toBe('rgb(17, 34, 51)')
+  rerender(<BannerLayoutRenderer game={{...game, hasInstalledVersion: false}} layout={layout} />)
+  expect(getByText('Uninstalled').style.color).toBe('rgb(68, 85, 102)')
+  expect(getByText('Uninstalled').style.backgroundColor).toBe('rgb(85, 102, 119)')
+})
