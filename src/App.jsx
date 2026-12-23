@@ -2388,12 +2388,15 @@ const App = () => {
       if (!combo) return
       const actionId = shortcutIndex[combo]
       if (!actionId) return
+      // Interactive controls own middle-click (including opening release notes).
+      if (event.defaultPrevented || (actionId === 'navigateBack' && viewHistory.index <= 0)) return
+      if (event.button === 1 && event.target?.closest?.('a, button, input, textarea, select, [role="button"], [contenteditable="true"]')) return
       event.preventDefault()
       runShortcut(actionId)
     }
     window.addEventListener('mousedown', handleShortcutMouseDown, true)
     return () => window.removeEventListener('mousedown', handleShortcutMouseDown, true)
-  }, [shortcutIndex, runShortcut])
+  }, [shortcutIndex, runShortcut, viewHistory.index])
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
