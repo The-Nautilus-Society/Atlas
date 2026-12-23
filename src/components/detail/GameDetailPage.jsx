@@ -88,10 +88,21 @@ const getDetailTags = (game = {}) => {
   })
 }
 
-const inferImportVersion = (game = {}, sourcePath = '') => {
+// The renderer pre-fills the field before IPC. Keep its upload handling in
+// step with inferCatalogImportVersion, including older compact build numbers.
+export const inferImportVersion = (game = {}, sourcePath = '') => {
   const name = String(sourcePath || '').split(/[\\/]/).pop() || ''
   const parent = String(sourcePath || '').split(/[\\/]/).slice(-2, -1)[0] || ''
-  const candidates = [name.replace(/\.[^.]+$/, ''), parent, game.latestVersion, game.latest_version, game.version]
+  const upload = name.replace(/\.[^.]+$/, '')
+    .replace(/(^|[-_ ])v\d+-(?=0\.\d+)/i, ' ')
+    .replace(/(?:^|[-_ ])(v?0)-(\d+)-(\d+)(?=$|[-_ ](?:public|pc|win(?:dows)?|linux|mac|android|demo|patreon)\b)/i, ' $1.$2.$3')
+  const compact = upload.match(/(?:^|[-_ ])v(0\d{2,})(?=$|[-_ ])/i)
+  if (compact) {
+    const catalog = String(game.latestVersion || game.latest_version || game.version || '').trim()
+    const dotted = catalog.match(/\bv?(0\.\d+(?:\.\d+)*)$/i)
+    return dotted && dotted[1].replace(/\./g, '') === compact[1] ? catalog : 'v' + compact[1]
+  }
+  const candidates = [upload, parent, game.latestVersion, game.latest_version, game.version]
   const patterns = [
     /\bv(?:ersion)?[\s._-]*([0-9]+(?:[._-][0-9a-z]+){0,4})\b/i,
     /\b((?:ch|chapter)[\s._-]*[0-9]+[a-z]?)\b/i,

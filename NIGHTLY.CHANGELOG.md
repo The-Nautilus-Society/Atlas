@@ -8,6 +8,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Imports (#230)** Recognize zero-major versions such as 0-6-7 and v2-0.43 in filenames. Match a compact build such as v0331 to a catalog label only when the digits agree.
 - **Browse (#231)** Installing a local game from Browse now fetches missing artwork in Download mode.
 - **Properties (#289)** Show readable release dates in the source preview and reset confirmation.
 - **Imports (#413)** Password-protected archives now prompt for a password. Retry or cancel without leaving the archive locked.

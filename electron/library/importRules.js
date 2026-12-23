@@ -17,6 +17,7 @@
 // that behaviour down so a later tidy-up cannot quietly alter it.
 
 const path = require("path");
+const { normalizeUploadName, compactVersionMatch } = require("../downloads/versionFromFile");
 // getLewdCornerIdFromGame falls back to parsing an id out of a thread url.
 // This dependency was missed on the first extraction pass and surfaced as a
 // ReferenceError the moment a test called the function - which is what the
@@ -181,6 +182,10 @@ const inferCatalogImportVersion = (sourcePath, catalog = {}) => {
     catalog.latest_version,
     catalog.version,
   ];
+  // Inspect upload punctuation only on the filename, never on catalog labels.
+  candidates[0] = normalizeUploadName(candidates[0]);
+  const compact = compactVersionMatch(candidates[0], String(catalog.latestVersion || catalog.latest_version || catalog.version || "").trim());
+  if (compact) return compact;
   const patterns = [
     /\bv(?:ersion)?[\s._-]*([0-9]+(?:[._-][0-9a-z]+){0,4})\b/i,
     /\b((?:ch|chapter)[\s._-]*[0-9]+[a-z]?)\b/i,
