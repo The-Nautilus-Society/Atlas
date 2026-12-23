@@ -222,6 +222,9 @@ const BannerField = ({ field, game, index, inPanel = false, onOpenUpdate = null 
     )
   }
 
+  const uninstalled = field.id === 'installedState' && game.hasInstalledVersion === false
+  const textColor = (uninstalled && field.uninstalledTextColor) || field.textColor
+  const badgeColor = (uninstalled && field.uninstalledBadgeColor) || field.badgeColor
   const resolved = resolveBannerField(field.id, game)
   if (!fieldPassesConditions(field, game)) return null
   if (!resolved.visible) return null
@@ -248,7 +251,7 @@ const BannerField = ({ field, game, index, inPanel = false, onOpenUpdate = null 
     ...(field.bold ? { fontWeight: 700 } : {}),
     ...(field.italic ? { fontStyle: 'italic' } : {}),
     ...(field.textShadow ? { textShadow: '0 1px 3px rgba(0,0,0,0.9)' } : {}),
-    ...(field.textColor ? { color: field.textColor } : {}),
+    ...(textColor ? { color: textColor } : {}),
     ...outlineStyle,
     ...(fieldBorder.width > 0
       ? { border: `${fieldBorder.width}px solid ${fieldBorder.color || '#000000'}`, borderRadius: 4, padding: '0 4px' }
@@ -309,12 +312,12 @@ const BannerField = ({ field, game, index, inPanel = false, onOpenUpdate = null 
     // the auto engine/status/etc. palette. When set we drop the variant class
     // so the inline backgroundColor wins (variant classes still supply text
     // color via the class, so we keep text white for contrast).
-    const badgeColorStyle = field.badgeColor ? { backgroundColor: field.badgeColor } : {}
+    const badgeColorStyle = badgeColor ? { backgroundColor: badgeColor } : {}
     if (Array.isArray(resolved.value)) {
       return resolved.value.map((badge, badgeIndex) => (
         <div
           key={`${field.id}-${index}-${badgeIndex}`}
-          className={`rounded-sm px-2 py-0.5 truncate max-w-[120px] ${field.badgeColor ? 'text-white' : badgeVariantClasses[badge.variant || resolved.variant || 'neutral']}`}
+          className={`rounded-sm px-2 py-0.5 truncate max-w-[120px] ${badgeColor ? 'text-white' : badgeVariantClasses[badge.variant || resolved.variant || 'neutral']}`}
           style={{ ...style, ...badgeColorStyle }}
         >
           {badge.label}
@@ -324,10 +327,10 @@ const BannerField = ({ field, game, index, inPanel = false, onOpenUpdate = null 
     return (
       <div
         key={`${field.id}-${index}`}
-        className={`rounded-sm px-2 py-0.5 truncate max-w-[180px] ${field.badgeColor ? 'text-white' : (badgeVariantClasses[resolved.variant || 'neutral'] || 'text-white')}`}
+        className={`rounded-sm px-2 py-0.5 truncate max-w-[180px] ${badgeColor ? 'text-white' : (badgeVariantClasses[resolved.variant || 'neutral'] || 'text-white')}`}
         style={{
           ...style,
-          ...(field.badgeColor ? {} : (resolved.variant ? {} : getBadgeStyle(field.id, resolved.value))),
+          ...(badgeColor ? {} : (resolved.variant ? {} : getBadgeStyle(field.id, resolved.value))),
           ...badgeColorStyle,
         }}
       >

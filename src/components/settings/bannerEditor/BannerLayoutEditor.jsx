@@ -278,6 +278,22 @@ function Inspector({
         </label>
       )}
 
+      {field.id === 'installedState' && [
+        ['uninstalledTextColor', 'Uninstalled text color'],
+        ...(field.badge ? [['uninstalledBadgeColor', 'Uninstalled badge color']] : []),
+      ].map(([key, label]) => (
+        <label key={key} className="block text-sm">
+          {label}
+          <div className="mt-1 flex items-center gap-2">
+            <input type="color" aria-label={label} value={field[key] || '#ffffff'}
+              onChange={(event) => onFieldChange(field.id, { [key]: event.target.value })}
+              className="h-8 w-9 rounded bg-transparent cursor-pointer" />
+            <button type="button" onClick={() => onFieldChange(field.id, { [key]: '' })}
+              className="h-8 px-2 rounded bg-button hover:bg-buttonHover text-xs">Use field default</button>
+          </div>
+        </label>
+      ))}
+
       {/* Text outline (stroke around the glyphs) */}
       <div className="grid grid-cols-2 gap-2 text-sm">
         <label className="block">

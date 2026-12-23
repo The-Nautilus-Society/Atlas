@@ -1,6 +1,5 @@
 import React from 'react'
 import useImageFallback from '../../hooks/useImageFallback.js'
-import { getGameTitle } from '../../utils/gameDisplay.js'
 import BannerLayoutRenderer from './bannerLayout/BannerLayoutRenderer.jsx'
 import { useBannerTemplate } from '../../theme/BannerTemplateProvider.jsx'
 
@@ -19,7 +18,6 @@ const GameBanner = ({ game, onSelect, onContextMenu, onOpenUpdate = null }) => {
     resolvedBannerUrl === game.banner_url
       ? game
       : { ...game, banner_url: resolvedBannerUrl }
-  const displayTitle = getGameTitle(resolvedGame)
 
   // The menu itself is built and rendered by App.jsx (see gameContextMenu.js), so
   // the grid and the library tree present exactly the same menu. This used to
@@ -30,30 +28,18 @@ const GameBanner = ({ game, onSelect, onContextMenu, onOpenUpdate = null }) => {
     onContextMenu?.(game, event)
   }
 
-  const isCatalogEntry = game.isCatalogEntry === true
-  const hasInstalledVersion = isCatalogEntry || game.hasInstalledVersion !== false
-  const renderedBanner =
-    selectedTemplate.type === 'legacy'
-      ? React.createElement(selectedTemplate.value, { game: resolvedGame, onSelect })
-      : (
-          <BannerLayoutRenderer
-            game={resolvedGame}
-            layout={selectedTemplate.value}
-            onSelect={onSelect}
-            onContextMenu={handleContextMenu}
-            onOpenUpdate={onOpenUpdate}
-          />
-        )
-
-  if (hasInstalledVersion) return renderedBanner
+  if (selectedTemplate.type === 'legacy') {
+    return React.createElement(selectedTemplate.value, { game: resolvedGame, onSelect })
+  }
 
   return (
-    <div className="relative" title="Uninstalled">
-      {renderedBanner}
-      <div className="absolute top-2 left-2 z-40 bg-primary border border-border text-text text-[10px] px-2 py-1 pointer-events-none">
-        Uninstalled
-      </div>
-    </div>
+    <BannerLayoutRenderer
+      game={resolvedGame}
+      layout={selectedTemplate.value}
+      onSelect={onSelect}
+      onContextMenu={handleContextMenu}
+      onOpenUpdate={onOpenUpdate}
+    />
   )
 }
 

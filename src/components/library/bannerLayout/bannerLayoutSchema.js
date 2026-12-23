@@ -264,6 +264,10 @@ export const normalizeBannerField = (field) => {
     // Optional user-set badge background color. When empty, badge fields fall
     // back to their built-in palette (engine/status auto colors, etc.).
     badgeColor: sanitizeColor(field.badgeColor) || '',
+    ...(field.id === 'installedState' ? {
+      uninstalledTextColor: sanitizeColor(field.uninstalledTextColor) || '',
+      uninstalledBadgeColor: sanitizeColor(field.uninstalledBadgeColor) || '',
+    } : {}),
     // Optional text outline (stroke around glyphs). width 0 = off.
     outline: {
       width: clampInt(field.outline?.width, 0, 8, 0),
@@ -367,6 +371,10 @@ export const normalizeBannerLayout = (layout, fallbackLayout = null) => {
       },
       textColor: sanitizeColor(field.textColor) || '',
       badgeColor: sanitizeColor(field.badgeColor) || '',
+      ...(field.id === 'installedState' ? {
+        uninstalledTextColor: sanitizeColor(field.uninstalledTextColor) || '',
+        uninstalledBadgeColor: sanitizeColor(field.uninstalledBadgeColor) || '',
+      } : {}),
       outline: {
         width: clampInt(field.outline?.width, 0, 8, 0),
         color: sanitizeColor(field.outline?.color) || '#000000',

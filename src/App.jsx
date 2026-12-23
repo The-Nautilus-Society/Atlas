@@ -40,7 +40,7 @@ import { useGames } from './hooks/useGames.js'
 import {
   defaultFilters, filterGamesWithState, normalizeFilterState, useFilters,
   setDefaultSearchFieldIds, resolveSearchFieldIds,
-  makeCatalogSearch, catalogParamsKey, browseEntryFilters,
+  makeCatalogSearch, catalogParamsKey, browseEntryFilters, sortForSavedBrowseFilter,
   loadViewDefault, rememberDefaultSort, saveViewDefault,
 } from './hooks/useFilters.js'
 import { DEFAULT_SEARCH_FIELD_IDS, normalizeSearchFieldIds } from './utils/searchFields.js'
@@ -792,10 +792,12 @@ const App = () => {
     setLibraryView('grid')
     if (activeSavedFilterId || libraryMode !== 'local' || activeFilters.collectionIds.length) {
       setActiveSavedFilterId('')
-      handleFilterChange(loadViewDefault('local'))
+      handleFilterChange(libraryMode === 'catalog'
+        ? browseEntryFilters(activeFilters, loadViewDefault('local'))
+        : loadViewDefault('local'))
     }
     goBackToLibrary()
-  }, [goBackToLibrary, activeSavedFilterId, libraryMode, activeFilters.collectionIds, handleFilterChange, recordNavigation])
+  }, [goBackToLibrary, activeSavedFilterId, libraryMode, activeFilters, handleFilterChange, recordNavigation])
 
 
   // ── Collection handlers ────────────────────────────────────────────────────
@@ -1458,6 +1460,9 @@ const App = () => {
     const nextFilters = filter.id === 'builtin-favorites' && libraryMode === 'local'
       ? loadViewDefault('favorites')
       : normalizeFilterState(filter.filters)
+    if (libraryMode === 'catalog' && !filter.builtIn) {
+      nextFilters.browseSort = sortForSavedBrowseFilter(filter, activeFilters.browseSort)
+    }
     pendingLibraryScrollTopRestoreRef.current = 0
     libraryScrollTopRef.current = 0
     setSelectedGame(null)
@@ -1466,7 +1471,7 @@ const App = () => {
       setLibraryMode('catalog')
     }
     handleFilterChange(nextFilters)
-  }, [handleFilterChange, libraryMode])
+  }, [handleFilterChange, libraryMode, activeFilters.browseSort])
 
   const deleteSavedFilter = useCallback(async (filter, action = 'request') => {
     if (!filter?.id || filter.builtIn) return

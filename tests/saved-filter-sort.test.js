@@ -190,3 +190,13 @@ test('the union sort alias map redirects the retired Browse keys', () => {
   const redirectedKeys = ['name', 'nameAsc', 'nameDesc', 'newest', 'oldest', 'releaseDateDesc', 'releaseDateAsc']
   expect(aliasKeys.sort()).toEqual(redirectedKeys.sort())
 })
+
+test('Library presets translate compatible sorts and preserve Browse order for unsupported sorts', async () => {
+  const { sortForSavedBrowseFilter } = await rendererVocabulary()
+  const preset = { sortMode: 'local', filters: { sort: 'playtime', sortDirection: 'desc', browseSort: 'newReleaseDesc' } }
+  expect(sortForSavedBrowseFilter(preset, 'likesDesc')).toBe('likesDesc')
+  expect(sortForSavedBrowseFilter({ ...preset, sortMode: undefined }, 'likesDesc')).toBe('likesDesc')
+  preset.filters.sort = 'lastUpdated'
+  expect(sortForSavedBrowseFilter(preset, 'likesDesc')).toBe('threadUpdatedDesc')
+  expect(sortForSavedBrowseFilter({ ...preset, sortMode: 'catalog' }, 'likesDesc')).toBe('newReleaseDesc')
+})

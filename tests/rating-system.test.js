@@ -197,3 +197,9 @@ test('RatingModal preserves unsaved draft ratings when background metadata updat
   // The draft rating set by the user (8) should NOT be reset back to the initial saved rating (2).
   expect(screen.getByRole('slider', { name: 'Story' }).value).toBe('8')
 })
+
+test('uninstalled cards respect layouts with the install-state field hidden', async () => {
+  const { default: GameBanner } = await import('../src/components/library/GameBanner.jsx')
+  render(React.createElement(GameBanner, { game: { title: 'Example', hasInstalledVersion: false } }))
+  expect(screen.queryByTitle('Uninstalled')).toBeNull()
+})
