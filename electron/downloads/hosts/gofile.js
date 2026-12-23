@@ -461,7 +461,9 @@ async function probe(url) {
     };
   }
 
-  const children = Object.values(body?.data?.children || {});
+  // A share can identify the file itself, with no folder or children.
+  const isFileShare = body?.data?.type === "file";
+  const children = isFileShare ? [body.data] : Object.values(body?.data?.children || {});
   const files = children.filter((child) => child?.type !== "folder" && child?.link);
   if (files.length === 0) {
     return {
@@ -491,6 +493,7 @@ async function probe(url) {
     ok: true,
     diagnostic,
     directUrl: String(file.link),
+    isFileShare,
     fileName: String(file.name || `gofile-${code}`),
     fileSize: Number(file.size) || 0,
     // Store checks the cookie, not the auth header. Without it: 401.
