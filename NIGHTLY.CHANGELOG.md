@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Import Steam seasons with a shared, unambiguous F95 thread under the existing title and keep the Steam app ID on each version (#224).
+
 - Keep the next queued install prompt open when the previous install finishes.
 
 - Record download completion, install prompt waits and extraction stages in the application log.

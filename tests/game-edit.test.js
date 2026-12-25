@@ -32,6 +32,29 @@ afterAll(async () => {
   try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
 })
 
+it('#224 groups a new Steam season by its unique F95 mapping even when the labels match', async () => {
+  const { getImportRecordStatus } = require('../electron/db/atlas')
+  const { addVersion } = require('../electron/db/versions')
+  const { addSteamMapping } = require('../electron/db/steam')
+  const recordId = await addGame({ title: 'Tune in to the Show', creator: 'QA', engine: 'Unknown' })
+  const mapThread = id => new Promise((resolve, reject) => {
+    dbIndex.db.run('INSERT INTO f95_zone_mappings (record_id, f95_id) VALUES (?, ?)',
+      [id, 108168], err => err ? reject(err) : resolve())
+  })
+  await mapThread(recordId)
+  await addSteamMapping(recordId, 111)
+  await addVersion({ version: '1.0', source: 'steam', sourceAppId: 111 }, recordId)
+  const season = { steamId: 3588140, f95Id: 108168, version: '1.0', title: 'Tune in to the Show Part 2' }
+  expect(await getImportRecordStatus(season)).toMatchObject({ status: 'steamVersion', recordId })
+
+  const other = await addGame({ title: 'Another local edition', creator: 'QA', engine: 'Unknown' })
+  await mapThread(other)
+  expect(await getImportRecordStatus(season)).toMatchObject({ status: 'new', recordId: null })
+  await addVersion({ version: 'Part 2', source: 'steam', sourceAppId: 3588140 }, recordId)
+  expect(await getImportRecordStatus({ ...season, version: 'Part 2' }))
+    .toMatchObject({ status: 'alreadyImported', recordId })
+})
+
 describe('editing a game', () => {
   it('persists base field edits (title/creator/engine/description)', async () => {
     const recordId = await addGame({ title: 'Original', creator: 'DevA', engine: 'Unity' })
