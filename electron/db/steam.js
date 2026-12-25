@@ -125,7 +125,7 @@ const getSteamScreensUrlList = (steamId) => {
 // through a direct steam_mapping or because an Atlas/f95 record lists the appid
 // in its external_ids. Used to merge a scanned Steam install into the existing
 // title as another version instead of creating a duplicate.
-const findRecordBySteamId = (steamId) => {
+const findRecordBySteamId = (steamId, f95Id = null) => {
   return new Promise((resolve, reject) => {
     if (!steamId) {
       resolve(null);
@@ -133,8 +133,9 @@ const findRecordBySteamId = (steamId) => {
     }
     const id = String(steamId);
     getDb().get(
-      `SELECT record_id FROM steam_mappings WHERE steam_id = ? LIMIT 1`,
-      [steamId],
+      `SELECT record_id FROM versions WHERE source = 'steam' AND source_app_id = ?
+       UNION ALL SELECT record_id FROM steam_mappings WHERE steam_id = ? LIMIT 1`,
+      [id, steamId],
       (err, row) => {
         if (err) {
           reject(err);
@@ -183,7 +184,17 @@ const findRecordBySteamId = (steamId) => {
               [steamId],
               (err3, row3) => {
                 if (err3) reject(err3);
-                else resolve(row3?.record_id || null);
+                else if (row3?.record_id || !f95Id) resolve(row3?.record_id || null);
+                else {
+                  // Seasons can share a thread before the catalog links their app IDs.
+                  // Multiple local editions on that thread make an automatic merge ambiguous.
+                  getDb().get(
+                    `SELECT MIN(record_id) AS record_id FROM f95_zone_mappings
+                     WHERE f95_id = ? HAVING COUNT(DISTINCT record_id) = 1`,
+                    [f95Id],
+                    (error, match) => error ? reject(error) : resolve(match?.record_id || null),
+                  );
+                }
               },
             );
           },

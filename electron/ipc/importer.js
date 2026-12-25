@@ -3921,7 +3921,7 @@ async function runGameImport(event, params, session) {
           (game.existingRecordId &&
           ["steamVersion", "repairPath"].includes(String(game.scanStatus || ""))
             ? game.existingRecordId
-            : null) || (await findRecordBySteamId(steamId));
+            : null) || (await findRecordBySteamId(steamId, game.f95Id || game.f95_id));
         if (steamMergeRecordId) recordId = steamMergeRecordId;
       }
 
@@ -3989,6 +3989,11 @@ async function runGameImport(event, params, session) {
         in_place: (steamImport || gogImport) ? 1 : game.in_place,
         inPlace: (steamImport || gogImport) ? true : game.inPlace || (!game.isArchive && !moveFoldersToLibrary),
         sourceType: steamImport ? "steam" : gogImport ? "gog" : game.sourceType,
+        ...(steamId ? {
+          source: "steam",
+          sourceAppId: steamId,
+          version: await uniqueSteamVersionLabel(recordId, game.version, steamId),
+        } : {}),
         steamId: steamId || game.steamId,
         gogId: gogId || game.gogId,
       };
