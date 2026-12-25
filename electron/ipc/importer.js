@@ -1585,6 +1585,26 @@ const applyImportMatchData = (game, match, { f95Id = "", lcId = "" } = {}) => ({
 
 // ── IPC Handlers ───────────────────────────────────────────────────
 
+// A Windows game EXE often depends on files beside it. Preserve that layout
+// while keeping the explicitly selected launcher, even if other EXEs exist.
+async function copyDroppedLaunchable(sourcePath, targetBase) {
+  const destFile = path.join(targetBase, path.basename(sourcePath));
+  await fsp.mkdir(path.dirname(targetBase), { recursive: true });
+  await fsp.mkdir(targetBase);
+  try {
+    if (path.extname(sourcePath).toLowerCase() === ".exe") {
+      await fsp.cp(path.dirname(sourcePath), targetBase, { recursive: true });
+    } else {
+      await fsp.copyFile(sourcePath, destFile);
+    }
+    return destFile;
+  } catch (err) {
+    // This invocation exclusively created targetBase, so a failed copy can be retried cleanly.
+    await fsp.rm(targetBase, { recursive: true, force: true });
+    throw err;
+  }
+}
+
 module.exports = function registerImporterHandlers(ctx) {
   handlerCtx = ctx;
   const {
@@ -2328,9 +2348,7 @@ ipcMain.handle("import-catalog-entry", async (event, payload = {}) => {
       execPath = relativeExec ? path.join(gamePath, relativeExec) : "";
     } else if (stat.isFile()) {
       notify(`Copying ${path.basename(sourcePath)}...`, 25);
-      await fsp.mkdir(targetBase, { recursive: true });
-      const destFile = path.join(targetBase, path.basename(sourcePath));
-      await fsp.copyFile(sourcePath, destFile);
+      const destFile = await copyDroppedLaunchable(sourcePath, targetBase);
       gamePath = targetBase;
       relativeExec = path.basename(destFile);
       execPath = destFile;
@@ -2597,9 +2615,7 @@ ipcMain.handle("import-local-game-version", async (event, payload = {}) => {
       relativeExec = execs[0] || "";
       execPath = relativeExec ? path.join(gamePath, relativeExec) : "";
     } else {
-      await fsp.mkdir(targetBase, { recursive: true });
-      const destFile = path.join(targetBase, path.basename(sourcePath));
-      await fsp.copyFile(sourcePath, destFile);
+      const destFile = await copyDroppedLaunchable(sourcePath, targetBase);
       gamePath = targetBase;
       relativeExec = path.basename(destFile);
       execPath = destFile;
