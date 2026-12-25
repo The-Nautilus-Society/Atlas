@@ -497,13 +497,13 @@ const getImportRecordStatus = (game) => {
   return new Promise((resolve, reject) => {
     const steamId = game.steamId || game.steam_id || null;
 
-    const resolveStatusForRecord = (recordId, missingVersionStatus, { steam = false } = {}) => {
+    const resolveStatusForRecord = (recordId, missingVersionStatus, { steam = false, legacySteamMapping = false } = {}) => {
       if (!recordId) {
         resolve({ status: "new", recordId: null, exactPath: false });
         return;
       }
       getDb().all(
-        `SELECT record_id, version, exec_path FROM versions WHERE record_id = ?`,
+        `SELECT record_id, version, exec_path, source, source_app_id FROM versions WHERE record_id = ?`,
         [recordId],
         (err, rows) => {
           if (err) {
@@ -512,9 +512,14 @@ const getImportRecordStatus = (game) => {
           }
           const matchingVersion = version
             ? (rows || []).find(
-                (row) =>
-                  normalizeImportVersion(row.version) ===
-                  normalizeImportVersion(version),
+                (row) => {
+                  const label = normalizeImportVersion(row.version);
+                  const requested = normalizeImportVersion(version);
+                  if (!steam) return label === requested;
+                  const sameApp = row.source === 'steam' && String(row.source_app_id) === String(steamId);
+                  if (sameApp) return label === requested || label === requested + ' (' + steamId + ')';
+                  return legacySteamMapping && !row.source_app_id && !row.source && label === requested;
+                },
               )
             : null;
           if (matchingVersion) {
@@ -576,10 +581,10 @@ const getImportRecordStatus = (game) => {
             return;
           }
           if (row?.record_id) {
-            resolveStatusForRecord(row.record_id, "steamVersion", { steam: true });
+            resolveStatusForRecord(row.record_id, "steamVersion", { steam: true, legacySteamMapping: true });
             return;
           }
-          findRecordBySteamId(sid)
+          findRecordBySteamId(sid, game.f95Id || game.f95_id)
             .then((recordId) => {
               resolveStatusForRecord(recordId, recordId ? "steamVersion" : "new", { steam: true });
             })
