@@ -1593,7 +1593,15 @@ async function copyDroppedLaunchable(sourcePath, targetBase) {
   await fsp.mkdir(targetBase);
   try {
     if (path.extname(sourcePath).toLowerCase() === ".exe") {
-      await fsp.cp(path.dirname(sourcePath), targetBase, { recursive: true });
+      const sourceDir = path.dirname(sourcePath);
+      const relativeTarget = path.relative(sourceDir, targetBase);
+      // When importing from the library itself, copying the output subtree
+      // would feed the installation back into its own input.
+      const outputBranch = relativeTarget.split(path.sep)[0];
+      for (const name of await fsp.readdir(sourceDir)) {
+        if (path.relative(path.join(sourceDir, name), path.join(sourceDir, outputBranch)) === "") continue;
+        await fsp.cp(path.join(sourceDir, name), path.join(targetBase, name), { recursive: true });
+      }
     } else {
       await fsp.copyFile(sourcePath, destFile);
     }
