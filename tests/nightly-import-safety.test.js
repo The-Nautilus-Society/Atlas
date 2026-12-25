@@ -62,6 +62,56 @@ test('#486 resume rejects outside paths and sibling folders with the same prefix
   await expect(assertDownloadPath('dl', 'dl-other/old.zip')).rejects.toThrow(/outside/i)
 })
 
+test.each(['import-catalog-entry', 'import-local-game-version'])(
+  '#305 %s installs sibling assets and keeps the selected EXE', async channel => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-exe-'))
+    const source = path.join(root, 'source')
+    const library = path.join(root, 'library')
+    const handlers = new Map()
+    const upsertVersion = vi.fn()
+    const importer = require.resolve('../electron/ipc/importer')
+    const cached = require.cache[importer]
+    const load = Module._load
+    try {
+      fs.mkdirSync(path.join(source, 'assets'), { recursive: true })
+      fs.mkdirSync(library)
+      fs.writeFileSync(path.join(source, 'assets', 'required.txt'), 'required')
+      fs.writeFileSync(path.join(source, 'Game.EXE'), 'game')
+      fs.writeFileSync(path.join(source, 'Config.exe'), 'config')
+      // Register the real handlers with an in-memory record and a temporary library.
+      delete require.cache[importer]
+      Module._load = function (request, ...args) {
+        if (request === 'electron') return {
+          ipcMain: { handle: (key, handler) => handlers.set(key, handler) },
+          BrowserWindow: { fromWebContents: () => null, getAllWindows: () => [] },
+          app: { getPath: () => root, getAppPath: () => root },
+        }
+        return load.call(this, request, ...args)
+      }
+      require(importer)({
+        dataDir: root, appConfig: { Library: { gameFolder: library } },
+        db: { get: (sql, params, done) => done(null, /FROM games/i.test(sql)
+          ? { record_id: 1, title: 'Game', creator: 'QA' } : null) },
+        addGame: () => 1, upsertVersion, getAssetBasePath: () => root, getMediaStorageMode: () => 'remote',
+      })
+      const result = await handlers.get(channel)({ sender: {} }, {
+        catalog: { title: 'Game', creator: 'QA' }, recordId: 1, version: '1',
+        sourcePath: path.join(source, 'Game.EXE'),
+      })
+      expect(result.success, result.error).toBe(true)
+      const { folder, execPath } = upsertVersion.mock.calls[0][0]
+      expect(execPath).toBe(path.join(folder, 'Game.EXE'))
+      expect(fs.readFileSync(execPath, 'utf8')).toBe('game')
+      expect(fs.readFileSync(path.join(folder, 'assets', 'required.txt'), 'utf8')).toBe('required')
+    } finally {
+      Module._load = load
+      delete require.cache[importer]
+      if (cached) require.cache[importer] = cached
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  },
+)
+
 test('#488 cancelling a missing 7-Zip prompt leaves the next import usable', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-import-'))
   const handlers = new Map()
