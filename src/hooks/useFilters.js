@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { getGameTitle, safeText } from '../utils/gameDisplay.js'
 import { normalizePlaystate } from '../utils/playstates.js'
 import { VERSION_SOURCE_VALUES, versionSourceBucket } from '../utils/versionSources.js'
@@ -410,7 +410,17 @@ export const saveViewDefault = (mode, filters, storage) => filters
   ? writeViewDefault(mode, { filters: normalizeFilterState(filters) }, storage)
   : writeViewDefault(mode, { sorting: defaultSorting(mode, loadViewDefault(mode, storage)) }, storage)
 
-// An explicit Browse default supplies the criteria, but a live search still
+// Keep unsaved grid criteria for this window. A null mode suspends recording
+// while a preset, collection or non-grid page owns the filter state.
+export function useViewFilterMemory(mode, filters) {
+  const byView = useRef(new Map())
+  useEffect(() => {
+    if (mode) byView.current.set(mode, filters)
+  }, [mode, filters])
+  return useCallback(view => byView.current.get(view) ?? loadViewDefault(view), [])
+}
+
+// The destination supplies the criteria, but a live search still
 // follows the user from the previous view (#196).
 export const browseEntryFilters = (current = {}, defaults = defaultFilters) =>
   normalizeFilterState({

@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Restore the last-used Library, Browse and Wishlist filters when switching views in the same window (#151).
+
 - Find Library titles with mixed version playstates under each matching filter (#245).
 
 - Prevent the same link from being added twice to the active download queue (#313).

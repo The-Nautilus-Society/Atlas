@@ -41,7 +41,7 @@ import {
   defaultFilters, filterGamesWithState, normalizeFilterState, useFilters,
   setDefaultSearchFieldIds, resolveSearchFieldIds,
   makeCatalogSearch, catalogParamsKey, browseEntryFilters, sortForSavedBrowseFilter,
-  loadViewDefault, rememberDefaultSort, saveViewDefault,
+  loadViewDefault, rememberDefaultSort, saveViewDefault, useViewFilterMemory,
 } from './hooks/useFilters.js'
 import { DEFAULT_SEARCH_FIELD_IDS, normalizeSearchFieldIds } from './utils/searchFields.js'
 import { resolveMetadataSearch, resolveSearchTarget } from './utils/metadataSearch.js'
@@ -353,6 +353,9 @@ const App = () => {
     filteredGames: localFilteredGames, installedGameCount, uninstalledGameCount,
   } = useFilters(games, includeUninstalledRef, fetchGames, setSelectedGame, { collectionIdsByRecord })
 
+  const rememberGrid = libraryView === 'grid' && !activeSavedFilterId && !activeFilters.collectionIds.length
+  const filtersForView = useViewFilterMemory(rememberGrid ? libraryMode : null, activeFilters)
+
   // View history is session-only: a reload restores the page and its filter
   // identity, not chips, scroll, sidebar style or theme.
   const [viewHistory, setViewHistory] = useState(() => loadHistory() ?? createHistory())
@@ -436,7 +439,8 @@ const App = () => {
       handleFilterChange(loadViewDefault('favorites'))
     } else if (['browse', 'wishlist', 'library', 'collections'].includes(snapshot.view)) {
       setActiveSavedFilterId(snapshot.savedFilterId || '')
-      const defaults = snapshot.savedFilterId ? {} : loadViewDefault(targetMode)
+      const restoreFilters = snapshot.collectionId ? loadViewDefault : filtersForView
+      const defaults = snapshot.savedFilterId ? {} : restoreFilters(targetMode)
       if (snapshot.view === 'library' || snapshot.view === 'collections') {
         handleFilterChange({
           ...defaults,
@@ -446,7 +450,7 @@ const App = () => {
         handleFilterChange(defaults)
       }
     }
-  }, [handleFilterChange, wishlistIdentityKeys])
+  }, [handleFilterChange, wishlistIdentityKeys, filtersForView])
 
   // Shared by the step-by-step Back (goBack) and the detail page's Back
   // (backToView), which differ only in how far back they land.
@@ -791,14 +795,14 @@ const App = () => {
     recordNavigation('library', null, { savedFilterId: '', collectionId: null })
     setLibraryMode('local')
     setLibraryView('grid')
-    if (activeSavedFilterId || libraryMode !== 'local' || activeFilters.collectionIds.length) {
+    if (activeSavedFilterId || libraryMode !== 'local' || libraryView !== 'grid' || activeFilters.collectionIds.length) {
       setActiveSavedFilterId('')
       handleFilterChange(libraryMode === 'catalog'
-        ? browseEntryFilters(activeFilters, loadViewDefault('local'))
-        : loadViewDefault('local'))
+        ? browseEntryFilters(activeFilters, filtersForView('local'))
+        : filtersForView('local'))
     }
     goBackToLibrary()
-  }, [goBackToLibrary, activeSavedFilterId, libraryMode, activeFilters, handleFilterChange, recordNavigation])
+  }, [goBackToLibrary, activeSavedFilterId, libraryMode, libraryView, filtersForView, activeFilters, handleFilterChange, recordNavigation])
 
 
   // ── Collection handlers ────────────────────────────────────────────────────
@@ -1268,10 +1272,12 @@ const App = () => {
     setSelectedGame(null)
 
     if (enteringFreshly) {
-      // Load Browse's own defaults, not the Library's temporary criteria.
+      // Restore Browse's criteria before dispatching its first query.
       setActiveSavedFilterId('')
       // The search text and fields are kept (#196); see browseEntryFilters.
-      const browseFilters = browseEntryFilters(catalogQueryFilters, loadViewDefault('catalog'))
+      const browseFilters = libraryMode === 'local'
+        ? browseEntryFilters(catalogQueryFilters, filtersForView('catalog'))
+        : filtersForView('catalog')
       // Built by the SAME helper the debounced reset effect uses. Hand-rolling
       // `{text, type}` here left out `fields`, so the pre-marked key never
       // matched the one the effect computed, the guard below never fired, and
@@ -1297,6 +1303,7 @@ const App = () => {
     browseAvailable,
     catalogQueryFilters,
     catalogSearch,
+    filtersForView,
     catalogTotal,
     fetchCatalogGames,
     handleFilterChange,
@@ -1325,11 +1332,11 @@ const App = () => {
     setSelectedGame(null)
     if (libraryMode !== 'wishlist') {
       setActiveSavedFilterId('')
-      handleFilterChange(loadViewDefault('wishlist'))
+      handleFilterChange(filtersForView('wishlist'))
     }
     Promise.all([fetchWishlistGames(), loadWishlistIdentities()])
       .catch((err) => console.error('Failed to open wishlist:', err))
-  }, [fetchWishlistGames, loadWishlistIdentities, recordNavigation, libraryMode, handleFilterChange])
+  }, [fetchWishlistGames, loadWishlistIdentities, recordNavigation, libraryMode, handleFilterChange, filtersForView])
 
   const openFavorites = useCallback(() => {
     recordNavigation('favorites', null, { savedFilterId: 'builtin-favorites', collectionId: null })
@@ -1387,7 +1394,7 @@ const App = () => {
   // span installed and uninstalled alike (see openCollection), and the fetch
   // key is pre-marked exactly like browseCatalog does so the debounced effect
   // below does not immediately refetch the same query.
-  // Future per-view filter memory must yield to this jump: it establishes the
+  // Per-view filter memory must yield to this jump: it establishes the
   // full filter state up front, so restoring remembered filters on the mode
   // switch would wipe the just-applied value.
   const handleMetadataSearch = useCallback((payload = {}) => {
