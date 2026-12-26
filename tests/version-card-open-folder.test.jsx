@@ -160,3 +160,18 @@ test('reopened Detail restores the saved version when the fresh game replaces th
     window.electronAPI = previous
   }
 })
+
+test.each(['999990001', 'https://f95zone.to/threads/999990001/'])('Detail Website opens manual F95 mapping %s without a catalog URL (#235)', async (mapping) => {
+  const previous = window.electronAPI
+  const openExternalUrl = vi.fn()
+  window.electronAPI = { getPreviews: async () => [], onGameUpdated: () => () => {}, openExternalUrl }
+  try {
+    const game = { ...GAME, siteUrl: null, manual_external_ids: JSON.stringify({ f95_id: mapping }) }
+    render(<GameDetailPage game={game} />)
+    await act(async () => {})
+    fireEvent.click(screen.getByTitle('Website'))
+    expect(openExternalUrl).toHaveBeenCalledWith('https://f95zone.to/threads/999990001/')
+  } finally {
+    window.electronAPI = previous
+  }
+})

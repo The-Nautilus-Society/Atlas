@@ -347,7 +347,7 @@ export default function ActionBar({
               </button>
             </>
           )}
-          {game.siteUrl && (
+          {onOpenWebsite && (
             <button onClick={onOpenWebsite} title="Website" style={iconBtn(false)} className="hover:bg-secondary hover:border-border">
               <i className="fas fa-external-link-alt" style={{ fontSize: 13 }}></i>
             </button>
