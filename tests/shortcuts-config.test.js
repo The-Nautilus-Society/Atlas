@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import Module from 'module'
 import { createRequire } from 'node:module'
-import fs from 'node:fs'
 
 const require_ = createRequire(import.meta.url)
 
@@ -12,6 +11,7 @@ let handlers
 let windows
 let sends
 let restoreLoad
+let writeConfigAtomic
 
 const installSettingsStub = () => {
   handlers = {}
@@ -30,13 +30,13 @@ const installSettingsStub = () => {
       fromWebContents: () => null,
     },
   }
-  // Keep writes off disk; everything else in fs stays real so transitive
-  // requires behave normally.
-  const fsStub = { ...fs, writeFileSync: vi.fn() }
+  // Stub the persistence boundary so failure tests never touch a real INI.
+  writeConfigAtomic = vi.fn()
   const originalLoad = Module._load
   Module._load = function patched(request, parent, isMain) {
     if (request === 'electron') return electronStub
-    if (request === 'fs') return fsStub
+    if (request === '../config/writeConfigAtomic') return { writeConfigAtomic }
+    if (request === '../utils/sevenZipDetect') return { detectSevenZipPath: async () => 'detected-7z' }
     return originalLoad.call(this, request, parent, isMain)
   }
   restoreLoad = () => { Module._load = originalLoad }
@@ -64,6 +64,28 @@ describe('save-settings shortcuts broadcast', () => {
     appConfig: { Shortcuts: { bindings } },
     dataDir: '/data',
     configPath: '/tmp/shortcuts.ini',
+  })
+
+  it.each([
+    ['save-settings', { Shortcuts: { bindings: 'rejected' } }],
+    ['set-nsfw-enabled', true],
+    ['detect-seven-zip', undefined],
+  ])('%s keeps a failed write out of live settings and the next save', async (channel, payload) => {
+    const ctx = { ...makeCtx('original'), nsfwConfigured: false }
+    const original = ctx.appConfig
+    require_(SETTINGS_PATH)(ctx)
+    writeConfigAtomic.mockImplementationOnce(() => { throw new Error('disk full') })
+
+    const result = await handlers[channel]({}, payload)
+    expect(result).toMatchObject({ success: false, error: 'disk full' })
+    expect(ctx.appConfig).toBe(original)
+    expect(ctx.nsfwConfigured).toBe(false)
+    expect(sends).toEqual([])
+
+    const unrelated = { Library: { downloadsFolder: 'other' } }
+    expect(await handlers['save-settings']({}, unrelated)).toEqual({ success: true })
+    expect(writeConfigAtomic).toHaveBeenLastCalledWith(ctx.configPath, { ...original, ...unrelated })
+    expect(ctx.appConfig).toEqual({ ...original, ...unrelated })
   })
 
   it('broadcasts the new bindings once to every window when they change', async () => {

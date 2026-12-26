@@ -16,6 +16,37 @@ const titles = (filters) => filterGamesWithState(games, normalizeFilterState(fil
 
 afterEach(cleanup)
 
+describe('Wishlist filters use the matching Library record and retain the saved entry', () => {
+  const linked = {
+    title: 'Same title', record_id: 'wishlist:1', localRecordId: 7,
+    isMetadataOnly: true, hasInstalledVersion: false, installedVersionCount: 0, isUpdateAvailable: false,
+  }
+  const remote = { ...linked, record_id: 'wishlist:2', localRecordId: null }
+  const gamesByRecordId = new Map([[7, {
+    record_id: 7, hasInstalledVersion: true, installedVersionCount: 3, isUpdateAvailable: true,
+    isFavorite: true, playstate: 'played', versions: [{ source: 'steam' }],
+    personalRatingOverall: 8, lastPlayed: Date.UTC(2026, 1, 15), lastInstalled: Date.UTC(2026, 1, 16),
+  }]])
+  it.each([
+    [{ installState: 'installed' }, linked],
+    [{ installState: 'uninstalled' }, remote],
+    [{ updateAvailable: true }, linked],
+    [{ excludeUpdateAvailable: true }, remote],
+    [{ multipleInstalledVersions: true, minInstalledVersions: 3 }, linked],
+    [{ favoritesOnly: true }, linked],
+    [{ excludeFavorites: true }, remote],
+    [{ playstates: ['played'] }, linked],
+    [{ versionSources: ['steam'] }, linked],
+    [{ excludedVersionSources: ['steam'] }, remote],
+    [{ personalRatingMin: 7 }, linked],
+    [{ dateField: 'lastPlayed', dateRange: 'custom', dateFrom: '2026-02-01' }, linked],
+    [{ dateField: 'lastInstalled', dateRange: 'custom', dateFrom: '2026-02-01' }, linked],
+  ])('applies %j without replacing the Wishlist identity', (filters, expected) => {
+    const result = filterGamesWithState([linked, remote], filters, { gamesByRecordId })
+    expect(result).toEqual([expected])
+  })
+})
+
 describe('installed-version count filter (#149)', () => {
   it('defaults to more than one installed version', () => {
     expect(titles({ multipleInstalledVersions: true })).toEqual(['Game 2', 'Game 3', 'Game 4'])

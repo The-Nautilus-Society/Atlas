@@ -71,6 +71,8 @@ export function useGames() {
   // Last-seen mode for the Library list, mirrored from activeFilters in App,
   // so every fetchGames() picks it up without threading it through call sites.
   const lastSeenRef = useRef(null)
+  // Library scope changes can overlap while main validates paths for a previous query.
+  const libraryLoadTokenRef = useRef(0)
   // Bumped on every reset; any page fetch already in flight from a
   // previous "generation" checks this and discards its result instead of
   // writing stale data into the current catalogGames array.
@@ -160,6 +162,7 @@ export function useGames() {
 
   const fetchGames = useCallback(
     (includeUninstalled = includeUninstalledRef.current, options = {}) => {
+      const token = ++libraryLoadTokenRef.current
       setGamesLoading(true)
       const lastSeen = lastSeenRef.current
       // Re-counted with the list so the panel compares one fetch's count against
@@ -168,6 +171,7 @@ export function useGames() {
       return window.electronAPI
         .getGames({ includeUninstalled, options: { ...options, lastSeen } })
         .then((allGames) => {
+          if (token !== libraryLoadTokenRef.current) return []
           const gamesArray = normalizeGamesForRenderer(allGames)
           console.log(
             `Fetched ${gamesArray.length} games; includeUninstalled=${includeUninstalled}`
@@ -176,13 +180,25 @@ export function useGames() {
           return gamesArray
         })
         .catch((error) => {
-          console.error('Failed to fetch games:', error)
+          if (token === libraryLoadTokenRef.current) console.error('Failed to fetch games:', error)
           return []
         })
-        .finally(() => setGamesLoading(false))
+        .finally(() => {
+          if (token === libraryLoadTokenRef.current) setGamesLoading(false)
+        })
     },
     [updateGamesState, refreshLibraryStats]
   )
+
+  // Repair changes install status. Re-read the current scope so an All or
+  // Uninstalled view keeps its missing titles after the startup pass.
+  useEffect(() => {
+    const unsubscribe = window.electronAPI.onLibraryExecPathsRepaired?.((summary) => {
+      console.log(`Stale executable repair updated ${summary?.repaired || 0} version(s); refreshing library`)
+      fetchGames(includeUninstalledRef.current, { skipPathValidation: true })
+    })
+    return () => { if (typeof unsubscribe === 'function') unsubscribe() }
+  }, [fetchGames])
 
   // Fetches a single page-aligned offset and writes it into catalogGames
   // at its absolute index position. No-ops if that offset is already

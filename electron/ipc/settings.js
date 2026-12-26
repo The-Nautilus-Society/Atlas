@@ -242,8 +242,10 @@ module.exports = function registerSettingsHandlers(ctx) {
             ? { ...(current[section] || {}), ...value }
             : value
       }
-      ctx.appConfig = nextSettings
+      // Publish only committed settings. A later partial save merges the live
+      // config and would otherwise persist a change the user saw fail.
       writeConfigAtomic(ctx.configPath, nextSettings)
+      ctx.appConfig = nextSettings
 
       // Theme changes need to apply live across every open window (main
       // library, settings, importer, game details) since each is its own
@@ -343,9 +345,9 @@ module.exports = function registerSettingsHandlers(ctx) {
         ...ctx.appConfig,
         NSFW: { ...(ctx.appConfig?.NSFW || {}), enabled: nextEnabled },
       }
+      writeConfigAtomic(ctx.configPath, nextSettings)
       ctx.appConfig = nextSettings
       ctx.nsfwConfigured = true
-      writeConfigAtomic(ctx.configPath, nextSettings)
       BrowserWindow.getAllWindows().forEach((win) => {
         if (!win.isDestroyed()) win.webContents.send('nsfw-changed', { enabled: nextEnabled })
       })
@@ -435,11 +437,12 @@ module.exports = function registerSettingsHandlers(ctx) {
       const detected = await detectSevenZipPath({ verify: true })
       if (!detected) return { success: false, path: '' }
       const current = ctx.appConfig || {}
-      ctx.appConfig = {
+      const nextSettings = {
         ...current,
         Library: { ...(current.Library || {}), sevenZipPath: detected },
       }
-      writeConfigAtomic(ctx.configPath, ctx.appConfig)
+      writeConfigAtomic(ctx.configPath, nextSettings)
+      ctx.appConfig = nextSettings
       return { success: true, path: detected }
     } catch (err) {
       console.error('detect-seven-zip error:', err)

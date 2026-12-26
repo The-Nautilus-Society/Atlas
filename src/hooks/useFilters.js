@@ -1059,13 +1059,14 @@ const getDateFieldValue = (game = {}, field) => {
   return null
 }
 
-const applyDateFilter = (games, activeFilters) => {
+const applyDateFilter = (games, activeFilters, localRow) => {
   const hasNewDateFilter = activeFilters.dateField !== 'none' && activeFilters.dateRange !== 'any'
   if (hasNewDateFilter) {
     const bounds = getDateRangeBounds(activeFilters.dateRange, activeFilters.dateFrom, activeFilters.dateTo)
     if (!bounds) return games
+    const localDate = ['lastInstalled', 'lastPlayed'].includes(activeFilters.dateField)
     return games.filter((game) => {
-      const dateValue = getDateFieldValue(game, activeFilters.dateField)
+      const dateValue = getDateFieldValue(localDate ? localRow(game) : game, activeFilters.dateField)
       if (dateValue === null) return false
       if (bounds.min !== null && dateValue < bounds.min) return false
       if (bounds.max !== null && dateValue > bounds.max) return false
@@ -1105,6 +1106,11 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
   const browseMode = options.browseMode === true
   let result = [...(Array.isArray(games) ? games : [])]
 
+  // Wishlist entries keep their own identity, artwork and date added. Only local
+  // criteria should read the linked Library row, when one exists.
+  const localRow = (game) => options.gamesByRecordId?.get(game.localRecordId) ?? game
+  const filterLocal = (matches) => result.filter((game) => matches(localRow(game)))
+
   if (activeFilters.text) {
     const { fields, query, urlSource } = parseSearchQuery(activeFilters.text, resolveSearchFieldIds(activeFilters))
     const terms = parseTextTerms(query)
@@ -1133,19 +1139,19 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
   }
 
   if (activeFilters.updateAvailable) {
-    result = result.filter((game) => game.isUpdateAvailable === true)
+    result = filterLocal((game) => game.isUpdateAvailable === true)
   }
 
   if (activeFilters.favoritesOnly) {
-    result = result.filter((game) => game.isFavorite === true || game.is_favorite === 1)
+    result = filterLocal((game) => game.isFavorite === true || game.is_favorite === 1)
   }
 
   if (activeFilters.excludeUpdateAvailable) {
-    result = result.filter((game) => game.isUpdateAvailable !== true)
+    result = filterLocal((game) => game.isUpdateAvailable !== true)
   }
 
   if (activeFilters.excludeFavorites) {
-    result = result.filter((game) => !(game.isFavorite === true || game.is_favorite === 1))
+    result = filterLocal((game) => !(game.isFavorite === true || game.is_favorite === 1))
   }
 
   // Collection membership. The lookup is passed in (options.collectionIdsByRecord,
@@ -1164,7 +1170,7 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
   }
 
   if (activeFilters.personalRatingStatus !== 'any') {
-    result = result.filter((game) => {
+    result = filterLocal((game) => {
       const rating = getPersonalRatingOverall(game)
       if (activeFilters.personalRatingStatus === 'unrated') return rating === null
       if (rating === null) return false
@@ -1189,9 +1195,9 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
   }
 
   if (activeFilters.installState === 'installed') {
-    result = result.filter((game) => game.hasInstalledVersion !== false)
+    result = filterLocal((game) => game.hasInstalledVersion !== false)
   } else if (activeFilters.installState === 'uninstalled') {
-    result = result.filter((game) => game.hasInstalledVersion === false)
+    result = filterLocal((game) => game.hasInstalledVersion === false)
   }
 
   if (activeFilters.category.length > 0) {
@@ -1217,7 +1223,7 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
 
   const { playstates, excludedPlaystates } = activeFilters
   if (playstates.length || excludedPlaystates.length) {
-    result = result.filter((game) => {
+    result = filterLocal((game) => {
       // Mixed versions have no single title badge, but each state is searchable.
       const titleState = normalizePlaystate(game.playstate) || normalizePlaystate(game.effectivePlaystate)
       const states = titleState ? [titleState] : (game.versions || []).map(v => normalizePlaystate(v?.playstate)).filter(Boolean)
@@ -1229,11 +1235,11 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
   // Any-version semantics both ways (#348): a title matches an include if one of
   // its versions came from that source, and an exclude drops it if any did.
   if (activeFilters.versionSources.length > 0) {
-    result = result.filter((game) =>
+    result = filterLocal((game) =>
       (game.versions || []).some((version) => activeFilters.versionSources.includes(versionSourceBucket(version.source))))
   }
   if (activeFilters.excludedVersionSources.length > 0) {
-    result = result.filter((game) =>
+    result = filterLocal((game) =>
       !(game.versions || []).some((version) => activeFilters.excludedVersionSources.includes(versionSourceBucket(version.source))))
   }
 
@@ -1261,7 +1267,7 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
     result = result.filter((game) => !hasAnyTag(getGameTagValues(game), activeFilters.excludedTags))
   }
 
-  result = applyDateFilter(result, activeFilters)
+  result = applyDateFilter(result, activeFilters, localRow)
 
   const sourceFilter = browseMode ? activeFilters.browseSource : activeFilters.source
   if (sourceFilter !== 'all') {
@@ -1281,13 +1287,7 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
   }
 
   if (activeFilters.multipleInstalledVersions) {
-    result = result.filter((game) => {
-      const installedCount =
-        game.installedVersionCount ??
-        game.versionCount ??
-        (game.versions || []).filter((version) => version.isInstalled !== false).length
-      return installedCount >= (activeFilters.minInstalledVersions || 2)
-    })
+    result = filterLocal((game) => getInstalledVersionCount(game) >= activeFilters.minInstalledVersions)
   }
 
   result.sort((a, b) => {

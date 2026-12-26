@@ -198,3 +198,21 @@ test('#549 Detail polls selected Steam versions and leaves a missing local insta
     window.electronAPI = previous
   }
 })
+
+test('Detail offers Play for the selected Galaxy-only version of a mixed title', async () => {
+  const previous = window.electronAPI
+  const launchGame = vi.fn()
+  window.electronAPI = { getPreviews: async () => [], onGameUpdated: () => () => {}, launchGame }
+  try {
+    const versions = [
+      version(),
+      version({ version_id: 12, version: 'GOG', source: 'gog', source_app_id: '602', exec_path: '' }),
+    ]
+    render(<GameDetailPage game={{ ...GAME, gog_id: 601, versions, selected_version_id: 12 }} />)
+    await act(async () => {})
+    await act(async () => { fireEvent.click(screen.getByText('PLAY')) })
+    expect(launchGame).toHaveBeenCalledExactlyOnceWith({ recordId: 1, version: 'GOG' })
+  } finally {
+    window.electronAPI = previous
+  }
+})

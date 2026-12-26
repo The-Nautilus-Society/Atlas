@@ -577,17 +577,8 @@ const App = () => {
   // loading relies on; re-filtering client-side would shift indices and
   // break that alignment, in addition to being redundant work).
   const wishlistFilteredGames = useMemo(
-    () =>
-      filterGamesWithState(wishlistWithState, {
-        ...activeFilters,
-        includeUninstalled: true,
-        installState: 'all',
-        updateAvailable: false,
-        excludeUpdateAvailable: false,
-        multipleInstalledVersions: false,
-        browseDateRange: 'any',
-      }),
-    [wishlistWithState, activeFilters],
+    () => filterGamesWithState(wishlistWithState, activeFilters, { gamesByRecordId }),
+    [wishlistWithState, activeFilters, gamesByRecordId],
   )
   const filteredGames =
     libraryMode === 'catalog'
@@ -603,7 +594,7 @@ const App = () => {
   // well before get-games, so the real total is usually known on first render.
   const expectedLibraryCount = libraryStats?.games || 0
   const libraryIsLoading =
-    libraryMode === 'wishlist' ? wishlistLoading : libraryMode === 'local' && gamesLoading
+    libraryMode === 'wishlist' ? wishlistLoading || gamesLoading : libraryMode === 'local' && gamesLoading
   // The fetch finished, returned nothing, and yet the database reports records.
   // Deliberately NOT folded into the spinner condition above: that would spin
   // forever on a failed fetch. This is a genuine anomaly, so it gets its own
@@ -2006,14 +1997,6 @@ const App = () => {
       }
     }
 
-    // The post-boot stale-exec repair changed exec_path on one or more versions,
-    // which flips their installed/missing state. Re-read rather than leave the
-    // grid showing badges that are now wrong.
-    const handleLibraryExecPathsRepaired = (summary) => {
-      console.log(`Stale executable repair updated ${summary?.repaired || 0} version(s); refreshing library`)
-      fetchGames(false, { skipPathValidation: true })
-    }
-
     const handleLibraryValidationProgress = (progress) => {
       if (progress?.error) { console.error('Library validation error:', progress.error); return }
       if (progress?.total) {
@@ -2138,8 +2121,6 @@ const App = () => {
     window.electronAPI.onGameUpdated(handleGameUpdated)
     window.electronAPI.onGameDeleted(handleGameDeleted)
     window.electronAPI.onLibraryValidationProgress?.(handleLibraryValidationProgress)
-    const removeExecRepairListener =
-      window.electronAPI.onLibraryExecPathsRepaired?.(handleLibraryExecPathsRepaired)
     window.electronAPI.onImportComplete(handleImportComplete)
     // The import wizard closes as soon as an import starts, so failures are
     // reported here rather than in a window that's already gone.
@@ -2215,7 +2196,6 @@ const App = () => {
       if (typeof removeMetadataListener === 'function') removeMetadataListener()
       if (typeof removeClickModeListener === 'function') removeClickModeListener()
       if (typeof removeNsfwListener === 'function') removeNsfwListener()
-      if (typeof removeExecRepairListener === 'function') removeExecRepairListener()
       if (typeof removeImportFailedListener === 'function') removeImportFailedListener()
       if (typeof removeCollectionCreateListener === 'function') removeCollectionCreateListener()
       if (typeof removeCollectionRenameListener === 'function') removeCollectionRenameListener()
@@ -2289,12 +2269,12 @@ const App = () => {
 
   // Main narrows the list, so a mode change has to refetch; lastSeenRef
   // keeps every other fetchGames() reading the same mode.
-  const libraryLastSeenFetchedRef = useRef(null)
   useEffect(() => {
-    const mode = activeFilters.lastSeen || null
+    if (libraryMode === 'catalog') return
+    // Wishlist needs linked records even when Library was showing only new titles.
+    const mode = libraryMode === 'local' ? activeFilters.lastSeen || null : null
+    if (mode === lastSeenRef.current) return
     lastSeenRef.current = mode
-    if (libraryMode !== 'local' || mode === libraryLastSeenFetchedRef.current) return
-    libraryLastSeenFetchedRef.current = mode
     fetchGames()
   }, [activeFilters.lastSeen, libraryMode, fetchGames, lastSeenRef])
 

@@ -465,6 +465,7 @@ const updateTableColumns = {
 const getImportRecordStatus = (game) => {
   const gamePath = String(game.folder || game.game_path || "").trim();
   const selectedValue = String(game.selectedValue || "").trim();
+  const gogId = game.gogId || game.gog_id || game.gog_appid;
   const selectedExecPath =
     gamePath && selectedValue ? path.join(gamePath, selectedValue) : "";
   const atlasId = game.atlasId || game.atlas_id || null;
@@ -479,6 +480,12 @@ const getImportRecordStatus = (game) => {
 
   const statusForVersionRow = (row, exactPath = false) => {
     const storedExecPath = String(row.exec_path || "");
+    // A Galaxy handoff intentionally has no file to repair. A newly detected
+    // executable, however, should still be offered as an upgrade.
+    if (exactPath && gogId && row.source === "gog" && String(row.source_app_id) === String(gogId)
+        && !storedExecPath && selectedValue === "gog") {
+      return { status: "alreadyImported", recordId: row.record_id, exactPath };
+    }
     const storedExecValid = storedExecPath && fs.existsSync(storedExecPath);
     const selectedExecValid = selectedExecPath && fs.existsSync(selectedExecPath);
     const selectedDiffers =
@@ -551,9 +558,14 @@ const getImportRecordStatus = (game) => {
     }
 
     if (gamePath) {
+      // Galaxy can install multiple products under a single directory. Match
+      // the product before considering a legacy row without a source tag.
+      const gogMatch = gogId
+        ? " AND (source IS NULL OR (source = 'gog' AND source_app_id = ?)) ORDER BY source IS NULL"
+        : "";
       getDb().get(
-        `SELECT record_id, exec_path FROM versions WHERE game_path = ? LIMIT 1`,
-        [gamePath],
+        `SELECT record_id, exec_path, source, source_app_id FROM versions WHERE game_path = ?${gogMatch} LIMIT 1`,
+        gogId ? [gamePath, String(gogId)] : [gamePath],
         (pathErr, pathRow) => {
           if (pathErr) {
             reject(pathErr);
