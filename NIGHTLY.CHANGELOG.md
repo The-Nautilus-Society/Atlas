@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Avoid listing downloaded screenshots twice when older preview rows lack their source URLs (#415).
+
 - Sort Wishlist titles by current likes, community ratings, and thread updates. Show sort options that apply to saved titles (#336).
 
 - Open the Library detail from Wishlist when a saved entry matches a local title (#336).

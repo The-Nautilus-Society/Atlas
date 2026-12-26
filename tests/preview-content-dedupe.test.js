@@ -488,3 +488,25 @@ it('supplies catalog likes, best community rating and thread dates for Wishlist 
   expect(Number(entry.rating)).toBe(4)
   expect(Number(entry.thread_updated)).toBe(1717784940)
 })
+
+it('shows legacy numbered downloads once in detail and Properties while retaining remote-only previews (#415)', async () => {
+  const { dataDir } = await openFreshDatabase()
+  await insertGame()
+  const base = 'https://attachments.f95zone.to/2023/07/'
+  await run('INSERT INTO f95_zone_data (f95_id, atlas_id, screens) VALUES (1, 1, ?)',
+    [['one.jpg', 'two.jpg', 'three.jpg'].map(name => base + name).join(',')])
+  const first = 'data/images/1/preview_f95_001_pr.webp'
+  const second = 'data/images/1/preview_f95_002_pr.webp'
+  await saveDownload(1, first, null, dataDir)
+  await saveDownload(1, second, null, dataDir)
+  const mode = { mode: 'download', sourceOrder: ['f95'] }
+  const urls = await getPreviews(1, dataDir, false, mode)
+  expect(urls).toHaveLength(3)
+  expect(urls[0]).toContain(first)
+  expect(urls[1]).toContain(second)
+  expect(urls[2]).toBe(base + 'three.jpg')
+  const items = await getPreviews(1, dataDir, false, mode, true)
+  expect(items.map(item => item.url)).toEqual(urls)
+  expect(items.map(item => item.identifier)).toEqual([first, second, base + 'three.jpg'])
+  expect(items.map(item => item.source)).toEqual(['f95', 'f95', 'f95'])
+})
