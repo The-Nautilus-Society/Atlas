@@ -13,6 +13,7 @@ const repair = require('../electron/db/repair')
 const { applySeasonMerge } = require('../electron/db/seasonMerge')
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-write-'))
 const handlers = new Map()
+const messages = []
 let media
 let db
 
@@ -24,10 +25,16 @@ beforeAll(async () => {
   db = index.db
   const load = Module._load
   Module._load = function (request, ...args) {
-    if (request === 'electron') return { ipcMain: { handle: (name, fn) => handlers.set(name, fn) } }
+    if (request === 'electron') return {
+      ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
+      BrowserWindow: { getAllWindows: () => [{
+        isDestroyed: () => false, webContents: { send: (...args) => messages.push(args) },
+      }] },
+    }
     return load.call(this, request, ...args)
   }
   try {
+    require('../electron/ipc/games').registerGamesHandlers({})
     media = require('../electron/ipc/media')
     media({ dataDir: root, getAssetBasePath: () => root, appConfig: {} })
   } finally { Module._load = load }
@@ -85,6 +92,28 @@ test.each([
     await Promise.all([holder, write()])
     expect(begins).toEqual([false])
   } finally { db.run = original }
+})
+
+test.each([
+  ['apply-season-merge', 100],
+  ['apply-all-season-merges', 200],
+])('%s keeps distinct and shared collections on the surviving title', async (channel, id) => {
+  const other = id + 1
+  const collections = require('../electron/db/collections')
+  await run(`INSERT INTO games (record_id,title,creator) VALUES (${id},'First','QA'),(${other},'Second','QA')`)
+  await run(`INSERT INTO atlas_mappings (record_id,atlas_id) VALUES (${id},${id}),(${other},${id})`)
+  await run(`INSERT INTO collections (id,name) VALUES (${id},'Shared ${id}'),(${other},'Only ${other}')`)
+  await run(`INSERT INTO collection_games (collection_id,record_id,added_at)
+             VALUES (${id},${id},1),(${id},${other},2),(${other},${other},3)`)
+  messages.length = 0
+  const result = await handlers.get(channel)(null, { atlasId: id, survivorRecordId: id })
+  expect(result.success).toBe(true)
+  expect((await collections.getCollectionsForGame(id)).sort()).toEqual([id, other])
+  expect(await collections.getCollectionsForGame(other)).toEqual([])
+  expect((await collections.getCollections()).filter(c => c.id >= id).map(c => c.gameCount)).toEqual([1, 1])
+  expect(messages).toContainEqual(['collections-changed'])
+  expect(messages).toContainEqual(['game-deleted', other])
+  expect(messages).toContainEqual(['game-updated', id])
 })
 
 test('#487 failed delete preserves the file and a committed delete removes it', async () => {

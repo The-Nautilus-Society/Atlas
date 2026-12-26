@@ -8,6 +8,14 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Count folder setup toward the two-download limit and show a retryable failure if Atlas cannot prepare the download folder (#551).
+
+- Keep each imported GOG version's product ID and use Galaxy when the scanner offers Launch via GOG without an executable (#552, #553).
+
+- Keep the current Library filter after startup repairs and ignore late responses from earlier searches (#554, #555). Apply Wishlist filters using linked Library versions (#556).
+
+- Preserve collection memberships when merging duplicate titles (#557) and keep the previous settings if a save fails (#558).
+
 - Keep retained archives when removing completed downloads from the list (#547) and use manually selected files without deleting them on retry (#548).
 
 - Preserve local versions when checking whether a mapped Steam game has finished installing (#549).

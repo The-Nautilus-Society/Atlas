@@ -195,6 +195,15 @@ const applySeasonMerge = async (atlasId, survivorRecordId = null) => {
         )
       }
 
+      // Move memberships before the old record disappears. Shared collections
+      // already have a survivor row, so keep its original added_at and drop
+      // only the redundant links left behind by the unique constraint.
+      await dbRun(
+        `UPDATE OR IGNORE collection_games SET record_id = ? WHERE record_id = ?`,
+        [survivor, loser],
+      )
+      await dbRun(`DELETE FROM collection_games WHERE record_id = ?`, [loser])
+
       // Drop the loser's own atlas mapping and the empty games row. Personal
       // data keyed to the loser record_id (ratings, overrides) is removed with
       // the record; versions/playtime were already moved above.

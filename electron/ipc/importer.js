@@ -4042,6 +4042,12 @@ async function runGameImport(event, params, session) {
           source: "steam",
           sourceAppId: steamId,
           version: await uniqueSteamVersionLabel(recordId, game.version, steamId),
+        } : gogId ? {
+          source: "gog",
+          sourceAppId: gogId,
+          // The scanner's "gog" choice and "Launch via GOG" label are UI
+          // placeholders. Only its resolved execPath names a file on disk.
+          ...(game.selectedValue === "gog" ? { selectedValue: "", executables: [] } : {}),
         } : {}),
         steamId: steamId || game.steamId,
         gogId: gogId || game.gogId,
@@ -4082,6 +4088,20 @@ async function runGameImport(event, params, session) {
           },
           recordId,
         );
+      } else if (versionGame.source === "gog" && gamePath && (shouldUpsertExisting || game.scanStatus === "repairPath")) {
+        // The generic "GOG" label can belong to a different product. Repair
+        // this install only, including legacy rows that stored the UI label.
+        const existing = await dbGet(db,
+          `SELECT version FROM versions WHERE record_id = ? AND game_path = ?
+           AND ((source = 'gog' AND source_app_id = ?)
+             OR (source IS NULL AND ((version = ? AND exec_path = ?) OR exec_path IN (?, ?))))
+           ORDER BY source IS NULL LIMIT 1`,
+          [recordId, gamePath, String(gogId), game.version, execPath || null,
+            path.join(gamePath, "Launch via GOG"), path.join(gamePath, "gog")],
+        );
+        savedVersionResult = existing
+          ? await upsertVersion({ ...versionGame, version: existing.version }, recordId, { matchByPath: false })
+          : await addVersion(versionGame, recordId);
       } else if (shouldUpsertExisting) {
         savedVersionResult = await upsertVersion(versionGame, recordId);
       } else {

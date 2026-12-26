@@ -460,17 +460,23 @@ const updateVersion = (version, record_id) => {
     }
 
     const applyUpdate = () => {
+      // A replacement import supplies both fields. Never pair a partial edit
+      // with a provider or product left over from the previous installation.
+      const hasProduct = version.source && version.sourceAppId;
       const params = [
         nextVersionName,
         version.game_path,
         version.exec_path,
+        hasProduct ? version.source : null,
+        hasProduct ? version.sourceAppId : null,
         record_id,
       ];
       const identityClause = versionId > 0 ? "rowid = ?" : "version = ?";
       params.push(versionId > 0 ? versionId : previousVersion);
 
       getDb().run(
-        `UPDATE versions SET version = ?, game_path = ?, exec_path = ?
+        `UPDATE versions SET version = ?, game_path = ?, exec_path = ?,
+           source = COALESCE(?, source), source_app_id = COALESCE(?, source_app_id)
          WHERE record_id = ? AND ${identityClause}`,
         params,
         function (err) {
@@ -1204,11 +1210,9 @@ ${bannerJoinClauses}
               (version) =>
                 mapVersionRow(
                   version,
-                  (!!row.steam_id && isSteamInstallPath(version.game_path)) ||
-                    // GOG installs launch via Galaxy or a resolved exe; treat a
-                    // GOG-mapped version as installed the same way Steam is so it
-                    // shows in the banner/library view without an Atlas mapping.
-                    (!!row.gog_id && (version.in_place === 1 || !!version.game_path)),
+                  // A Galaxy-only install has a real folder and no executable.
+                  // A title mapping alone cannot install its other versions.
+                  !!row.steam_id && isSteamInstallPath(version.game_path),
                   { skipPathValidation },
                 ),
             );

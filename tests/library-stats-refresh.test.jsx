@@ -48,6 +48,37 @@ const mounted = async () => {
   return view
 }
 
+test.each([true, false])('a repaired executable reloads the active Library scope (includeUninstalled=%s)', async (includeUninstalled) => {
+  let repaired
+  window.electronAPI.onLibraryExecPathsRepaired = (listener) => {
+    repaired = listener
+    return () => { repaired = null }
+  }
+  const { result, unmount } = await mounted()
+  result.current.includeUninstalledRef.current = includeUninstalled
+  await act(async () => { repaired?.({ repaired: 1 }) })
+  expect(getGamesCalls).toEqual([{ includeUninstalled, options: { skipPathValidation: true, lastSeen: null } }])
+  unmount()
+  expect(repaired).toBeNull()
+})
+
+test('a stale Library request cannot overwrite a later scope or finish its loading state', async () => {
+  const requests = []
+  window.electronAPI.getGames = () => new Promise(resolve => requests.push(resolve))
+  const { result } = await mounted()
+  await act(async () => {
+    void result.current.fetchGames(false)
+    void result.current.fetchGames(true)
+    void result.current.fetchGames(true)
+    requests[1]([])
+  })
+  expect.soft(result.current.gamesLoading).toBe(true)
+  await act(async () => requests[2]([{ record_id: 1, title: 'Local' }, { record_id: 2, title: 'Uninstalled' }]))
+  await act(async () => requests[0]([{ record_id: 1, title: 'Local' }]))
+  expect(result.current.games.map(game => game.title)).toEqual(['Local', 'Uninstalled'])
+  expect(result.current.gamesLoading).toBe(false)
+})
+
 test('deleting the last game re-reads the library count', async () => {
   const { result } = await mounted()
   expect(result.current.libraryStats.games).toBe(1)
