@@ -694,6 +694,7 @@ function mapVersionRow(row, forceInstalled = false, options = {}) {
     playstate: row.playstate ?? null,
     source: row.source ?? null,
     source_app_id: row.source_app_id ?? null,
+    steam_library_capsule: row.steam_library_capsule ?? null,
     isInstalled,
     installState: skipPathValidation && hasPathValue && !forceInstalled
       ? "pending"
@@ -1001,8 +1002,9 @@ ${bannerJoinClauses}
       }
       // Fetch versions separately
       getDb().all(
-        `SELECT rowid AS version_id, version, game_path, exec_path, in_place, last_played, version_playtime, folder_size, date_added, playstate, source, source_app_id
+        `SELECT versions.rowid AS version_id, version, game_path, exec_path, in_place, last_played, version_playtime, folder_size, date_added, playstate, source, source_app_id, steam_data.library_capsule AS steam_library_capsule
          FROM versions
+         LEFT JOIN steam_data ON versions.source = 'steam' AND steam_data.steam_id = versions.source_app_id
          WHERE record_id = ?`,
         [recordId],
         (err, versionRows) => {
@@ -1160,8 +1162,9 @@ ${bannerJoinClauses}
 
     // Query to aggregate versions for each game
     const versionsQuery = `
-      SELECT rowid AS version_id, record_id, version, game_path, exec_path, in_place, last_played, version_playtime, folder_size, date_added, playstate, source, source_app_id
+      SELECT versions.rowid AS version_id, record_id, version, game_path, exec_path, in_place, last_played, version_playtime, folder_size, date_added, playstate, source, source_app_id, steam_data.library_capsule AS steam_library_capsule
       FROM versions
+      LEFT JOIN steam_data ON versions.source = 'steam' AND steam_data.steam_id = versions.source_app_id
     `;
 
     // Execute main query
@@ -2307,7 +2310,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
           }
           const placeholders = atlasIds.map(() => '?').join(', ');
           getDb().all(
-            `SELECT steam_id, atlas_id, title, release_date
+            `SELECT steam_id, atlas_id, title, library_capsule, release_date
                FROM steam_data
               WHERE atlas_id IN (${placeholders})
               ORDER BY atlas_id, steam_id`,
@@ -2357,6 +2360,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
                   version: String(s.title || `Season ${index + 1}`),
                   source: 'steam',
                   source_app_id: String(s.steam_id),
+                  steam_library_capsule: s.library_capsule,
                   game_path: '',
                   exec_path: '',
                   isInstalled: false,

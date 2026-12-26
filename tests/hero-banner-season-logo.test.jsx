@@ -2,6 +2,7 @@
 import { test, expect, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 
+import InfoPanel from '../src/components/detail/page/InfoPanel.jsx'
 import HeroBanner from '../src/components/detail/page/HeroBanner.jsx'
 
 // The hero background already re-resolves per selected season (heroOverride);
@@ -36,4 +37,17 @@ test('a season logo override leads the logo chain', () => {
 test('no override keeps the record logo', () => {
   renderBanner({})
   expect(screen.getByAltText('Test Game').getAttribute('src')).toBe(S1_LOGO)
+})
+
+test('switching Steam versions changes the About poster and restores the primary artwork (#307)', () => {
+  const game = { title: 'Two seasons', steam_id: '1072420', steam_library_capsule: 'https://example.com/primary.jpg' }
+  const primary = { source: 'steam', source_app_id: '1072420' }
+  const second = { source: 'steam', source_app_id: '1096900' }
+  const { rerender } = render(<InfoPanel game={game} selectedVersion={primary} />)
+  const poster = () => screen.getByAltText('Two seasons box art').getAttribute('src')
+  expect(poster()).toBe(game.steam_library_capsule)
+  rerender(<InfoPanel game={game} selectedVersion={second} />)
+  expect(poster()).toBe('https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1096900/library_600x900.jpg')
+  rerender(<InfoPanel game={game} selectedVersion={primary} />)
+  expect(poster()).toBe(game.steam_library_capsule)
 })

@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Show the poster for the selected Steam version in the About panel (#307).
+
 - Use the mapped Steam game for screenshot downloads when the catalog still links a different app (#223).
 
 - **Browse (#465)** The date slider counts today as the first day and displays the selected range consistently across time zones and daylight-saving changes.
