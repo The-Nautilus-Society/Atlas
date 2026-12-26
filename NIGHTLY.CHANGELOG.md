@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Use the mapped Steam game for screenshot downloads when the catalog still links a different app (#223).
+
 - **Browse (#465)** The date slider counts today as the first day and displays the selected range consistently across time zones and daylight-saving changes.
 
 - **Bulk import (#230)** Compact archive versions use the matched catalog label when their release digits agree, keeping older builds distinct.

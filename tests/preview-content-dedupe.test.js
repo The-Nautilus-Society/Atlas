@@ -409,6 +409,21 @@ describe('Steam trailers survive source priority (#301)', () => {
   })
 })
 
+it('uses the explicit Steam mapping over stale catalog screenshots (#223)', async () => {
+  await openFreshDatabase()
+  await insertGame()
+  await linkSteam(1, 2076030)
+  await run('INSERT INTO atlas_data (atlas_id, external_ids) VALUES (1, ?)', [JSON.stringify({ steam_appid: '2475780' })])
+  await run('INSERT INTO steam_data (steam_id, atlas_id) VALUES (2475780, 1)')
+  const mirador = 'https://cdn.akamai.steamstatic.com/steam/apps/2076030/mirador.jpg'
+  const shrink = 'https://cdn.akamai.steamstatic.com/steam/apps/2475780/shrink.jpg'
+  await addSteamScreen(2076030, mirador)
+  await addSteamScreen(2475780, shrink)
+  expect(await getRemotePreviewUrls(1)).toEqual([mirador])
+  const assets = await getAllDownloadableAssetUrlsForRecord(1)
+  expect(assets.filter(asset => asset.assetType === 'steam_screenshot').map(asset => asset.url)).toEqual([mirador])
+})
+
 it('uses synced artwork for a directly mapped F95 title before the Atlas-linked fallback', async () => {
   await openFreshDatabase()
   await insertGame(1)

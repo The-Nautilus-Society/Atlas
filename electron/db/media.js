@@ -519,11 +519,14 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
            LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
            LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
            WHERE steam_screens.steam_id = steam_mappings.steam_id
-              OR screen_steam_data.atlas_id = atlas_mappings.atlas_id
-              OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_screens.steam_id || '"%'
-              OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
-              OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
-              OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
+              -- A corrected local Steam mapping takes precedence over stale catalog links.
+              OR (steam_mappings.steam_id IS NULL AND (
+                screen_steam_data.atlas_id = atlas_mappings.atlas_id
+                OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_screens.steam_id || '"%'
+                OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
+                OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
+                OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
+              ))
            UNION ALL
            SELECT 'atlas_preview' AS asset_type, preview_url AS url
            FROM atlas_previews
@@ -789,12 +792,16 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
         LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
         LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
         WHERE steam_screens.steam_id = steam_mappings.steam_id
-           OR screen_steam_data.atlas_id = atlas_mappings.atlas_id
-           OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_screens.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_screens.steam_id || '"%'
+           OR (? AND screen_steam_data.atlas_id = atlas_mappings.atlas_id)
+           -- A corrected local Steam mapping takes precedence over stale catalog links.
+           OR (steam_mappings.steam_id IS NULL AND (
+             screen_steam_data.atlas_id = atlas_mappings.atlas_id
+             OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_screens.steam_id || '"%'
+             OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
+             OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
+             OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
+             OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_screens.steam_id || '"%'
+           ))
            -- Same version-row linkage as above.
            OR steam_screens.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
         UNION
@@ -826,7 +833,7 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
       ORDER BY sort_order
     `;
 
-    getDb().all(query, [recordId, recordId, recordId, recordId, recordId, recordId, recordId], (err, rows) => {
+    getDb().all(query, [recordId, recordId, recordId, recordId, recordId, options.includeCatalogSeasons ? 1 : 0, recordId, recordId], (err, rows) => {
       if (err) {
         reject(err);
         return;
@@ -954,6 +961,8 @@ const getPreviews = async (recordId, appPath, isDev, mediaStorageMode = "stream"
       ),
       getRemotePreviewUrls(recordId, {
         sourceOrder: mediaStorageMode?.sourceOrder,
+        // The viewer can browse related seasons without downloading their screenshots.
+        includeCatalogSeasons: true,
         sourceAppId,
       }),
       dbAll(`SELECT groups_json FROM f95_artwork_order WHERE record_key = ?`, [String(recordId)]).catch(() => []),
