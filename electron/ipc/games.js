@@ -339,16 +339,15 @@ function registerGamesHandlers(ctx) {
     addGame, getGame, getGames, getCatalogGames, getGameRecordIds, updateGame,
     addWishlistEntry, removeWishlistEntry, toggleWishlistEntry, isWishlistEntry,
     getWishlistEntries, getWishlistEntryIdentities,
-    upsertVersion, updateVersion, deleteGameCompletely, getUniqueFilterOptions,
+    updateVersion, deleteGameCompletely, getUniqueFilterOptions,
     updateFolderSize, countVersions, deleteVersion, getVersionForRecord,
-    getVersionPathsForRecord, getInstalledVersionsForRecord,
-    recordGameLaunchStarted, recordGamePlaytime, setGameFavorite, setGamePlaystate, setVersionPlaystate, setGamePersonalRatings, setSelectedGameVersion, getEmulatorByExtension,
+    getInstalledVersionsForRecord,
+    setGameFavorite, setGamePlaystate, setVersionPlaystate, setGamePersonalRatings, setSelectedGameVersion,
     getManualMappings, setManualMappings, addSteamMapping,
     getGameOverrides, clearGameOverrides, validateGameMetadataOverrides,
     takeStartupRepairSummary,
     // helpers
-    deleteTitleRecord, isAllowedDeletionPath, getTrustedVersion, openGameFolderForVersion,
-    removeEmptyParentDirectories, normalizeForPathCompare,
+    deleteTitleRecord, getTrustedVersion, openGameFolderForVersion,
     // windows
     createGameDetailsWindow,
   } = ctx

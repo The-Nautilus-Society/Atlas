@@ -5,7 +5,7 @@ const fs = require('fs')
 const fsPromises = fs.promises
 const dbModule = require('./index')
 const getDb = () => dbModule.db
-const { toLocalAssetPath, normalizeMediaStorageMode, remoteBannerExpression,
+const { remoteBannerExpression,
         buildBannerJoinClauses, buildBannerSelectFields, getAssetBasePath } = require('./helpers')
 const { calculatePathSize } = require('../pathSize')
 const { effectiveTitlePlaystate } = require('./playstates')

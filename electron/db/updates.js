@@ -12,7 +12,6 @@ const {
   markCatalogIndexStale,
 } = require('./catalogIndex')
 const { runBackgroundCatalogIndexRebuild } = require('./catalogIndexBackground')
-const { isNewerVersion } = require('../utils/versionUtils')
 
 // Update packages identify rows by atlas_id; f95/lewdcorner payloads carry it
 // too, which is what lets one delta be reprojected without a full rebuild.

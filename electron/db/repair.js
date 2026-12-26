@@ -6,9 +6,7 @@ const getDb = () => dbModule.db
 const fs = require('fs')
 const fsPromises = require('fs').promises
 const path = require('path')
-const { DEFAULT_LAUNCHABLE_EXTENSIONS, normalizeExtensions,
-        isLaunchableFile, findLaunchablesInFolder,
-        chooseLaunchableForRepair, chooseLaunchableForRepairAsync,
+const { DEFAULT_LAUNCHABLE_EXTENSIONS, chooseLaunchableForRepairAsync,
         getUniqueVersionName } = require('./versions')
 
 function normalizeDoubledApostrophes(value) {

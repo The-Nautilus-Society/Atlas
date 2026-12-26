@@ -7,11 +7,8 @@ import {
   BANNER_PRESET_EXPORT_TYPE,
   BANNER_FIELD_CATEGORIES,
   BANNER_FIELD_REGISTRY,
-  BANNER_SIZE_LIMITS,
   BANNER_SIZE_PRESETS,
   CUSTOM_BANNER_LAYOUT_ID,
-  SUPPORTED_BANNER_FIELD_IDS,
-  SUPPORTED_BANNER_SLOTS,
   createBannerPresetExport,
   createUserPresetFromLayout,
   getBannerLayoutById,
@@ -347,29 +344,6 @@ const BannerEditor = () => {
     } catch (err) {
       console.error('Error duplicating banner preset:', err)
       setStatusText('Failed to duplicate preset')
-    }
-  }
-
-  const handleRenamePreset = async () => {
-    if (!isUserPresetSelected) {
-      setStatusText('Cannot rename built-in preset')
-      return
-    }
-    try {
-      const safeName = uniqueName(presetName, userPresets, selectedUserPreset.id)
-      const renamed = {
-        ...selectedUserPreset,
-        name: safeName,
-        updatedAt: Date.now(),
-        layout: { ...selectedUserPreset.layout, name: safeName },
-      }
-      await persistUserPresets(userPresets.map((preset) => preset.id === renamed.id ? renamed : preset))
-      setPresetName(safeName)
-      setDraftLayout(cloneLayout(renamed.layout))
-      setStatusText('Preset renamed')
-    } catch (err) {
-      console.error('Error renaming banner preset:', err)
-      setStatusText('Failed to rename preset')
     }
   }
 
@@ -1106,7 +1080,6 @@ const BannerEditor = () => {
               const panel = draftLayout.panels?.[side] || {}
               const enabled = panel.enabled === true
               const bg = panel.background || '#0e1116'
-              const fg = panel.textColor || '#ffffff'
               const hexOnly = (value, fallback) => (/^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback)
               return (
                 <div key={side} className="space-y-2 border border-border rounded p-3 bg-secondary/40">

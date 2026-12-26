@@ -42,7 +42,7 @@
 // the result so the first real resolve tells us which source to trust, instead
 // of shipping an assumption and discovering it broken on a 4GB download.
 
-const { BrowserWindow, session: electronSession } = require("electron");
+const { BrowserWindow } = require("electron");
 const appLog = require("../appLog");
 const {
   F95_HOST,

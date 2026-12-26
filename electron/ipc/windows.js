@@ -367,7 +367,7 @@ function processTemplate(items, sender, ctx) {
 // ────────────────────────────────────────────────
 
 module.exports = function registerWindowsHandlers(ctx) {
-  const { mainWindow, settingsWindow, createImporterWindow, contextMenuData } = ctx
+  const { createImporterWindow } = ctx
 
   const isMainWindowCloseRequest = (win, sender) => {
     if (!win) return false

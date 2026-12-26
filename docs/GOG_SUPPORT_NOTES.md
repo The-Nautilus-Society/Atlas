@@ -31,8 +31,8 @@ integration.
   (media.js). GOG launch via `goggalaxy://openGameView/{id}` (games.js).
 - `preload.js` — startGogScan / selectGogDirectory / onPromptGogDirectory /
   getGogGameData bridges.
-- Importer UI: source registered (importerSources.js, SourceStep.jsx),
-  scan flow (Importer.jsx), scan-row GOG store button (ScanTable.jsx).
+- Importer UI registers the GOG source in `importerSources.js` and `ImporterSourceMenu.jsx`,
+  runs the scan in `Importer.jsx` and displays the store button in `ScanTable.jsx`.
 - Settings → Metadata: GOG added to the reorderable source list.
 
 ## Notes / follow-ups

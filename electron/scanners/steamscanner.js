@@ -3,14 +3,6 @@ const { withDbTransaction } = require("../db/writeLock");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const os = require("os");
-const {
-  searchAtlas,
-  getSteamIDbyRecord,
-  getBannerUrl,
-  getScreensUrlList,
-  downloadAndConvertBanner,
-  downloadAndConvertScreens,
-} = require("../db/index");
 
 // db/index exports `db` via a getter; reading it live (rather than trusting a
 // reference captured/destructured elsewhere at require time, which is null) is

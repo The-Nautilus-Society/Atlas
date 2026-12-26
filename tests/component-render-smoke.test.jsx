@@ -14,6 +14,7 @@ import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
 // behaviour; a brittle DOM-shape suite over components still being iterated on
 // would cost more than it catches.
 
+import WindowTitleBar from '../src/components/ui/WindowTitleBar.jsx'
 import TagEditor from '../src/components/tags/TagEditor.jsx'
 import TagChipInput from '../src/components/tags/TagChipInput.jsx'
 import BulkTagModal from '../src/components/collections/BulkTagModal.jsx'
@@ -60,6 +61,22 @@ beforeEach(() => {
       closeWindow: () => {},
     },
   }))
+})
+
+test('the shared title bar routes the detail window controls to the preload bridge', () => {
+  const { electronAPI } = window
+  const minimize = vi.spyOn(electronAPI, 'minimizeWindow')
+  const maximize = vi.spyOn(electronAPI, 'maximizeWindow')
+  const close = vi.spyOn(electronAPI, 'closeWindow')
+  render(<WindowTitleBar title="Edit Game Details" />)
+  expect(screen.getByText('Edit Game Details')).toBeTruthy()
+  const buttons = screen.getAllByRole('button')
+  expect(buttons).toHaveLength(3)
+  for (const [index, handler] of [minimize, maximize, close].entries()) {
+    expect(handler).not.toHaveBeenCalled()
+    fireEvent.click(buttons[index])
+    expect(handler).toHaveBeenCalledTimes(1)
+  }
 })
 
 test('TagEditor mounts and shows catalog and added tags', async () => {

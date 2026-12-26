@@ -20,11 +20,10 @@ const { getSteamIDbyRecord, getSteamPreviewAppIds } = require('../db/steam')
 const { fetchAndStoreSteamData } = require('../scanners/steamscanner')
 const { getGogIDbyRecord } = require('../db/gog')
 const { fetchAndStoreGogData } = require('../scanners/gogscanner')
-const { getLewdCornerIDbyRecord } = require('../db/lewdcorner')
 const { normalizePath } = require('../db/helpers')
 const { webImageCacheInfo } = require('../webImageCache')
 const {
-  getF95IDbyRecord, getMediaSourceCache, upsertMediaSourceCache,
+  getMediaSourceCache, upsertMediaSourceCache,
   nextCreatedAt,
 } = require('../db/media')
 const dbIndexForMedia = require('../db/index')
@@ -547,16 +546,12 @@ module.exports = function registerMediaHandlers(ctx) {
   const refreshOneGame = async (recordId, { mode = 'all', download = false, onProgress, blockedSources, onRateLimited } = {}) => {
     const missingOnly = mode === 'missing'
 
-    // 0) Resolve every source's id up front (cheap DB reads, run in parallel).
-    //    A source with no id gets skipped entirely below — we never fetch its
-    //    metadata and never try to pull its images. Existing local images for a
-    //    source that has since gone away are left untouched (nothing here
-    //    deletes rows or files), so they keep displaying.
-    const [steamId, gogId, f95Id, lcId, atlasId] = await Promise.all([
+    // 0) Steam and GOG need ids for live scans. The download also uses the
+    //    Atlas id when available. The banner and preview queries resolve
+    //    F95 and LewdCorner artwork directly from cached rows.
+    const [steamId, gogId, atlasId] = await Promise.all([
       getSteamIDbyRecord(recordId).catch(() => null),
       getGogIDbyRecord(recordId).catch(() => null),
-      getF95IDbyRecord(recordId).catch(() => null),
-      getLewdCornerIDbyRecord(recordId).catch(() => null),
       GetAtlasIDbyRecord(recordId).catch(() => null),
     ])
 
@@ -565,8 +560,6 @@ module.exports = function registerMediaHandlers(ctx) {
     //    cached row looks incomplete. In 'all' mode we still skip the re-fetch
     //    when the row is already fully populated, so a plain refresh only pulls
     //    what's genuinely new instead of re-hitting every origin every time.
-    //    Only Steam + GOG have live metadata scanners here; F95/LC image URLs
-    //    come from their cached rows and are gated purely by id presence.
     const metadataJobs = []
     const steamIds = await getSteamPreviewAppIds(recordId)
     if (steamId && !steamIds.includes(Number(steamId))) steamIds.push(Number(steamId))
@@ -1118,7 +1111,6 @@ module.exports = function registerMediaHandlers(ctx) {
       await fs.promises.mkdir(imageDir, { recursive: true })
 
       const customBaseName = buildBannerBaseName('custom')
-      const relativeBasePath = path.join('data', 'images', String(recordId), customBaseName)
       const mediumPath = path.join(imageDir, `${customBaseName}_mc.webp`)
       const smallPath = path.join(imageDir, `${customBaseName}_sc.webp`)
 
@@ -1128,7 +1120,6 @@ module.exports = function registerMediaHandlers(ctx) {
         throw new Error('Selected banner is already the saved Atlas banner. Choose a different source file.')
       }
 
-      const sharp = getSharp()
       const imageBytes = await fs.promises.readFile(sourcePath)
       const displayUrl = await saveCustomBannerFromBuffer(recordId, imageBytes, event, progressId)
 

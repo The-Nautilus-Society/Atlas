@@ -440,20 +440,6 @@ export function sortForSavedBrowseFilter(preset, currentSort) {
   return prefix ? prefix + (filters.sortDirection === 'asc' ? 'Asc' : 'Desc') : currentSort
 }
 
-const parseMetric = (value) => {
-  if (typeof value === 'number') return value
-  const normalized = String(value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/,/g, '')
-  const match = normalized.match(/([0-9]+(?:\.[0-9]+)?)\s*([km])?/)
-  if (!match) return 0
-  const amount = Number(match[1])
-  const multiplier =
-    match[2] === 'm' ? 1000000 : match[2] === 'k' ? 1000 : 1
-  return amount * multiplier
-}
-
 const parseSortableMetric = (value) => {
   if (value === undefined || value === null || value === '') return null
   if (typeof value === 'number') return Number.isFinite(value) ? value : null
