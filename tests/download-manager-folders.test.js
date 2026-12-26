@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterEach, afterAll, vi } from 'vitest'
 import Module from 'node:module'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -135,4 +135,68 @@ describe('download manager folder guard', () => {
     }
   })
 
+  it('defers a second scheduling pass until the pending queue lookup finishes', async () => {
+    // Reordering while the old SELECT is pending must trigger a fresh
+    // lookup without letting two runners take the same entry.
+    const lookup = Promise.withResolvers()
+    const claim = vi.spyOn(downloadsDb, 'claimNextQueued').mockImplementationOnce(async () => {
+      await manager.reorder([])
+      await new Promise(resolve => setImmediate(resolve))
+      lookup.resolve(claim.mock.calls.length)
+      return null
+    })
+    try {
+      await manager.reorder([])
+      expect(await lookup.promise).toBe(1)
+      await vi.waitFor(() => expect(claim).toHaveBeenCalledTimes(2))
+    } finally {
+      claim.mockRestore()
+    }
+  })
+
+  it('reserves both transfer slots while downloads folder creation is pending', async () => {
+    // Seed several runnable rows as after a batch enqueue. Stop at the end of
+    // the first scheduling pass rather than guessing how long SQLite takes.
+    const ids = []
+    for (let i = 0; i < 4; i++) {
+      const row = await downloadsDb.enqueueDownload({ title: 'Queued ' + i, url: 'https://pixeldrain.com/u/slow000' + i })
+      ids.push(row.id)
+    }
+    const folder = Promise.withResolvers()
+    const mkdir = vi.spyOn(fs.promises, 'mkdir').mockImplementation(() => folder.promise)
+    const schedule = vi.spyOn(globalThis, 'setImmediate')
+    globalThis.fetch = async () => json({ success: false }, 404)
+    try {
+      let run
+      schedule.mockImplementationOnce(callback => { run = callback })
+      await manager.reorder(ids)
+      await run()
+      const rows = await Promise.all(ids.map(id => downloadsDb.getDownload(id)))
+      expect(rows.map(row => row.state)).toEqual(['downloading', 'downloading', 'queued', 'queued'])
+    } finally {
+      schedule.mockRestore()
+      mkdir.mockRestore()
+      folder.resolve()
+      await Promise.all(ids.map(id => waitForState(id, 'failed')))
+    }
+  })
+
+  it('reports a blocked downloads directory and releases its slot for the next item', async () => {
+    const blocked = path.join(dataDir, 'not-a-folder')
+    fs.writeFileSync(blocked, 'existing file')
+    manager.configure({ resolveDownloadsDir: () => blocked })
+    try {
+      const ids = []
+      for (let i = 0; i < 3; i++) {
+        const row = await downloadsDb.enqueueDownload({ title: 'Blocked', url: 'https://pixeldrain.com/u/blocked' + i })
+        ids.push(row.id)
+      }
+      await manager.reorder(ids)
+      const items = await Promise.all(ids.map(id => waitForState(id, 'failed', 40)))
+      for (const item of items) expect(item.error).toMatch(/directory|folder/i)
+      expect(fs.readFileSync(blocked, 'utf8')).toBe('existing file')
+    } finally {
+      manager.configure({ resolveDownloadsDir: () => dataDir })
+    }
+  })
 })

@@ -96,6 +96,7 @@ const cancelRetry = (id) => {
 // Live transfers, keyed by download id, so pause/cancel can reach into them.
 const active = new Map();
 let runnerScheduled = false;
+let rerunRequested = false;
 let emitter = null;
 let watcher = null;
 let watchTimer = null;
@@ -253,17 +254,25 @@ const assertDownloadPath = async (downloadsDir, filePath) => {
 };
 
 const startTransfer = async (item) => {
-  const downloadsDir = getDownloadsDir();
-  if (!downloadsDir) {
-    await setState(item.id, "failed", { error: "No downloads folder is configured" });
-    return;
-  }
-  await fsp.mkdir(downloadsDir, { recursive: true });
-
+  // Reserve a slot synchronously. A slow downloads drive must not let the
+  // runner start another transfer while this one prepares its directory.
   const controller = { canceled: false, paused: false, stream: null, response: null };
   active.set(item.id, controller);
 
+  let folderReady = false;
   try {
+    const downloadsDir = getDownloadsDir();
+    if (!downloadsDir) {
+      await setState(item.id, "failed", { error: "No downloads folder is configured" });
+      return;
+    }
+    await fsp.mkdir(downloadsDir, { recursive: true });
+    folderReady = true;
+    if (controller.canceled || controller.paused) {
+      await setState(item.id, controller.canceled ? "canceled" : "paused");
+      return;
+    }
+
     // Resume when we already have bytes on disk and the file is still there.
     let existingBytes = 0;
     if (item.filePath) {
@@ -538,6 +547,8 @@ const startTransfer = async (item) => {
       await setState(item.id, "canceled");
     } else if (controllerState?.paused) {
       await setState(item.id, "paused");
+    } else if (!folderReady) {
+      await setState(item.id, "failed", { error: `Cannot prepare downloads folder: ${err.message}` });
     } else {
       // Socket-level failures never reach a plugin's classifier, so they are
       // treated as transient and get the one retry.
@@ -657,21 +668,27 @@ const handleFailure = async (id, kind, message) => {
 };
 
 const scheduleRunner = () => {
-  if (runnerScheduled) return;
+  // Keep the runner exclusive across the SELECT and UPDATE. A request
+  // arriving during an empty lookup still needs a pass after it returns.
+  if (runnerScheduled) {
+    rerunRequested = true;
+    return;
+  }
   runnerScheduled = true;
   setImmediate(async () => {
-    runnerScheduled = false;
+    rerunRequested = false;
     try {
       while (active.size < MAX_CONCURRENT) {
         const next = await downloadsDb.claimNextQueued();
         if (!next) break;
-        // Mark it taken before awaiting anything else, or two runner passes can
-        // claim the same row.
         await downloadsDb.updateDownload(next.id, { state: "downloading" });
         startTransfer({ ...next, state: "downloading" });
       }
     } catch (err) {
       console.error("Download runner failed:", err.message);
+    } finally {
+      runnerScheduled = false;
+      if (rerunRequested) scheduleRunner();
     }
   });
 };

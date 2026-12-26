@@ -28,6 +28,7 @@ const { getCatalogIndexStatus, rebuildCatalogIndex, isRebuildInFlight, advanceWa
 const { runClientAudit, repairClientAuditSection } = require('../db/clientAudit')
 const { withWishlistArtwork } = require('../db/f95ArtworkRepair')
 const { auditSeasonMerges, applySeasonMerge, applyAllSeasonMerges } = require('../db/seasonMerge')
+const { broadcastCollectionsChanged } = require('./collections')
 // Required directly for the same curated-ctx reason as tagOverrides above.
 const { addBlacklistEntry, removeBlacklistEntry, getBlacklistEntries } = require('../db/blacklist')
 const { parseCatalogRef } = require('../library/catalogRef')
@@ -63,6 +64,18 @@ function emitGameUpdated(recordId) {
   BrowserWindow.getAllWindows().forEach((win) => {
     if (!win.isDestroyed()) win.webContents.send('game-updated', recordId)
   })
+}
+
+// Merges run in Settings, but the Library window caches both the games and
+// their memberships. Refresh once per batch after the transactions commit.
+function broadcastSeasonMerges(results) {
+  const merged = results.filter(result => result.merged)
+  if (!merged.length) return
+  for (const result of merged) {
+    for (const recordId of result.mergedRecordIds) broadcastGameDeleted(recordId)
+    emitGameUpdated(result.survivorRecordId)
+  }
+  broadcastCollectionsChanged()
 }
 
 // ── Running-game tracking ──────────────────────────────────────────────────
@@ -200,7 +213,7 @@ async function launchGame({ execPath, gamePath, extension, recordId, version, so
   // in a steamapps/common path) launches via the Steam client. Prefer the
   // version's own appid so the right title launches even when the record holds
   // multiple sources.
-  if (!hasExecutable && recordId && (source === 'steam' || isSteamInstallPath(gamePath))) {
+  if (!hasExecutable && recordId && (source === 'steam' || (!source && isSteamInstallPath(gamePath)))) {
     const steamId = String(sourceAppId || '').trim() || await getSteamIDbyRecord(recordId)
     if (steamId) {
       await startPlaySession(recordId, version, false)
@@ -208,10 +221,11 @@ async function launchGame({ execPath, gamePath, extension, recordId, version, so
       return
     }
   }
-  // GOG launch: when there's no local executable, hand off to GOG Galaxy via its
-  // protocol handler so installed GOG games launch the same way Steam ones do.
-  if (!hasExecutable && recordId) {
-    const gogId = await getGogIDbyRecord(recordId)
+  // A title mapping can belong to a sibling. Only fall back to Galaxy for
+  // GOG installs, including old scanner labels with no executable configured.
+  const legacyGog = !source && !execPath && /^GOG(?: \(\d+\))?$/i.test(version)
+  if (!hasExecutable && recordId && (source === 'gog' || legacyGog)) {
+    const gogId = (source === 'gog' && sourceAppId) || await getGogIDbyRecord(recordId)
     if (gogId) {
       await startPlaySession(recordId, version, false)
       shell.openExternal(`goggalaxy://openGameView/${gogId}`)
@@ -966,7 +980,9 @@ function registerGamesHandlers(ctx) {
       const atlasId = data?.atlasId
       const survivorRecordId = data?.survivorRecordId ?? null
       if (atlasId == null) throw new Error('atlasId is required')
-      return { success: true, ...(await applySeasonMerge(atlasId, survivorRecordId)) }
+      const result = await applySeasonMerge(atlasId, survivorRecordId)
+      broadcastSeasonMerges([result])
+      return { success: true, ...result }
     } catch (err) {
       console.error('apply-season-merge error:', err)
       return { success: false, error: err.message }
@@ -975,7 +991,9 @@ function registerGamesHandlers(ctx) {
 
   ipcMain.handle('apply-all-season-merges', async () => {
     try {
-      return { success: true, ...(await applyAllSeasonMerges()) }
+      const batch = await applyAllSeasonMerges()
+      broadcastSeasonMerges(batch.results)
+      return { success: true, ...batch }
     } catch (err) {
       console.error('apply-all-season-merges error:', err)
       return { success: false, error: err.message, results: [], total: 0 }

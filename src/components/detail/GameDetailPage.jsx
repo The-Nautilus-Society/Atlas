@@ -653,12 +653,14 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // Same rule as the context menu (gameContextMenu.js): the Browse exclusion
   // never hides an installed title, so the button is not offered for one.
   const canBlacklist = canManageWishlist && game.hasInstalledVersion !== true
+  const gogId = getMappedGogId(game)
   const canLaunch = Boolean(
     actionVersion &&
     actionVersion.isInstalled !== false &&
     (actionVersion.exec_path ||
       isSteamInstallPath(actionVersion.game_path) ||
-      (actionVersion.source === 'steam' && actionVersion.game_path)),
+      (actionVersion.source === 'steam' && actionVersion.game_path) ||
+      (actionVersion.source === 'gog' && actionVersion.game_path && (actionVersion.source_app_id || gogId))),
   )
   const canInstallFromDetail = !canLaunch && (canManageWishlist || canManageLocalTitle || game.hasInstalledVersion === false)
   const importPanelMode = canManageWishlist ? 'catalog' : 'local'
@@ -687,7 +689,6 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     (actionVersion?.source === 'steam' && actionVersion?.source_app_id)
       ? String(actionVersion.source_app_id)
       : steamAppId
-  const gogId = getMappedGogId(game)
   const steam = isSteamGame(game)
   const developer = resolveDeveloper(game)
   const categories = splitCsv(game.category)
