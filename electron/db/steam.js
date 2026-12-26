@@ -1,6 +1,7 @@
 'use strict'
 
 const dbModule = require('./index')
+const { extractSteamAppIds } = require('./catalogIndex')
 const getDb = () => dbModule.db
 
 const parseSteamIdFromExternalIds = (raw) => {
@@ -36,6 +37,26 @@ const getSteamIDbyRecord = (recordId) => {
     );
   });
 };
+
+// Resolve preview sources before fetching metadata: uncached seasons have no
+// steam_data row yet. A local correction outside the catalog set takes priority.
+const getSteamPreviewAppIds = async (recordId) => {
+  const rows = await new Promise((resolve, reject) => getDb().all(
+    `SELECT m.steam_id, a.external_ids, v.source_app_id
+     FROM games g
+     LEFT JOIN steam_mappings m ON m.record_id = g.record_id
+     LEFT JOIN atlas_mappings am ON am.record_id = g.record_id
+     LEFT JOIN atlas_data a ON a.atlas_id = am.atlas_id
+     LEFT JOIN versions v ON v.record_id = g.record_id AND v.source = 'steam'
+     WHERE g.record_id = ?`,
+    [recordId], (err, result) => err ? reject(err) : resolve(result),
+  ))
+  const mapped = Number(rows[0]?.steam_id)
+  const catalog = extractSteamAppIds(rows[0]?.external_ids).map(({ appid }) => Number(appid))
+  const ids = [mapped, ...rows.map(row => Number(row.source_app_id))]
+  if (!mapped || catalog.includes(mapped)) ids.push(...catalog)
+  return [...new Set(ids.filter(id => Number.isSafeInteger(id) && id > 0))]
+}
 
 const addSteamMapping = (recordId, steamId) => {
   return new Promise((resolve, reject) => {
@@ -235,6 +256,7 @@ const findAtlasBySteamId = (steamId) => {
 
 module.exports = {
   getSteamIDbyRecord,
+  getSteamPreviewAppIds,
   addSteamMapping,
   recordHasSteamMapping,
   uniqueSteamVersionLabel,
