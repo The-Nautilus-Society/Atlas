@@ -124,6 +124,7 @@ const SearchSidebar = ({
   // corners are rounded and (in overlay mode) which edge it's pinned to.
   mode = "overlay",
   side = "right",
+  hasNavRail = false,
 }) => {
   const [tagSearch, setTagSearch] = useState("");
   const [highlightedTagIndex, setHighlightedTagIndex] = useState(-1);
@@ -419,7 +420,7 @@ const SearchSidebar = ({
   const containerClassName = [
     "w-[320px] bg-secondary border border-accent overflow-hidden shadow-2xl -webkit-app-region-no-drag flex-shrink-0",
     isOverlay ? "fixed" : "relative",
-    isOverlay && isLeft ? "left-0" : "",
+    isOverlay && isLeft && (hasNavRail ? "left-[max(60px,var(--nav-size))]" : "left-0"),
     isOverlay && !isLeft ? "right-0" : "",
   ].filter(Boolean).join(" ");
 

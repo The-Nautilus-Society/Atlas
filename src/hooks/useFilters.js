@@ -1,6 +1,6 @@
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { getGameTitle, safeText } from '../utils/gameDisplay.js'
-import { effectiveTitlePlaystate } from '../utils/playstates.js'
+import { normalizePlaystate } from '../utils/playstates.js'
 import { VERSION_SOURCE_VALUES, versionSourceBucket } from '../utils/versionSources.js'
 import {
   DEFAULT_SEARCH_FIELD_IDS, LEGACY_SEARCH_TYPE_FIELDS, SEARCH_PREFIX_FIELDS,
@@ -410,7 +410,17 @@ export const saveViewDefault = (mode, filters, storage) => filters
   ? writeViewDefault(mode, { filters: normalizeFilterState(filters) }, storage)
   : writeViewDefault(mode, { sorting: defaultSorting(mode, loadViewDefault(mode, storage)) }, storage)
 
-// An explicit Browse default supplies the criteria, but a live search still
+// Keep unsaved grid criteria for this window. A null mode suspends recording
+// while a preset, collection or non-grid page owns the filter state.
+export function useViewFilterMemory(mode, filters) {
+  const byView = useRef(new Map())
+  useEffect(() => {
+    if (mode) byView.current.set(mode, filters)
+  }, [mode, filters])
+  return useCallback(view => byView.current.get(view) ?? loadViewDefault(view), [])
+}
+
+// The destination supplies the criteria, but a live search still
 // follows the user from the previous view (#196).
 export const browseEntryFilters = (current = {}, defaults = defaultFilters) =>
   normalizeFilterState({
@@ -1205,18 +1215,14 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
     result = result.filter((game) => !includesExact(activeFilters.excludedStatuses, game.status))
   }
 
-  if (activeFilters.playstates.length > 0) {
+  const { playstates, excludedPlaystates } = activeFilters
+  if (playstates.length || excludedPlaystates.length) {
     result = result.filter((game) => {
-      const ps = game.effectivePlaystate || effectiveTitlePlaystate(game.playstate, game.versions || [])
-      return ps ? activeFilters.playstates.includes(ps) : false
-    })
-  }
-  if (activeFilters.excludedPlaystates.length > 0) {
-    result = result.filter((game) => {
-      const ps = game.effectivePlaystate || effectiveTitlePlaystate(game.playstate, game.versions || [])
-      // Match excludedStatuses semantics: only remove games that positively
-      // match an excluded state; unset/derived-null games are kept.
-      return ps ? !includesExact(activeFilters.excludedPlaystates, ps) : true
+      // Mixed versions have no single title badge, but each state is searchable.
+      const titleState = normalizePlaystate(game.playstate) || normalizePlaystate(game.effectivePlaystate)
+      const states = titleState ? [titleState] : (game.versions || []).map(v => normalizePlaystate(v?.playstate)).filter(Boolean)
+      return (!playstates.length || states.some(state => playstates.includes(state))) &&
+        !states.some(state => includesExact(excludedPlaystates, state))
     })
   }
 
