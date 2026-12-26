@@ -102,3 +102,31 @@ describe('AVIF sources are stored verbatim with a matching suffix (#244)', () =>
     }
   })
 })
+
+// A GIF already plays in Chromium. Keeping its original frames avoids a full
+// animated WebP encode before a downloaded banner or preview can be displayed.
+it('stores animated GIFs verbatim and reuses both downloaded animations (#229)', async () => {
+  const frame = '21f904000a0000002c0000000001000100000202440100'
+  const bytes = Buffer.from('47494638396101000100800000000000ffffff' + frame.repeat(2) + '3b', 'hex')
+  const get = vi.spyOn(axios, 'get').mockResolvedValue({ status: 200, data: bytes, headers: {} })
+  const banner = vi.fn()
+  const preview = vi.fn()
+  const url = 'https://example.org/animation.gif'
+  const download = () => downloadImages(229, 229, () => {}, true, true, 'Unlimited',
+    false, dir, async () => url, async () => [url], banner, preview)
+  try {
+    for (let run = 0; run < 2; run++) {
+      const result = await download()
+      expect(result.errors).toEqual([])
+      const animated = banner.mock.calls.find(([, , type]) => type === 'animated')
+      for (const relative of [animated?.[1], preview.mock.lastCall?.[1]]) {
+        expect(relative).toMatch(/_animated\.gif$/)
+        expect(fs.readFileSync(path.join(dir, 'images', '229', path.basename(relative)))).toEqual(bytes)
+      }
+      banner.mockClear()
+    }
+    expect(get).toHaveBeenCalledTimes(2)
+  } finally {
+    get.mockRestore()
+  }
+})

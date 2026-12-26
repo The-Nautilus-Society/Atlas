@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Keep downloaded animated GIF banners and previews in their original format to avoid a slow conversion (#229).
+
 - Speed up Update Matches in large importer scans by batching progress updates (#114).
 
 - Avoid listing downloaded screenshots twice when older preview rows lack their source URLs (#415).
