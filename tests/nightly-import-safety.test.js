@@ -112,14 +112,22 @@ test.each(['import-catalog-entry', 'import-local-game-version'])(
   },
 )
 
-test('#303 the Steam install poll repairs only the selected season, once', async () => {
+test.each([
+  ['#303 selected Steam season', { source: 'steam', source_app_id: '202', game_path: '' }, true],
+  ['#549 legacy Steam path', { source: null, game_path: '/old/steamapps/common/Season 2' }, true],
+  ['#549 missing local build', { source: null, game_path: '/offline/Season 2', exec_path: '/offline/Season 2/game.exe' }, false],
+  ['#549 other Steam app', { source: 'steam', source_app_id: '303', game_path: '' }, false],
+  ['#549 stale selected name', null, false],
+])('Steam install poll respects the version provider: %s', async (_, selected, shouldRepair) => {
   const rows = [
     { version: 'Season 1', source: 'steam', source_app_id: '101', game_path: '/steam/first' },
-    { version: 'Season 2', source: 'steam', source_app_id: '202', game_path: '' },
   ]
+  if (selected) rows.push({ version: 'Season 2', ...selected })
   const handlers = new Map()
   const upsertVersion = vi.fn(async update => {
-    Object.assign(rows.find(row => row.version === update.version), {
+    const row = rows.find(row => row.version === update.version)
+    if (!row) throw new Error('Tried to recreate a stale version')
+    Object.assign(row, {
       game_path: update.folder, source_app_id: update.sourceAppId, isInstalled: true,
     })
   })
@@ -138,18 +146,25 @@ test('#303 the Steam install poll repairs only the selected season, once', async
         isSteamAppInstalled: async () => ({ installed: true, installDir: '/steam/second' }),
       }
       if (request === '../db/versions') return {
+        ...load.call(this, request, ...args),
         getGame: async () => ({ hasInstalledVersion: true, versions: rows }),
       }
       return load.call(this, request, ...args)
     }
     require(importer)({ upsertVersion, getAssetBasePath: () => '', getMediaStorageMode: () => 'stream' })
     const poll = () => handlers.get('steam-check-installed')(null, { recordId: 1, appid: '202', version: 'Season 2' })
-    expect(await poll()).toMatchObject({ installed: true, changed: true })
+    expect(await poll()).toMatchObject({ installed: true, changed: shouldRepair })
+    if (!shouldRepair) {
+      expect(upsertVersion).not.toHaveBeenCalled()
+      return
+    }
     expect(rows.map(row => [row.game_path, row.source_app_id])).toEqual([
       ['/steam/first', '101'], ['/steam/second', '202'],
     ])
     expect(await poll()).toMatchObject({ installed: true, changed: false })
     expect(upsertVersion).toHaveBeenCalledTimes(1)
+    // A manifest identifies a Steam version, even if another record uses its folder.
+    expect(upsertVersion).toHaveBeenCalledWith(expect.anything(), 1, { matchByPath: false })
   } finally {
     Module._load = load
     delete require.cache[importer]

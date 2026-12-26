@@ -761,9 +761,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // finished installing it (e.g. after the Install button handed off to Steam).
   // When the state flips, the backend heals the version path and we refresh the
   // page so the Play button and installed UI appear without a manual reload.
-  // Only runs for Steam-mapped, not-currently-launchable titles.
+  // An empty title can acquire its first Steam version. A missing local
+  // version must never inherit the title's Steam mapping during this poll.
+  const canPollSteam = !actionVersion || actionVersionIsSteam
   useEffect(() => {
-    if (!activeSteamAppId || canLaunch || !game?.record_id) return undefined
+    if (!canPollSteam || !activeSteamAppId || canLaunch || !game?.record_id) return undefined
     let cancelled = false
     const versionName = actionVersion?.version
     const tick = async () => {
@@ -786,7 +788,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       cancelled = true
       clearInterval(id)
     }
-  }, [activeSteamAppId, canLaunch, game?.record_id, actionVersion?.version, onRefresh])
+  }, [canPollSteam, activeSteamAppId, canLaunch, game?.record_id, actionVersion?.version, onRefresh])
 
   // ── Handlers ──────────────────────────────────────────────────────────────
   const launchSelectedGame = async () => {

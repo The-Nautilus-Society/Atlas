@@ -17,7 +17,7 @@ const { getImportRecordStatus, getAtlasData, findExistingRecordForImport,
 // but was never imported. Same latent bug as the bare `db`: the only prior
 // caller passes deleteDatabaseRow:false and never reaches those lines, so
 // nothing exercised them until the download install path enabled the delete.
-const { getGame, getVersionPathsForRecord } = require('../db/versions')
+const { getGame, getVersionPathsForRecord, isSteamInstallPath } = require('../db/versions')
 const { toLocalRecordId } = require('../downloads/recordId')
 // db/index exposes `db` as a getter populated after initializeDatabase().
 // Read through the module at call time; capturing it at require time
@@ -2063,8 +2063,12 @@ module.exports = function registerImporterHandlers(ctx) {
         // Steam's manifest with the selected row and leave other providers alone.
         const versionName = version || 'Steam'
         const selected = current?.versions?.find(row => row.version === versionName)
-        const matchesSteam = (!selected?.source || selected.source === 'steam') &&
-          (!selected?.source_app_id || String(selected.source_app_id) === steamId)
+        // Local imports can also have a null source. Only a legacy Steam
+        // path proves ownership then. Ignore stale named polls after removal.
+        const matchesSteam = selected
+          ? (selected.source === 'steam' || (!selected.source && isSteamInstallPath(selected.game_path))) &&
+            (!selected.source_app_id || String(selected.source_app_id) === steamId)
+          : !version
         const needsPath = !selected?.game_path || path.relative(selected.game_path, installDir || '') !== ''
         if (current && installed && installDir && matchesSteam && needsPath) {
           // Heal the specific Steam version (by name when known, else 'Steam'),
@@ -2072,6 +2076,7 @@ module.exports = function registerImporterHandlers(ctx) {
           await upsertVersion(
             { version: versionName, folder: installDir, execPath: '', folderSize: 0, source: 'steam', sourceAppId: steamId },
             rid,
+            { matchByPath: false },
           )
           changed = true
           // Notify all windows so the library refreshes too.
