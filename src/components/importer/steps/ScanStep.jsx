@@ -1,7 +1,22 @@
+import { useImperativeHandle, useState } from 'react'
 import ScanTable from './ScanTable.jsx'
 
+// Keep intermediate Update Matches ticks inside the progress display so the
+// editable table only renders at the start and end of the matching pass.
+function ScanProgress({ progress, label, matchProgressRef }) {
+  const [matched, setMatched] = useState(progress.value)
+  useImperativeHandle(matchProgressRef, () => setMatched, [])
+  const value = label === 'Updating Matches' ? matched : progress.value
+  return (
+    <div className="flex items-center mb-4">
+      <progress value={value} max={progress.total} className="w-96" />
+      <span className="ml-2">{value}/{progress.total} {label ?? 'Folders Scanned'}</span>
+    </div>
+  )
+}
+
 export default function ScanStep({
-  progress, progressLabel, visibleStats, sortedRows, isNewScanRow, sortConfig,
+  progress, progressLabel, matchProgressRef, visibleStats, sortedRows, isNewScanRow, sortConfig,
   hideMatches, includeUnmatched, forceReimport,
   autoSelectLatestReplaceVersion,
   selectedRowKeys, selectedRowCount = 0, badRowCount = 0, lastSelectedRowKey,
@@ -22,12 +37,7 @@ export default function ScanStep({
     <div className="h-full flex flex-col">
       <div className="shrink-0">
         <h2 className="text-xl mb-4">Scan Results</h2>
-        <div className="flex items-center mb-4">
-          <progress value={progress.value} max={progress.total} className="w-96" />
-          <span className="ml-2">
-            {progress.value}/{progress.total} {progressLabel ?? 'Folders Scanned'}
-          </span>
-        </div>
+        <ScanProgress key={progressLabel} progress={progress} label={progressLabel} matchProgressRef={matchProgressRef} />
         {importMode === 'renpySaves' && (
           <div className="mb-4 border border-border bg-primary p-3 text-sm">
             <div style={{ overflowWrap: 'anywhere' }}>

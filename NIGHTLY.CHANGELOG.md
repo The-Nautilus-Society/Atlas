@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Speed up Update Matches in large importer scans by batching progress updates (#114).
+
 - Avoid listing downloaded screenshots twice when older preview rows lack their source URLs (#415).
 
 - Sort Wishlist titles by current likes, community ratings, and thread updates. Show sort options that apply to saved titles (#336).
