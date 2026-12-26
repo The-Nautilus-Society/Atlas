@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Updates (#411)** A title installed at v0.08 or v0.08 Demo now shows an available update to v0.1.
+
 - **Steam (#303)** Installing a second Steam version now updates its own library path so it can be launched.
 
 - **Imports (#305)** Dropping a Windows game EXE into Browse or a local title also copies its sibling files and folders.
