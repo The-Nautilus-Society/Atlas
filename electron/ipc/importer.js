@@ -2,7 +2,7 @@
 
 const { writeConfigAtomic } = require('../config/writeConfigAtomic')
 const { ipcMain, dialog, BrowserWindow, app } = require('electron')
-const { downloadImages, buildBannerBaseName } = require('../imageUtils')
+const { downloadImages } = require('../imageUtils')
 const { findNewRemoteUrls, sourceFromRemoteUrl } = require('../db/mediaSources')
 const path = require('path')
 const appLog = require('../appLog')
@@ -11,8 +11,7 @@ const fsp = require('fs').promises
 const cp = require('child_process')
 const { Worker } = require('worker_threads')
 const { calculatePathSize } = require('../pathSize')
-const { getImportRecordStatus, getAtlasData, findExistingRecordForImport,
-        checkRecordExist, checkPathExist } = require('../db/atlas')
+const { getImportRecordStatus, getAtlasData } = require('../db/atlas')
 // getVersionPathsForRecord is used inside replaceInstalledVersionAfterImport
 // but was never imported. Same latent bug as the bare `db`: the only prior
 // caller passes deleteDatabaseRow:false and never reaches those lines, so
@@ -159,9 +158,6 @@ const {
   buildStructuredImportPath,
   toPositiveInteger,
   getLewdCornerIdFromGame,
-  TARBALL_SUFFIXES,
-  isCompoundTarballPath,
-  getArchiveExtension,
   getConfiguredExtractionExtensions,
   isArchiveFilePath,
   isRarArchivePath,
@@ -1618,19 +1614,18 @@ async function copyDroppedLaunchable(sourcePath, targetBase) {
 module.exports = function registerImporterHandlers(ctx) {
   handlerCtx = ctx;
   const {
-    mainWindow, importerWindow, appConfig, configPath, dataDir,
+    mainWindow, appConfig, configPath, dataDir,
     searchAtlas, searchAtlasByF95Id, findF95Id, getAtlasData,
     addAtlasMapping, GetAtlasIDbyRecord, checkPathExist, findExistingRecordForImport,
     getImportRecordStatus, checkRecordExist, addGame, addVersion,
     upsertVersion, updateVersion, updateGame, updateFolderSize, getSteamIDbyRecord,
-    addSteamMapping, getBannerUrl, getScreensUrlList,
+    addSteamMapping,
     updateBanners, updatePreviews,
     getRemoteBannerUrl, getRemotePreviewUrls,
     getStoredPreviewUrls, getStoredBannerUrls,
     getAllDownloadableAssetUrlsForRecord, upsertMediaAsset,
-    getVersionForRecord, getVersionPathsForRecord,
-    deleteVersion, deleteGameCompletely, deleteTitleRecord,
-    getTrustedVersion, isAllowedDeletionPath, isPathInside,
+    getVersionForRecord,
+    isAllowedDeletionPath, isPathInside,
     normalizeForPathCompare, removeEmptyParentDirectories,
     showExecutableChooser,
     startSteamScan, startScan, getAssetBasePath, getMediaStorageMode,
@@ -3501,7 +3496,6 @@ async function runGameImport(event, params, session) {
     sourceRoot,
     deleteAfter,
     deleteSourceArchiveAfterImport,
-    scanSize,
     downloadBannerImages,
     downloadPreviewImages,
     previewLimit,
@@ -4521,7 +4515,7 @@ async function runGameImport(event, params, session) {
 
         const recordId = importedGame.recordId;
         const ids = await resolveImportMediaIdentifiers(recordId, importedGame);
-        const { dbAtlasId, f95Id, steamId, gogId } = ids;
+        const { dbAtlasId, steamId, gogId } = ids;
 
         if (steamId) {
           try {

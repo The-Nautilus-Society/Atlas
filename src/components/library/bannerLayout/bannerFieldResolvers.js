@@ -145,17 +145,6 @@ const splitCommaList = (value) => {
   return arr.map((v) => String(v).trim()).filter(Boolean)
 }
 
-const compactTags = (value) => {
-  const tags = Array.isArray(value)
-    ? value
-    : String(value || '').split(/[,|;]/)
-  const cleanTags = tags.map((tag) => String(tag).trim()).filter(Boolean)
-  if (cleanTags.length === 0) return ''
-  const shown = cleanTags.slice(0, 3)
-  const extra = cleanTags.length - shown.length
-  return extra > 0 ? `${shown.join(', ')} +${extra}` : shown.join(', ')
-}
-
 const installedVersionCount = (game = {}) => {
   const versions = Array.isArray(game.versions) ? game.versions : []
   const count = versions.filter((version) => version?.isInstalled !== false).length

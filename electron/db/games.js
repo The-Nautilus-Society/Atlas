@@ -1,13 +1,7 @@
 'use strict'
 
-const path = require('path')
-const fs = require('fs')
-const fsPromises = fs.promises
 const dbModule = require('./index')
 const getDb = () => dbModule.db
-const { toLocalAssetPath, normalizeMediaStorageMode,
-        buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
-const { mapVersionRow, getVersionPathsForRecord } = require('./versions')
 const { collectGameMedia, cleanupGameMedia, cleanupGameArtworkFolder } = require('./media')
 const { withTransaction, withWriteLock } = require('./writeLock')
 const { normalizePlaystate } = require('./playstates')

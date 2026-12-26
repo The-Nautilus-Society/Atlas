@@ -1,5 +1,5 @@
 // content.js - Atlas Browser Extension Content Script
-/* global chrome, module */
+/* global module */
 ;(function () {
   let gamesList = []
   let userSettings = {

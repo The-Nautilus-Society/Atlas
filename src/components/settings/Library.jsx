@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { saveLibrarySetting, saveLibrarySettings } from '../../utils/librarySettings.js'
 import EditablePathField from '../ui/EditablePathField.jsx'
 

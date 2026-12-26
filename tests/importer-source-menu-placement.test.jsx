@@ -4,9 +4,10 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import ImporterSourceMenu from '../src/components/importer/ImporterSourceMenu.jsx'
 
 describe('ImporterSourceMenu placement', () => {
-  it('anchors the sidebar menu to the bottom of the Add button', () => {
+  it('opens above the sidebar Add button and passes the selected GOG source to the importer', () => {
+    const onSelect = vi.fn()
     render(
-      <ImporterSourceMenu placement="sidebar" onSelect={vi.fn()}>
+      <ImporterSourceMenu placement="sidebar" onSelect={onSelect}>
         {({ toggle, buttonProps }) => (
           <button type="button" onClick={toggle} {...buttonProps}>Add</button>
         )}
@@ -18,5 +19,9 @@ describe('ImporterSourceMenu placement', () => {
     // jsdom cannot paint the menu, so pin the class that decides which edge it grows from.
     expect(menu.className).toContain('bottom-0')
     expect(menu.className).not.toContain('top-0')
+
+    fireEvent.click(screen.getByRole('menuitem', { name: /GOG Library/ }))
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('gog')
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 })

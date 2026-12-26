@@ -21,7 +21,7 @@ import GameTree from './components/library/GameTree.jsx'
 import CollectionsView from './components/collections/CollectionsView.jsx'
 import CollectionModal from './components/collections/CollectionModal.jsx'
 import BulkTagModal from './components/collections/BulkTagModal.jsx'
-import { useCollections, UNCATEGORIZED_ID } from './hooks/useCollections.js'
+import { useCollections } from './hooks/useCollections.js'
 import { useEscapeKey } from './hooks/useEscapeKey.js'
 import { retainImage } from './utils/imageRetention.js'
 import { toMediaSrc } from './utils/mediaSrc.js'
@@ -49,7 +49,7 @@ import { useAppUpdate } from './hooks/useAppUpdate.js'
 import { useWindowState } from './hooks/useWindowState.js'
 import { useTheme } from './theme/ThemeProvider.jsx'
 import { useBannerTemplate } from './theme/BannerTemplateProvider.jsx'
-import { getGameTitle, normalizeGameForRenderer } from './utils/gameDisplay.js'
+import { normalizeGameForRenderer } from './utils/gameDisplay.js'
 import { getWishlistIdentityKey, withWishlistStates } from './utils/wishlistIdentity.js'
 import {
   buildWishlistPayload, canToggleWishlist, isGameInstalled,
@@ -182,7 +182,6 @@ const App = () => {
       shadowEnabled: layout?.shadow?.enabled === true,
     }
   }, [selectedBannerTemplate])
-  const [importStatus, setImportStatus] = useState({ text: '', progress: 0, total: 0 })
   const [importProgress, setImportProgress] = useState({ text: '', progress: 0, total: 0 })
   const [dbUpdateStatus, setDbUpdateStatus] = useState({ text: '', progress: 0, total: 0 })
   const [refreshLibraryModalOpen, setRefreshLibraryModalOpen] = useState(false)
@@ -632,7 +631,7 @@ const App = () => {
         : 'Games'
 
   const { isMaximized, version, handleWindowStateChanged, loadVersion } = useWindowState()
-  const { theme, layout, accentBarEnabled, filterSidebarSide, filterSidebarMode, logoVariant } = useTheme()
+  const { layout, accentBarEnabled, filterSidebarSide, filterSidebarMode, logoVariant } = useTheme()
   const isTopNav = layout === 'topnav'
   // The Favorites nav button is a filtered LOCAL view (built-in saved
   // filter), not its own libraryMode — so its active state must track that
@@ -2027,10 +2026,6 @@ const App = () => {
     // so it can't safely read the latest libraryMode from a stale closure;
     // refreshing all three lists is cheap and keeps each one correct
     // whenever the user does switch to it.
-    const handleSearchDefaultsChanged = (_event, payload) => {
-      applyDefaultSearchFields(payload?.defaultFields)
-    }
-
     const handleMetadataChanged = () => {
       fetchGames()
       if (browseAvailableRef.current) {
@@ -3088,22 +3083,6 @@ const App = () => {
                 Update {formatProgressNumber(
                   Math.min(Math.floor(Math.max(dbUpdateStatus.progress, 0)) + 1, dbUpdateStatus.total),
                 )}/{formatProgressNumber(dbUpdateStatus.total)}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {importStatus.text && (
-        <div className="absolute bottom-[60px] left-1/2 transform -translate-x-1/2 w-[600px] bg-primary flex items-center justify-center p-2 z-[1500]">
-          <div className="flex items-center w-[540px]">
-            <span className="w-[300px] text-[10px] text-text">{importStatus.text}</span>
-            <div className="relative w-[300px]">
-              <div className="h-[15px] bg-progressBackground rounded overflow-hidden">
-                <div className="h-full bg-progressForeground" style={{ width: `${(importStatus.progress / importStatus.total) * 100}%` }}></div>
-              </div>
-              <span className="absolute inset-0 flex items-center justify-center text-[10px] text-text">
-                File {formatProgressNumber(importStatus.progress, { clamp: false })}/{formatProgressNumber(importStatus.total, { clamp: false })}
               </span>
             </div>
           </div>

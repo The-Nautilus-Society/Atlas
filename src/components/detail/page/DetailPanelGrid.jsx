@@ -21,7 +21,6 @@ import { useState } from 'react'
 const MIN_COLS = 1
 const MAX_COLS = 5
 const DEFAULT_FIXED_PX = 320
-const DEFAULT_SPAN = { previews: 2 } // only used when migrating very old data
 
 export const DEFAULT_DETAIL_LAYOUT = {
   rows: [

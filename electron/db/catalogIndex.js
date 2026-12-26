@@ -47,8 +47,8 @@ const {
 } = require('./searchFields')
 const { extractUrlId } = require('./urlIdExtractor')
 const { hasGamesPlusAccess } = require('../accounts/accountStore')
-const { buildTagsFilterValue, normalizeTagText, normalizeTagList, splitTagSources } = require('./tagTokens')
-const { tokenPredicate, escapeLike } = require('./tagFilterSql')
+const { buildTagsFilterValue, normalizeTagText, normalizeTagList } = require('./tagTokens')
+const { escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
 
 // A search payload may carry `fields` (current) or `type` (legacy). Neither

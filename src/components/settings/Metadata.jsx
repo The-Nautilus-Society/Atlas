@@ -122,7 +122,6 @@ const Metadata = () => {
   const [mediaStorageMode, setMediaStorageMode] = useState('stream')
   const [downloadPreviews, setDownloadPreviews] = useState(false)
   const [sourceOrder, setSourceOrder] = useState(['f95', 'lewdcorner', 'steam', 'gog'])
-  const [steamAssetSourceOrder] = useState(['getitems', 'fastly', 'akamaihd']) // fixed default; no longer user-configurable
   const [mediaDownloadConcurrency, setMediaDownloadConcurrency] = useState(3)
   const [mediaPerHostConcurrency, setMediaPerHostConcurrency] = useState(2)
   const [mediaRequestDelayMs, setMediaRequestDelayMs] = useState(100)

@@ -12,7 +12,6 @@ const fs = require('fs')
 const { rebuildTable } = require('./writeLock')
 
 let db
-let cachedFilterOptions = null
 let atlasIdNameMigrationRan = false
 let f95AtlasIdUniqueMigrationRan = false
 

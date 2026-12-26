@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Remove eight unused interface components and obsolete code in the renderer and Electron processes.
+
 - Count folder setup toward the two-download limit and show a retryable failure if Atlas cannot prepare the download folder (#551).
 
 - Keep each imported GOG version's product ID and use Galaxy when the scanner offers Launch via GOG without an executable (#552, #553).

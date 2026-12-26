@@ -14,7 +14,6 @@ const ACCOUNT_SITES = [
 
 const Accounts = () => {
   const [accounts, setAccounts] = useState([])
-  const [loading, setLoading] = useState(true)
   const [modalOpen, setModalOpen] = useState(false)
   const [modalSite, setModalSite] = useState(null)
   const [tiers, setTiers] = useState({})
@@ -95,8 +94,6 @@ const Accounts = () => {
     } catch (err) {
       console.error('Failed to load accounts:', err)
       setAccounts([])
-    } finally {
-      setLoading(false)
     }
   }, [])
 
