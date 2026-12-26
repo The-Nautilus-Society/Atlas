@@ -17,18 +17,22 @@ const { validateGameMetadataOverrides } = require('../electron/db/repair')
 
 let tmpDir
 
-// initializeDatabase runs several CREATE TABLE + ALTER statements on the
-// callback queue; give them a tick to settle before we use the connection.
-const settle = () => new Promise((r) => setTimeout(r, 300))
-
 beforeAll(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-edit-test-'))
   dbIndex.initializeDatabase(tmpDir)
-  await settle()
+  // Queue the probe on the initializer's connection behind its schema writes.
+  // SQLite must resolve the games table even when the fresh library is empty.
+  await new Promise((resolve, reject) => {
+    dbIndex.db.serialize(() => {
+      dbIndex.db.get('SELECT record_id FROM games LIMIT 0', err => err ? reject(err) : resolve())
+    })
+  })
 })
 
 afterAll(async () => {
-  try { dbIndex.db && dbIndex.db.close() } catch { /* ignore */ }
+  await new Promise((resolve, reject) => {
+    dbIndex.db.close(err => err ? reject(err) : resolve())
+  })
   try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
 })
 
