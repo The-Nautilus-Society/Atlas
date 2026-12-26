@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Keep retained archives when removing completed downloads from the list (#547) and use manually selected files without deleting them on retry (#548).
+
+- Preserve local versions when checking whether a mapped Steam game has finished installing (#549).
+
 - Keep the left filter overlay clear of the navigation rail and use the theme accent for the selected top navigation label (#177).
 
 - Restore the last-used Library, Browse and Wishlist filters when switching views in the same window (#151).

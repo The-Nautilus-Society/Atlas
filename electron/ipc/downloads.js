@@ -548,20 +548,10 @@ function registerDownloadsHandlers(ctx = {}) {
       if (picked.canceled || !picked.filePaths?.length) {
         return { success: false, canceled: true };
       }
-      const filePath = picked.filePaths[0];
-      await downloadsDb.updateDownload(id, {
-        filePath,
-        fileName: path.basename(filePath),
-        source: "manual",
-      });
-      // Reuse the normal completion path so a manually attached file goes through
-      // the same verify -> extract -> attach steps as a fetched one.
-      const adopted = await manager.adoptFile(filePath);
-      if (adopted == null) {
-        // The matcher is conservative and may not tie the file to this item, but
-        // the user explicitly chose it, so force it through.
-        await manager.retry(id).catch(() => {});
-      }
+      // The picker already identifies the row. Retrying a failed match
+      // would delete a manually downloaded file from the watched folder.
+      const adopted = await manager.adoptFile(picked.filePaths[0], item.id);
+      if (adopted == null) return { success: false, error: "This download is no longer waiting for a file." };
       await broadcastSummary();
       return { success: true };
     } catch (err) {
