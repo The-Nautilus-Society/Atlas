@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { builtInSavedFilters, getDefaultSortDirectionForSort, normalizeFilterState } from '../../hooks/useFilters.js'
+import { wishlistSortKeys, builtInSavedFilters, getDefaultSortDirectionForSort, normalizeFilterState } from '../../hooks/useFilters.js'
 import { useDebouncedSearch } from '../../hooks/useDebouncedSearch.js'
 import SavedFiltersPanel from './SavedFiltersPanel.jsx'
 import SearchScopePicker from './SearchScopePicker.jsx'
@@ -569,7 +569,7 @@ const SearchSidebar = ({
                 </span>
               </div>
               <div className="grid grid-cols-5 gap-1">
-                {SORT_OPTIONS.map((opt) => {
+                {SORT_OPTIONS.filter(opt => !isWishlistMode || wishlistSortKeys.has(opt.value)).map((opt) => {
                   const active = selectedFilters.sort === opt.value
                   return (
                     <button

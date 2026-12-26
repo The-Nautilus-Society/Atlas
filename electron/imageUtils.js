@@ -264,6 +264,27 @@ async function writeStillImages(imageBytes, targets, preserveSource = false) {
 }
 
 
+// Reuse older WebP downloads. Chromium can play GIF frames directly, so
+// copying them avoids holding a media refresh open for a full animation encode.
+async function saveAnimatedImage(imagePath, loadImageBytes) {
+  const base = `${imagePath}_animated`;
+  for (const ext of [".gif", ".webp"]) {
+    if (fs.existsSync(base + ext)) return { path: base + ext, existing: true };
+  }
+  const bytes = await loadImageBytes();
+  const metadata = await getImageMetadata(bytes, { animated: true });
+  if (!hasMultiplePages(metadata)) return null;
+  if (metadata.format === "gif") {
+    await fs.promises.writeFile(base + ".gif", bytes);
+    return { path: base + ".gif", existing: false };
+  }
+  await sharp(bytes, { animated: true })
+    .resize({ width: 1260, withoutEnlargement: true })
+    .webp({ quality: 90, effort: 4, loop: 0 })
+    .toFile(base + ".webp");
+  return { path: base + ".webp", existing: false };
+}
+
 async function downloadImages(
   recordId,
   atlasId,
@@ -487,48 +508,19 @@ async function downloadImages(
 
       if (!preserveSource && isPotentialAnimatedImage(ext)) {
         try {
-          const animatedWebpPath = `${imagePath}_animated.webp`;
-          const existedBefore = fs.existsSync(animatedWebpPath);
-          if (existedBefore) {
-            // Already have the animated derivative — don't decode every frame
-            // just to re-confirm it's animated. Register the existing file.
-            await verifyTrackedFile(animatedWebpPath, true);
-            await updateBanners(recordId, `${relativePath}_animated.webp`, "animated", bannerUrl);
+          const animation = await saveAnimatedImage(imagePath, loadImageBytes);
+          if (animation) {
+            const relative = `${relativePath}_animated${path.extname(animation.path)}`;
+            await verifyTrackedFile(animation.path, animation.existing);
+            await updateBanners(recordId, relative, "animated", bannerUrl);
             result.bannerRowsWritten++;
             result.downloaded++;
             imageProgress++;
             reportProgress();
-          } else {
-            await loadImageBytes();
-            // Single animated decode here decides frame count AND is reused by
-            // the encode below (sharp re-reads from bytes, but we avoid the
-            // earlier separate metadata pass on already-existing files).
-            const animatedMetadata = await getImageMetadata(imageBytes, {
-              animated: true,
-            });
-            if (hasMultiplePages(animatedMetadata)) {
-              await sharp(imageBytes, { animated: true })
-                .resize({ width: 1260, withoutEnlargement: true })
-                .webp({
-                  quality: 90,
-                  // effort 4 (was 6): 6 is sharp's slowest webp setting and is
-                  // the dominant cost for animated GIFs with many frames. 4 is
-                  // substantially faster with negligible size/quality change.
-                  effort: 4,
-                  loop: 0,
-                })
-                .toFile(animatedWebpPath);
-              await verifyTrackedFile(animatedWebpPath, false);
-              await updateBanners(recordId, `${relativePath}_animated.webp`, "animated", bannerUrl);
-              result.bannerRowsWritten++;
-              result.downloaded++;
-              imageProgress++;
-              reportProgress();
-            }
           }
         } catch (animatedErr) {
           console.warn(
-            `Failed to create animated WebP banner for ${recordId}:`,
+            `Failed to save animated banner for ${recordId}:`,
             animatedErr,
           );
           result.errors.push(`Animated banner: ${animatedErr.message || animatedErr}`);
@@ -694,42 +686,19 @@ async function downloadImages(
 
       if (!preserveSource && isPotentialAnimatedImage(ext)) {
         try {
-          const animatedPreviewPath = `${imagePath}_animated.webp`;
-          const existedBefore = fs.existsSync(animatedPreviewPath);
-          if (existedBefore) {
-            // Already have it — skip the full animated frame decode.
-            await verifyTrackedFile(animatedPreviewPath, true);
-            await updatePreviews(recordId, `${relativePath}_animated.webp`, url);
+          const animation = await saveAnimatedImage(imagePath, loadImageBytes);
+          if (animation) {
+            const relative = `${relativePath}_animated${path.extname(animation.path)}`;
+            await verifyTrackedFile(animation.path, animation.existing);
+            await updatePreviews(recordId, relative, url);
             result.previewRowsWritten++;
-            result.localPreviewPaths.push(`${relativePath}_animated.webp`);
+            result.localPreviewPaths.push(relative);
             animatedPreviewSaved = true;
             result.downloaded++;
-          } else {
-            await loadImageBytes();
-            const animatedMetadata = await getImageMetadata(imageBytes, {
-              animated: true,
-            });
-            if (hasMultiplePages(animatedMetadata)) {
-              await sharp(imageBytes, { animated: true })
-                .resize({ width: 1260, withoutEnlargement: true })
-                .webp({
-                  quality: 90,
-                  // effort 4 (was 6) — see the animated banner note above.
-                  effort: 4,
-                  loop: 0,
-                })
-                .toFile(animatedPreviewPath);
-              await verifyTrackedFile(animatedPreviewPath, false);
-              await updatePreviews(recordId, `${relativePath}_animated.webp`, url);
-              result.previewRowsWritten++;
-              result.localPreviewPaths.push(`${relativePath}_animated.webp`);
-              animatedPreviewSaved = true;
-              result.downloaded++;
-            }
           }
         } catch (animatedErr) {
           console.warn(
-            `Failed to create animated WebP preview for ${recordId} from ${url}:`,
+            `Failed to save animated preview for ${recordId} from ${url}:`,
             animatedErr,
           );
           result.errors.push(`Animated preview ${i + 1}: ${animatedErr.message || animatedErr}`);

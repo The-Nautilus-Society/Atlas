@@ -1,24 +1,27 @@
 import useImageFallback from '../../../hooks/useImageFallback.js'
 import SafeImage from '../../ui/SafeImage.jsx'
-import { isSteamGame, isGogGame, htmlToText } from './gameDetailUtils.js'
+import { getSteamAppId, selectedSteamAppId, isGogGame, htmlToText } from './gameDetailUtils.js'
 
 // About / description panel shown directly beneath the action bar. Hidden by
 // default; toggled by the info button in the action bar. Steam-style: the
 // description is clamped to a few lines with an inline "Read More" that expands
 // it in place. For Steam/GOG games it also shows the portrait box art on the left.
-export default function InfoPanel({ game, latestVersion, isUpdateAvailable }) {
-  const appid = game.steam_appid || game.steam_id
-  const steam = isSteamGame(game)
+export default function InfoPanel({ game, selectedVersion, latestVersion, isUpdateAvailable }) {
+  const primaryAppId = getSteamAppId(game)
+  const seasonAppId = selectedSteamAppId(selectedVersion)
+  const appid = seasonAppId || primaryAppId
+  const useRecordArt = !seasonAppId || String(seasonAppId) === String(primaryAppId)
   const gog = isGogGame(game)
 
   const capsuleChain = [
-    game.steam_library_capsule,
+    useRecordArt && game.steam_library_capsule,
+    seasonAppId && selectedVersion.steam_library_capsule,
     appid && `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/library_600x900.jpg`,
     // GOG box art (portrait) lives in gog_library_capsule.
-    game.gog_library_capsule,
+    useRecordArt && game.gog_library_capsule,
   ].filter(Boolean)
   const { src: capsuleUrl, failed: capsuleFailed } = useImageFallback(capsuleChain)
-  const showCapsule = (steam || gog) && capsuleUrl && !capsuleFailed
+  const showCapsule = (appid || gog) && capsuleUrl && !capsuleFailed
 
   const description = htmlToText(game.overview)
   const changelog = htmlToText(game.changelog)

@@ -519,11 +519,14 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
            LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
            LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
            WHERE steam_screens.steam_id = steam_mappings.steam_id
-              OR screen_steam_data.atlas_id = atlas_mappings.atlas_id
-              OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_screens.steam_id || '"%'
-              OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
-              OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
-              OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
+              -- A corrected local Steam mapping takes precedence over stale catalog links.
+              OR (steam_mappings.steam_id IS NULL AND (
+                screen_steam_data.atlas_id = atlas_mappings.atlas_id
+                OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_screens.steam_id || '"%'
+                OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
+                OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
+                OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
+              ))
            UNION ALL
            SELECT 'atlas_preview' AS asset_type, preview_url AS url
            FROM atlas_previews
@@ -789,12 +792,16 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
         LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
         LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
         WHERE steam_screens.steam_id = steam_mappings.steam_id
-           OR screen_steam_data.atlas_id = atlas_mappings.atlas_id
-           OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_screens.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_screens.steam_id || '"%'
+           OR (? AND screen_steam_data.atlas_id = atlas_mappings.atlas_id)
+           -- A corrected local Steam mapping takes precedence over stale catalog links.
+           OR (steam_mappings.steam_id IS NULL AND (
+             screen_steam_data.atlas_id = atlas_mappings.atlas_id
+             OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_screens.steam_id || '"%'
+             OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
+             OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
+             OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
+             OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_screens.steam_id || '"%'
+           ))
            -- Same version-row linkage as above.
            OR steam_screens.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
         UNION
@@ -826,7 +833,7 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
       ORDER BY sort_order
     `;
 
-    getDb().all(query, [recordId, recordId, recordId, recordId, recordId, recordId, recordId], (err, rows) => {
+    getDb().all(query, [recordId, recordId, recordId, recordId, recordId, options.includeCatalogSeasons ? 1 : 0, recordId, recordId], (err, rows) => {
       if (err) {
         reject(err);
         return;
@@ -913,6 +920,16 @@ const resolveLocalPreview = async (row, appPath, isDev) => {
   };
 };
 
+// Before remote_url was stored, the downloader named each screenshot by source
+// and one-based gallery position. Use that slot only for display: it is not a
+// durable URL mapping, and a season-filtered list has different positions.
+const legacyPreviewSlot = (filePath) => {
+  const match = /^preview_(steam|f95|lewdcorner|gog|atlas)_(\d+)_(?:pr|animated)\.(?:webp|avif|gif|png|jpe?g)$/i.exec(
+    path.basename(normalizePath(filePath || ""))
+  );
+  return match && { source: match[1].toLowerCase(), index: Number(match[2]) - 1 };
+};
+
 // Sorts screenshot items by user-defined preview_sort position. Items that HAVE
 // a preview_sort row lead, ordered by their stored position (created_at breaks
 // ties). Items WITHOUT a preview_sort row keep their natural (array) order and
@@ -954,6 +971,8 @@ const getPreviews = async (recordId, appPath, isDev, mediaStorageMode = "stream"
       ),
       getRemotePreviewUrls(recordId, {
         sourceOrder: mediaStorageMode?.sourceOrder,
+        // The viewer can browse related seasons without downloading their screenshots.
+        includeCatalogSeasons: true,
         sourceAppId,
       }),
       dbAll(`SELECT groups_json FROM f95_artwork_order WHERE record_key = ?`, [String(recordId)]).catch(() => []),
@@ -983,6 +1002,8 @@ const getPreviews = async (recordId, appPath, isDev, mediaStorageMode = "stream"
     // them by key instead of exact string. Disk copy wins; videos exempt.
     // Rows still resolve to one item each (missing disk file falls back to
     // remote_url) enriched with source/location before dedupe.
+    const remoteScreens = remoteAll.filter(url => !isPreviewVideo(url));
+    const downloadMode = (mediaStorageMode?.mode ?? mediaStorageMode) === "download";
     const localItems = [];
     const seen = new Set();
     const seenTwinKeys = new Set();
@@ -990,7 +1011,12 @@ const getPreviews = async (recordId, appPath, isDev, mediaStorageMode = "stream"
       const item = await resolveLocalPreview(row, appPath, isDev);
       if (!item) continue;
       const isCustom = row.is_custom === 1 || row.is_custom === true;
-      const source = isCustom ? "custom" : sourceFromRemoteUrl(row.remote_url) || "atlas";
+      const slot = !isCustom && !row.remote_url && item.type === "image" && legacyPreviewSlot(row.path);
+      const source = isCustom ? "custom" : sourceFromRemoteUrl(row.remote_url) || slot?.source || "atlas";
+      if (downloadMode && slot && !sourceAppId) {
+        const candidate = remoteScreens[slot.index];
+        if (candidate && sourceFromRemoteUrl(candidate) === slot.source) seen.add(candidate);
+      }
       // Season scope for disk rows: a downloaded file's name carries no
       // identity, so its season is recovered from the appid embedded in its
       // stored remote_url. When a Steam season is selected, another season's
@@ -1013,9 +1039,9 @@ const getPreviews = async (recordId, appPath, isDev, mediaStorageMode = "stream"
     }
 
     // Remote screenshots with no local twin, by URL or content key.
-    const uniqueRemoteScreenshots = remoteAll
+    const uniqueRemoteScreenshots = remoteScreens
       .filter((u) => {
-        if (isPreviewVideo(u) || seen.has(u)) return false;
+        if (seen.has(u)) return false;
         const key = previewTwinKey(u);
         if (key) {
           if (seenTwinKeys.has(key)) return false;

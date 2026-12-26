@@ -163,6 +163,8 @@ const sortTypes = [
   'fileSize',
   'personalRating',
 ]
+export const wishlistSortKeys = new Set(['name', 'creator', 'lastUpdated', 'likes', 'rating', 'newRelease', 'dateAdded'])
+
 const defaultDescSortTypes = ['newRelease', 'dateAdded', 'lastUpdated', 'likes', 'views', 'rating', 'installedVersionCount', 'newlyInstalled', 'newlyPlayed', 'playtime', 'fileSize', 'personalRating']
 
 export const getDefaultSortDirectionForSort = (sort) =>
@@ -375,7 +377,9 @@ export const loadViewDefault = (mode, storage) => {
   const { filters, sorting } = readStoredViewDefault(mode, storage)
   // Favorites is a Library shortcut, but its defaults must never show non-favorites.
   const scope = mode === 'favorites' ? { favoritesOnly: true, excludeFavorites: false } : {}
-  return normalizeFilterState({ ...defaultFilters, ...filters, ...sorting, ...scope })
+  const defaults = normalizeFilterState({ ...defaultFilters, ...filters, ...sorting, ...scope })
+  if (mode === 'wishlist' && !wishlistSortKeys.has(defaults.sort)) return { ...defaults, sort: 'name', sortDirection: 'asc' }
+  return defaults
 }
 
 const writeViewDefault = (mode, value, storage) => {

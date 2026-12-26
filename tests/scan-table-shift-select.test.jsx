@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, cleanup, fireEvent, waitFor } from '@testing-library/react'
 
+import Importer from '../src/components/importer/Importer.jsx'
 import ScanTable from '../src/components/importer/steps/ScanTable.jsx'
 
 // #119: Shift+click selects a range of scan rows, but the browser also treats
@@ -73,4 +74,29 @@ it('restores a manually resized Database Match column after reopening the scanne
   const second = mount()
   expect(second.container.querySelectorAll('col')[index].style.width).toBe((width + 65) + 'px')
   window.localStorage.removeItem('atlas.scanTable.widths')
+})
+
+it('Update Matches completes every lookup without publishing progress per stale row (#114)', async () => {
+  const api = window.electronAPI = {
+    log: vi.fn(), onWindowStateChanged: vi.fn(), onScanProgress: vi.fn(),
+    onScanComplete: vi.fn(), onScanCompleteFinal: vi.fn(), onPromptSteamDirectory: vi.fn(),
+    removeAllListeners: vi.fn(), getConfig: async () => ({}), getDefaultGameFolder: async () => '',
+    searchAtlas: vi.fn(async () => []), getImportRecordStatus: async () => ({ status: 'new' }),
+    sendUpdateProgress: vi.fn(),
+  }
+  const games = Array.from({ length: 8 }, (_, i) => ({
+    title: `Unmatched ${i}`, folder: `/scan/game${i}`, results: [],
+  }))
+  const page = render(<Importer />)
+  await act(async () => api.onScanCompleteFinal.mock.calls[0][0](games))
+  // Fast IPC replies in one reporting interval should require only the final tick.
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1000)
+  try {
+    fireEvent.click(page.getByRole('button', { name: 'Update Matches' }))
+    await waitFor(() => expect(page.getByRole('button', { name: 'Update Matches' }).disabled).toBe(false))
+    expect(api.searchAtlas).toHaveBeenCalledTimes(games.length)
+    expect(api.sendUpdateProgress.mock.calls).toEqual([[{ value: games.length, total: games.length }]])
+  } finally {
+    clock.mockRestore()
+  }
 })

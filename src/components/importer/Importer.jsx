@@ -114,6 +114,7 @@ const Importer = () => {
 
   // ── Scan results ──────────────────────────────────────────────────────────
   const [progress, setProgress] = useState(initialScanProgress)
+  const matchProgressRef = useRef(null)
   const [progressLabel, setProgressLabel] = useState(null)
   const [gamesList, setGamesList] = useState([])
   const [hideMatches, setHideMatches] = useState(false)
@@ -1567,6 +1568,19 @@ const Importer = () => {
     // Counts only the rows actually being worked, so the progress bar measures
     // the work rather than the list length.
     let processed = 0
+    let lastProgressAt = performance.now()
+    // Pace progress messages independently of the number of visible rows
+    // by elapsed time and yield for cancellation even on rows that skip IPC.
+    const finishRow = async () => {
+      processed += 1
+      const now = performance.now()
+      if (processed === total || now - lastProgressAt < 150) return
+      lastProgressAt = now
+      const value = processed
+      matchProgressRef.current?.(value)
+      window.electronAPI.sendUpdateProgress({ value, total })
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
     for (let i = 0; i < updatedGames.length; i++) {
       if (matchCancelRef.current) break
       let game = { ...updatedGames[i] }
@@ -1574,9 +1588,7 @@ const Importer = () => {
       // one event-loop turn for every already-matched game in the library.
       if (!staleKeys.has(getScanGameKey(game))) continue
       if (!isNewScanRow(game) && game.scanStatus !== 'pendingMatch') {
-        processed += 1
-        setProgress((prev) => ({ ...prev, value: processed }))
-        await new Promise((r) => setTimeout(r, 0))
+        await finishRow()
         continue
       }
       const f95IdStr = normalizeF95IdInput(game.f95Id)
@@ -1584,9 +1596,7 @@ const Importer = () => {
       game = { ...game, f95Id: f95IdStr, lcId: lcIdStr || game.lcId || '', lewdCornerId: lcIdStr || game.lewdCornerId || '' }
       if (game.sourceType !== 'renpySave' && !f95IdStr && !lcIdStr && game.atlasId && game.results?.length === 1 && game.results[0]?.key === 'match' && game.resultVisibility === 'visible') {
         updatedGames[i] = { ...game, matchDirty: false }
-        processed += 1
-        setProgress((prev) => ({ ...prev, value: processed }))
-        await new Promise((r) => setTimeout(r, 0))
+        await finishRow()
         continue
       }
       let data
@@ -1629,10 +1639,7 @@ const Importer = () => {
         if (matchCancelRef.current) break
       }
       updatedGames[i] = { ...game, matchDirty: false }
-      processed += 1
-        setProgress((prev) => ({ ...prev, value: processed }))
-      window.electronAPI.sendUpdateProgress({ value: processed, total })
-      await new Promise((r) => setTimeout(r, 50))
+      await finishRow()
     }
     if (!matchCancelRef.current) {
       setGamesList((prev) => {
@@ -1976,7 +1983,7 @@ const Importer = () => {
 
           {view === 'scan' && (
             <ScanStep
-              progress={progress} progressLabel={progressLabel}
+              progress={progress} progressLabel={progressLabel} matchProgressRef={matchProgressRef}
               visibleStats={visibleStats}
               sortedRows={sortedRows} isNewScanRow={isNewScanRow} sortConfig={sortConfig}
               hideMatches={hideMatches} includeUnmatched={includeUnmatched}

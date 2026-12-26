@@ -8,6 +8,20 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Keep downloaded animated GIF banners and previews in their original format to avoid a slow conversion (#229).
+
+- Speed up Update Matches in large importer scans by batching progress updates (#114).
+
+- Avoid listing downloaded screenshots twice when older preview rows lack their source URLs (#415).
+
+- Sort Wishlist titles by current likes, community ratings, and thread updates. Show sort options that apply to saved titles (#336).
+
+- Open the Library detail from Wishlist when a saved entry matches a local title (#336).
+
+- Show the poster for the selected Steam version in the About panel (#307).
+
+- Use the mapped Steam game for screenshot downloads when the catalog still links a different app (#223).
+
 - **Browse (#465)** The date slider counts today as the first day and displays the selected range consistently across time zones and daylight-saving changes.
 
 - **Bulk import (#230)** Compact archive versions use the matched catalog label when their release digits agree, keeping older builds distinct.

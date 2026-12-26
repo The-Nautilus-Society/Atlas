@@ -1584,6 +1584,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       {showInfo && (
         <InfoPanel
           game={game}
+          selectedVersion={selectedVersion}
           latestVersion={latestVersion}
           isUpdateAvailable={game.isUpdateAvailable}
         />
