@@ -150,6 +150,7 @@ const mapWishlistRow = (row = {}) => {
 
   return {
     wishlist_id: row.wishlist_id,
+    localRecordId: row.local_record_id ?? null,
     record_id: `wishlist:${row.wishlist_id}`,
     // record_id above is a wishlist handle, not a library record and not a
     // `catalog:` ref, so downloads-install could resolve neither and refused
@@ -182,6 +183,8 @@ const mapWishlistRow = (row = {}) => {
     latest_version: latestVersion,
     category: firstText(row.current_category, row.category) || null,
     genre: firstText(row.current_genre, row.genre) || null,
+    likes: row.current_likes ?? null,
+    thread_updated: row.current_thread_updated ?? null,
     rating: firstText(row.current_rating, row.rating) || null,
     language: firstText(row.current_language) || null,
     release_date: firstText(row.current_release_date, row.current_steam_release_date) || null,
@@ -255,7 +258,11 @@ const wishlistHydratedSelect = `
     atlas_data.previews AS current_atlas_previews,
     f95_zone_data.site_url AS current_site_url,
     f95_zone_data.tags AS current_f95_tags,
-    COALESCE(f95_zone_data.rating, lewdcorner_data.rating) AS current_rating,
+    NULLIF(MAX(COALESCE(CAST(f95_zone_data.rating AS REAL), 0),
+               COALESCE(CAST(lewdcorner_data.rating AS REAL), 0)), 0) AS current_rating,
+    NULLIF(MAX(COALESCE(CAST(f95_zone_data.likes AS INTEGER), 0),
+               COALESCE(CAST(lewdcorner_data.likes AS INTEGER), 0)), 0) AS current_likes,
+    COALESCE(NULLIF(f95_zone_data.thread_updated, ''), lewdcorner_data.thread_updated) AS current_thread_updated,
     f95_zone_data.banner_url AS current_f95_banner,
     f95_zone_data.screens AS current_f95_screens,
     lewdcorner_data.site_url AS current_lewdcorner_site_url,
@@ -538,8 +545,16 @@ const toggleWishlistEntry = async (entry = {}) => {
 const getWishlistEntries = () => {
   return new Promise((resolve, reject) => {
     getDb().all(
-      `${wishlistHydratedSelect}
-       ORDER BY wishlist_entries.flagged_at DESC, wishlist_entries.title COLLATE NOCASE ASC`,
+      // Older snapshots can outlive an install. Supply the Library detail ID while
+      // preserving the wishlist handle for removal and other wishlist actions.
+      `SELECT saved.*, COALESCE(
+         (SELECT MIN(record_id) FROM atlas_mappings WHERE atlas_id = saved.current_atlas_id),
+         (SELECT MIN(record_id) FROM f95_zone_mappings WHERE f95_id = saved.current_f95_id),
+         (SELECT MIN(record_id) FROM lewdcorner_mappings WHERE lc_id = saved.current_lc_id),
+         (SELECT MIN(record_id) FROM steam_mappings WHERE steam_id = saved.current_steam_id)
+       ) AS local_record_id
+       FROM (${wishlistHydratedSelect}) AS saved
+       ORDER BY saved.flagged_at DESC, saved.title COLLATE NOCASE ASC`,
       [],
       (err, rows) => {
         if (err) reject(err)
