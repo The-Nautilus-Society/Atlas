@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Fetch missing Steam artwork metadata when saving a manual mapping in Download mode (#84).
+
 - Restore the saved version when reopening a Library title from a stale tile (#215).
 
 - Keep downloaded animated GIF banners and previews in their original format to avoid a slow conversion (#229).

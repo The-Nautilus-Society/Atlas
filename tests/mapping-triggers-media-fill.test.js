@@ -12,6 +12,7 @@ import { createRequire } from 'node:module'
 
 const require_ = createRequire(import.meta.url)
 const ipcHandlers = new Map()
+const fetchSteamMetadata = vi.fn()
 let restoreLoad = null
 
 beforeAll(() => {
@@ -23,6 +24,9 @@ beforeAll(() => {
         BrowserWindow: { getAllWindows: () => [], fromWebContents: () => null },
         shell: {}, app: {}, dialog: {},
       }
+    }
+    if (request === "../scanners/steamscanner" && parent.filename.endsWith("importer.js")) {
+      return { fetchAndStoreSteamData: fetchSteamMetadata }
     }
     // Only the post-install refresh needs a live library connection.
     if (request === '../db/versions' && parent.filename.endsWith('importer.js')) {
@@ -47,7 +51,30 @@ describe('mapping saves start a media fill (#84)', () => {
     const result = await handler({}, { recordId: 5, mappings: { f95_id: '123' } })
     expect(result.error).toBeUndefined()
     expect(result.success).toBe(true)
-    expect(ctx.startBackgroundMediaFill).toHaveBeenCalledWith(5, 'set-manual-mappings')
+    expect(ctx.startBackgroundMediaFill).toHaveBeenCalledWith(5, 'set-manual-mappings', null)
+  })
+
+  it('populates cold Steam metadata before resolving artwork for a manual mapping (#84)', async () => {
+    let cached = false
+    fetchSteamMetadata.mockImplementation(async () => { cached = true })
+    const resolved = []
+    const ctx = {
+      db: { get: (_sql, _params, callback) => callback(null, cached ? { present: 1 } : null) },
+      getMediaStorageMode: () => 'download', getMetadataSourceOrder: () => ['steam'],
+      setManualMappings: async (_id, mappings) => mappings, addSteamMapping: vi.fn(),
+      GetAtlasIDbyRecord: async () => null,
+      getRemoteBannerUrl: async () => { resolved.push(cached); return null },
+      getRemotePreviewUrls: async () => [], getStoredBannerUrls: async () => [],
+      getStoredPreviewUrls: async () => [],
+    }
+    require_('../electron/ipc/games.js').registerGamesHandlers(ctx)
+    require_('../electron/ipc/importer.js')(ctx)
+    const save = () => ipcHandlers.get('set-manual-mappings')({}, { recordId: 5, mappings: { steam_appid: '4349910' } })
+    await save()
+    await vi.waitFor(() => expect(resolved).toEqual([true]))
+    await save()
+    await vi.waitFor(() => expect(resolved).toEqual([true, true]))
+    expect(fetchSteamMetadata).toHaveBeenCalledTimes(1)
   })
 
   it('does not start a fill when the save fails', async () => {
