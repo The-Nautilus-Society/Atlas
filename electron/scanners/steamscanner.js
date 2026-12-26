@@ -207,6 +207,29 @@ function normalizeAssetSourceOrder(raw) {
   return cleaned.length > 0 ? cleaned : DEFAULT_STEAM_ASSET_SOURCE_ORDER;
 }
 
+// GetItems can omit a published logo even when Steam app-info lists its
+// hashed filenames. Take only the filename from the public app-info mirror;
+// the artwork itself always comes from Steam's CDN for the requested app.
+async function fetchAppInfoLogo(steamId) {
+  if (!/^\d+$/.test(String(steamId))) return "";
+  try {
+    const response = await fetch(`https://api.steamcmd.net/v1/info/${steamId}`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return "";
+    const info = await response.json();
+    const logo = info.data?.[steamId]?.common?.library_assets_full?.library_logo;
+    for (const file of [logo?.image2x?.english, logo?.image?.english]) {
+      if (typeof file === "string" && /^(?:[a-f0-9]{40}\/)?logo(?:_2x)?\.png$/i.test(file)) {
+        return STORE_ASSET_BASE + `steam/apps/${steamId}/${file}`;
+      }
+    }
+  } catch (err) {
+    console.warn(`Steam app-info logo lookup failed for ${steamId}:`, err.message);
+  }
+  return "";
+}
+
 // Resolves { header, hero, capsule, logo } for an appid by walking
 // sourceOrder (see normalizeAssetSourceOrder) and, for each field still
 // unresolved, trying the next source in the queue. A field is taken from
@@ -267,6 +290,10 @@ async function resolveLibraryAssets(steamId, sourceOrderSetting) {
     }
   }
 
+  if (!resolved.logo && !rateLimited && sourceOrder.includes("getitems")) {
+    const logo = await fetchAppInfoLogo(steamId);
+    if (logo) resolved.logo = logo;
+  }
   const stillMissing = fields.filter((field) => !resolved[field]);
   if (stillMissing.length > 0) {
     console.log(

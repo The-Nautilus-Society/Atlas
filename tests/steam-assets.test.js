@@ -10,6 +10,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 
 const {
   fetchStoreItemAssets,
+  resolveLibraryAssets,
   steamImageContentKey,
   normalizeAssetSourceOrder,
   DEFAULT_STEAM_ASSET_SOURCE_ORDER,
@@ -88,6 +89,25 @@ describe('fetchStoreItemAssets — asset URL building', () => {
     })
     const a = await fetchStoreItemAssets(4)
     expect(a.logo).toBe('')
+  })
+
+  it('resolves the hashed Steam library logo when GetItems omits it and the flat logo is missing (#275)', async () => {
+    const id = 4349910
+    const hash = 'ad2227c49864e4cab415ed2a6cc337c66d2b300d'
+    const logo = { image: { english: hash + '/logo.png' }, image2x: { english: hash + '/logo_2x.png' } }
+    global.fetch = vi.fn(async (url, options) => {
+      if (options?.method === 'HEAD') return { ok: false }
+      if (url.startsWith('https://api.steampowered.com/')) {
+        return { status: 200, json: async () => ({ response: { store_items: [{ assets: {
+          asset_url_format: 'steam/apps/4349910/${FILENAME}', library_hero: 'hero/library_hero.jpg',
+        } }] } }) }
+      }
+      expect(url).toBe('https://api.steamcmd.net/v1/info/4349910')
+      return { ok: true, json: async () => ({ data: { [id]: { common: { library_assets_full: { library_logo: logo } } } } }) }
+    })
+    const assets = await resolveLibraryAssets(id)
+    expect(assets.logo).toBe(BASE + 'steam/apps/4349910/' + hash + '/logo_2x.png')
+    expect(assets.hero).toBe(BASE + 'steam/apps/4349910/hero/library_hero.jpg')
   })
 
   it('captures logo_position when present', async () => {
