@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Resolve Steam library logos from app-info when the store omits the logo and the usual CDN filenames are missing (#275).
+
 - Fetch missing Steam artwork metadata when saving a manual mapping in Download mode (#84).
 
 - Restore the saved version when reopening a Library title from a stale tile (#215).
