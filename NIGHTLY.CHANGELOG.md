@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Skip Steam trailer manifests when choosing a screenshot to replace a failed banner (#206).
+
 - Resolve Steam library logos from app-info when the store omits the logo and the usual CDN filenames are missing (#275).
 
 - Fetch missing Steam artwork metadata when saving a manual mapping in Download mode (#84).

@@ -14,7 +14,7 @@ afterEach(() => { cleanup(); delete window.electronAPI })
 
 describe('banner falls back to a preview (#206)', () => {
   it('swaps a failed library banner for the first image preview', async () => {
-    const getPreviews = vi.fn().mockResolvedValue(['https://x/clip.mp4', 'https://x/shot1.png', 'https://x/shot2.png'])
+    const getPreviews = vi.fn().mockResolvedValue(['https://x/clip.mp4', 'https://x/trailer.mpd?t=1', 'https://x/shot1.png', 'https://x/shot2.png'])
     window.electronAPI = { getPreviews }
     const game = { record_id: 7, title: 'Game', banner_url: 'https://x/banner.webp' }
     const { container } = render(<BannerLayoutRenderer game={game} layout={null} onSelect={() => {}} />)
