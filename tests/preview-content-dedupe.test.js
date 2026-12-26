@@ -117,6 +117,25 @@ describe('preview cross-representation dedupe (#301)', () => {
   })
 })
 
+describe('cold Steam season previews (#222)', () => {
+  it('resolves uncached catalog seasons for refresh and includes their screenshots once fetched', async () => {
+    await openFreshDatabase()
+    await insertGame(1)
+    await linkSteam(1, 100)
+    await run('INSERT INTO atlas_data (atlas_id, external_ids) VALUES (1, ?)', [
+      JSON.stringify({ steam_appid: '100', steam_appids: [100, 200] }),
+    ])
+    const { getSteamPreviewAppIds } = require('../electron/db/steam.js')
+    expect(await getSteamPreviewAppIds(1)).toEqual([100, 200])
+    await run('INSERT INTO steam_data (steam_id) VALUES (200)')
+    await addSteamScreen(200, 'https://steam.test/season2.jpg')
+    expect(await getRemotePreviewUrls(1)).toContain('https://steam.test/season2.jpg')
+    await run('UPDATE steam_mappings SET steam_id = 300 WHERE record_id = 1')
+    expect(await getSteamPreviewAppIds(1)).toEqual([300])
+    expect(await getRemotePreviewUrls(1)).not.toContain('https://steam.test/season2.jpg')
+  })
+})
+
 describe('preview season scoping (#301)', () => {
   const S1 = 101
   const S2 = 102

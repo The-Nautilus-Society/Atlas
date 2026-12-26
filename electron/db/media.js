@@ -10,6 +10,7 @@ const dbModule = require('./index')
 // what it is. Derived from package.json's publish config (see config/appRepo.js)
 // rather than written out, so it follows the repo when the project changes hands.
 const { userAgent: ATLAS_USER_AGENT } = require('../config/appRepo')
+const { getSteamPreviewAppIds } = require('./steam')
 const getDb = () => dbModule.db
 const { toLocalAssetPath, getAssetBasePath, normalizePath, normalizeMediaStorageMode,
         remoteBannerExpression, buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
@@ -426,7 +427,8 @@ const catalogF95Join = `LEFT JOIN f95_zone_data ON f95_zone_data.f95_id = COALES
   (SELECT MIN(f95_id) FROM f95_zone_data WHERE atlas_id = atlas_mappings.atlas_id)
 )`
 
-const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
+const getAllDownloadableAssetUrlsForRecord = async (recordId, options = {}) => {
+  const steamIds = await getSteamPreviewAppIds(recordId)
   return new Promise((resolve, reject) => {
     const includeVideos = options.downloadVideos === true;
     const isVideo = (url) => /\.(mp4|webm|m4v|mpd)(\?|#|$)/i.test(String(url || ""));
@@ -518,7 +520,8 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
            LEFT JOIN steam_mappings ON games.record_id = steam_mappings.record_id
            LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
            LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
-           WHERE steam_screens.steam_id = steam_mappings.steam_id
+           WHERE steam_screens.steam_id IN (SELECT value FROM json_each(?))
+              OR steam_screens.steam_id = steam_mappings.steam_id
               -- A corrected local Steam mapping takes precedence over stale catalog links.
               OR (steam_mappings.steam_id IS NULL AND (
                 screen_steam_data.atlas_id = atlas_mappings.atlas_id
@@ -539,7 +542,7 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
            ${catalogF95Join}
            JOIN f95_zone_screens USING (f95_id)
            WHERE games.record_id = ?`,
-          [recordId, recordId, recordId],
+          [recordId, JSON.stringify(steamIds), recordId, recordId],
           (assetErr, rows) => {
             if (assetErr) {
               reject(assetErr);
@@ -738,6 +741,7 @@ const getSteamBrowseMediaForAppId = (appId) => {
 };
 
 const getRemotePreviewUrls = async (recordId, options = {}) => {
+  const steamIds = await getSteamPreviewAppIds(recordId)
   const withholdLc = await shouldWithholdLcMediaForRecord(recordId)
   return new Promise((resolve, reject) => {
     // When sourceAppId is provided (the appid of the currently-selected Steam
@@ -792,6 +796,7 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
         LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
         LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
         WHERE steam_screens.steam_id = steam_mappings.steam_id
+           OR steam_screens.steam_id IN (SELECT value FROM json_each(?))
            OR (? AND screen_steam_data.atlas_id = atlas_mappings.atlas_id)
            -- A corrected local Steam mapping takes precedence over stale catalog links.
            OR (steam_mappings.steam_id IS NULL AND (
@@ -833,7 +838,7 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
       ORDER BY sort_order
     `;
 
-    getDb().all(query, [recordId, recordId, recordId, recordId, recordId, options.includeCatalogSeasons ? 1 : 0, recordId, recordId], (err, rows) => {
+    getDb().all(query, [recordId, recordId, recordId, recordId, recordId, JSON.stringify(steamIds), options.includeCatalogSeasons ? 1 : 0, recordId, recordId], (err, rows) => {
       if (err) {
         reject(err);
         return;

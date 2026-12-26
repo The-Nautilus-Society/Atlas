@@ -188,7 +188,7 @@ export function navItemIsActive(itemName, { libraryMode = 'local', favoritesActi
   if (itemName === 'Collections') return collectionsActive
   if (itemName === 'Favorites') return favoritesActive
   if (itemName === 'Library') return libraryMode === 'local' && !favoritesActive && !collectionsActive
-  if (itemName === 'List') return false
+  if (itemName === 'List' || itemName === 'Settings' || itemName === 'Updates') return false
   if (itemName === 'Browse') return libraryMode === 'catalog'
   return selected === itemName
 }

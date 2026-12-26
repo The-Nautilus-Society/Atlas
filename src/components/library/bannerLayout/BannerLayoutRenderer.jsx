@@ -120,7 +120,7 @@ const isImagePreview = (url) =>
 // The banner fallback (#206) is not limited to IMAGE_PREVIEW_EXTENSIONS:
 // LewdCorner attachment URLs carry no extension at all, and they are exactly
 // the case the fallback exists for. Only obvious video files are skipped.
-const VIDEO_PREVIEW_EXTENSIONS = /\.(mp4|webm|mkv|mov|m4v)$/i
+const VIDEO_PREVIEW_EXTENSIONS = /\.(mp4|webm|mkv|mov|m4v|mpd)$/i
 const isStillPreview = (url) =>
   typeof url === 'string' && url !== '' && !VIDEO_PREVIEW_EXTENSIONS.test(url.split(/[?#]/)[0])
 

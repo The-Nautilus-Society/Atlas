@@ -57,6 +57,17 @@ describe('sidenav order and Downloads icon', () => {
     expect(order).toEqual([...MAIN, 'SPACER', 'List', 'Add', 'Updates', 'Settings'])
   })
 
+  it.each(['Settings', 'Updates'])('keeps Library selected after using %s (#228)', async (name) => {
+    const onCheckDbUpdates = vi.fn()
+    await renderSidebar({ onCheckDbUpdates })
+    const action = screen.getByTitle(name)
+    fireEvent.click(action)
+    fireEvent.mouseLeave(action)
+    expect(name === 'Settings' ? window.electronAPI.openSettings : onCheckDbUpdates).toHaveBeenCalledOnce()
+    expect(action.classList.contains('active')).toBe(false)
+    expect(screen.getByTitle('Library').classList.contains('active')).toBe(true)
+  })
+
   it('keeps filled icons filled', () => {
     const item = getNavItems({}).find((entry) => entry.name === 'Library')
     expect(parseIconParts(item).every((part) => part.props.fill === 'currentColor')).toBe(true)

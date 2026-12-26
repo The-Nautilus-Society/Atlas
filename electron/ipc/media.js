@@ -16,7 +16,7 @@ const {
 } = require('../imageUtils')
 const { orderPreviewsBySource, applyMediaSources } = require('../db/mediaSources')
 const { getWishlistEntries } = require('../db/wishlist')
-const { getSteamIDbyRecord } = require('../db/steam')
+const { getSteamIDbyRecord, getSteamPreviewAppIds } = require('../db/steam')
 const { fetchAndStoreSteamData } = require('../scanners/steamscanner')
 const { getGogIDbyRecord } = require('../db/gog')
 const { fetchAndStoreGogData } = require('../scanners/gogscanner')
@@ -568,7 +568,9 @@ module.exports = function registerMediaHandlers(ctx) {
     //    Only Steam + GOG have live metadata scanners here; F95/LC image URLs
     //    come from their cached rows and are gated purely by id presence.
     const metadataJobs = []
-    if (steamId) {
+    const steamIds = await getSteamPreviewAppIds(recordId)
+    if (steamId && !steamIds.includes(Number(steamId))) steamIds.push(Number(steamId))
+    for (const steamId of steamIds) {
       metadataJobs.push((async () => {
         const row = await dbGetSafe(`SELECT title, header FROM steam_data WHERE steam_id = ?`, [steamId])
         // Also re-fetch when trailers are absent: older scans (and the age-gated

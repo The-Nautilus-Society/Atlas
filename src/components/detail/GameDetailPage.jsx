@@ -28,6 +28,7 @@ import {
   seasonLogoOverride, dedupePreviewsForDisplay,
 } from './page/gameDetailUtils.js'
 import { buildGroupedGameLinks, gogStoreUrl } from './gameLinks.js'
+import { buildThreadUrl } from '../downloads/threadUrl.js'
 import { parseExternalIds } from './externalLinks.js'
 import InstallSourceModal from './page/InstallSourceModal.jsx'
 import { resolveInstallSources } from './page/installSources.js'
@@ -828,8 +829,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   }
   // A Website link saved in the external links editor overrides the catalog's
   // site URL for the action button.
-  const manualWebsite = parseExternalIds(game.manual_external_ids).website
-  const websiteUrl = manualWebsite || game.siteUrl
+  const manualLinks = parseExternalIds(game.manual_external_ids)
+  const websiteUrl = manualLinks.website || buildThreadUrl({
+    siteUrl: game.siteUrl || game.site_url || manualLinks.f95_id,
+    f95Id: manualLinks.f95_id || game.f95_id || game.f95Id,
+  })
   const openWebsite = async () => {
     if (!websiteUrl) return
     await window.electronAPI.openExternalUrl(websiteUrl)
@@ -1345,7 +1349,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         onToggleWishlist={toggleWishlist}
         onToggleFavorite={toggleFavorite}
         onRefreshMedia={refreshMetadataAndImages}
-        onOpenWebsite={openWebsite}
+        onOpenWebsite={websiteUrl ? openWebsite : null}
         onOpenUpdate={onOpenUpdate ? () => onOpenUpdate(game) : null}
         onOpenSteam={openSteam}
         onOpenGog={openGog}
