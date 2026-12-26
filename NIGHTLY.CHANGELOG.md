@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Keep the left filter overlay clear of the navigation rail and use the theme accent for the selected top navigation label (#177).
+
 - Restore the last-used Library, Browse and Wishlist filters when switching views in the same window (#151).
 
 - Find Library titles with mixed version playstates under each matching filter (#245).

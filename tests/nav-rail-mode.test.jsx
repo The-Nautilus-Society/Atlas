@@ -59,3 +59,13 @@ test('TopNav follows a programmatic jump back to Library', async () => {
   expect(navNodeFor('Browse').className).not.toMatch(/active/)
   result.unmount()
 })
+
+test('#177 selected top navigation uses the theme accent for its foreground', async () => {
+  let view
+  await act(async () => {
+    view = render(withTheme(<TopNav {...railProps} libraryMode="local" group="left" />))
+  })
+  expect(navNodeFor('Library').classList.contains('text-accent')).toBe(true)
+  expect(navNodeFor('Library').classList.contains('bg-accent')).toBe(false)
+  view.unmount()
+})

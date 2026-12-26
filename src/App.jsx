@@ -3072,6 +3072,7 @@ const App = () => {
             userSavedFilters={userSavedFilters}
             mode="overlay"
             side={filterSidebarSide}
+            hasNavRail={!isTopNav}
             onSearchChange={handleSearchChange}
             onFilterChange={handleFilterChange}
             onSortChange={handleSortChange}
