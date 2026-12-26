@@ -102,6 +102,33 @@ describe('download queue order', () => {
     expect((await downloadsDb.claimNextQueued())?.id).toBe(c.id)
   })
 
+  it.each([false, true])('removes a completed row and respects deleteFile=%s for its kept archive (#547)', async (deleteFile) => {
+    manager.configure({ resolveDownloadsDir: () => dataDir })
+    const filePath = path.join(dataDir, deleteFile ? 'delete.zip' : 'keep.zip')
+    fs.writeFileSync(filePath, 'retained archive')
+    const { id } = await downloadsDb.enqueueDownload({ title: 'Installed', state: 'done' })
+    await downloadsDb.updateDownload(id, { filePath, installedAt: Date.now() })
+
+    await manager.remove(id, { deleteFile })
+
+    expect(await downloadsDb.getDownload(id)).toBeNull()
+    if (deleteFile) expect(fs.existsSync(filePath)).toBe(false)
+    else expect(fs.readFileSync(filePath, 'utf8')).toBe('retained archive')
+  })
+
+  it('still discards an unfinished download on cancellation (#547)', async () => {
+    manager.configure({ resolveDownloadsDir: () => dataDir })
+    const filePath = path.join(dataDir, 'partial.zip')
+    fs.writeFileSync(filePath, 'incomplete')
+    const { id } = await downloadsDb.enqueueDownload({ title: 'Paused', state: 'paused' })
+    await downloadsDb.updateDownload(id, { filePath })
+
+    await manager.cancel(id)
+
+    expect((await downloadsDb.getDownload(id)).state).toBe('canceled')
+    expect(fs.existsSync(filePath)).toBe(false)
+  })
+
   it('puts the last finished download at the front of Completed', async () => {
     const a = await downloadsDb.enqueueDownload({ title: 'A', state: 'queued' })
     const b = await downloadsDb.enqueueDownload({ title: 'B', state: 'queued' })

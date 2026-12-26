@@ -355,7 +355,7 @@ const addVersion = async (game, recordId) => {
   });
 };
 
-const upsertVersion = async (game, recordId) => {
+const upsertVersion = async (game, recordId, { matchByPath = true } = {}) => {
   const version = normalizeVersionName(game.version);
   const folder = String(game.folder || game.game_path || "");
   const executable =
@@ -404,7 +404,9 @@ const upsertVersion = async (game, recordId) => {
       );
     };
 
-    if (!folder) {
+    // A Steam poll already knows its target. Import-style path repair could
+    // otherwise reassign a different version that shares the install folder.
+    if (!folder || !matchByPath) {
       writeVersion();
       return;
     }
@@ -2581,6 +2583,7 @@ module.exports = {
   checkRecordExist,
   checkPathExist,
   getVersionForRecord,
+  isSteamInstallPath,
   getVersionById,
   getInstalledVersionsForRecord,
   getVersionPathsForRecord,

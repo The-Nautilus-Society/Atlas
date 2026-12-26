@@ -175,3 +175,26 @@ test.each(['999990001', 'https://f95zone.to/threads/999990001/'])('Detail Websit
     window.electronAPI = previous
   }
 })
+
+test('#549 Detail polls selected Steam versions and leaves a missing local installation alone', async () => {
+  const previous = window.electronAPI
+  const steamCheckInstalled = vi.fn()
+  window.electronAPI = { getPreviews: async () => [], onGameUpdated: () => () => {}, steamCheckInstalled }
+  vi.useFakeTimers()
+  try {
+    const versions = [
+      version({ source: null, source_app_id: null, isInstalled: false }),
+      version({ version_id: 12, version: 'Season 2', source: 'steam', source_app_id: '202', game_path: '', exec_path: '', isInstalled: false }),
+    ]
+    const game = { ...GAME, versions, selected_version_id: 11, steam_id: '101' }
+    const { rerender } = render(<GameDetailPage game={game} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    expect(steamCheckInstalled).not.toHaveBeenCalled()
+    rerender(<GameDetailPage game={{ ...game, selected_version_id: 12 }} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    expect(steamCheckInstalled).toHaveBeenCalledExactlyOnceWith({ recordId: 1, appid: '202', version: 'Season 2' })
+  } finally {
+    vi.useRealTimers()
+    window.electronAPI = previous
+  }
+})

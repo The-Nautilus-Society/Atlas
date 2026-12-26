@@ -554,15 +554,20 @@ const startTransfer = async (item) => {
 // A finished file: sanity-check it, then hand it to the attach step. Verifying is
 // intentionally cheap — we have no checksum from these hosts, so all we can
 // assert is that the file exists and matches the length the server promised.
-const finishFile = async (id, filePath, receivedBytes) => {
+const finishFile = async (id, filePath, receivedBytes, { manual = false } = {}) => {
   await setState(id, "verifying");
   const item = await downloadsDb.getDownload(id);
   if (!item) return;
 
+  // Manual selections belong to the user. Let the picker offer another
+  // choice instead of putting a rejected file on the destructive Retry path.
+  const rejectFile = (error, patch = {}) => {
+    if (manual) throw new Error(error);
+    return setState(id, "failed", { error, ...patch });
+  };
   const stat = await fsp.stat(filePath).catch(() => null);
-  if (!stat || stat.size === 0) {
-    await setState(id, "failed", { error: "Downloaded file is missing or empty" });
-    return;
+  if (!stat?.isFile() || stat.size === 0) {
+    return rejectFile("Downloaded file is missing or empty");
   }
   // Share pages can also arrive as octet-stream. Inspect the assembled file
   // so resumed downloads and watched-folder imports get the same check.
@@ -571,18 +576,13 @@ const finishFile = async (id, filePath, receivedBytes) => {
     const prefix = Buffer.alloc(1024);
     const { bytesRead } = await file.read(prefix, 0, prefix.length, 0);
     if (/^\s*(?:<!doctype\s+html\b|<html\b|<head\b)/i.test(prefix.toString("utf8", 0, bytesRead))) {
-      await setState(id, "failed", { error: "The host returned an HTML page instead of a download. Try another mirror." });
-      return;
+      return rejectFile("The host returned an HTML page instead of a download. Try another mirror.");
     }
   } finally {
     await file.close();
   }
   if (item.totalBytes > 0 && stat.size !== item.totalBytes) {
-    await setState(id, "failed", {
-      error: `Incomplete: got ${stat.size} of ${item.totalBytes} bytes`,
-      receivedBytes: stat.size,
-    });
-    return;
+    return rejectFile(`Incomplete: got ${stat.size} of ${item.totalBytes} bytes`, { receivedBytes: stat.size });
   }
 
   await downloadsDb.updateDownload(id, {
@@ -590,6 +590,7 @@ const finishFile = async (id, filePath, receivedBytes) => {
     totalBytes: item.totalBytes || stat.size,
     filePath,
     fileName: path.basename(filePath),
+    ...(manual ? { source: "manual", error: "" } : {}),
   });
 
   // Stop here. The bytes are on disk and verified, but installing means
@@ -597,8 +598,9 @@ const finishFile = async (id, filePath, receivedBytes) => {
   // existing build - so it waits for the user to confirm rather than acting on
   // a filename guess. The renderer drives the rest via downloads-install.
   attempts.delete(id);
-  await setState(id, "ready");
-  emit("download-complete", await downloadsDb.getDownload(id));
+  const ready = await setState(id, "ready");
+  emit("download-complete", ready);
+  return ready;
 };
 
 // State transitions for callers outside this module - specifically the
@@ -740,6 +742,9 @@ const cancel = async (id) => {
   }
   const item = await downloadsDb.getDownload(id);
   if (!item) return { success: false, error: "Download not found" };
+  // Remove from list also calls cancel. A finished row may point to an archive
+  // the user kept, so only remove's explicit deleteFile option may discard it.
+  if (downloadsDb.TERMINAL_STATES.includes(item.state)) return { success: true };
   await discardPartial(item.filePath);
   await setState(id, "canceled", { receivedBytes: 0 });
   return { success: true };
@@ -813,7 +818,9 @@ const samePath = (a, b) => {
   return norm(a) === norm(b);
 };
 
-const adoptFile = async (filePath) => {
+// An explicit selection takes priority over a guessed filename match. Check
+// again after the picker closes because the row could have been canceled.
+const adoptNextFile = async (filePath, selectedId) => {
   const candidates = await downloadsDb.listAwaitingFile();
   if (candidates.length === 0) return null;
   const fileName = path.basename(filePath);
@@ -823,7 +830,20 @@ const adoptFile = async (filePath) => {
   // half-written or paused; handing it to a title-matched waiting item gave one
   // file two owners, and removing either deleted the other's data (#497).
   const rows = await downloadsDb.listDownloads({ includeFinished: true });
-  if (rows.some((row) => row.filePath && samePath(row.filePath, filePath))) return null;
+  const owned = rows.some((row) => row.id !== selectedId && row.filePath && samePath(row.filePath, filePath));
+  if (selectedId !== null) {
+    const selected = rows.find((row) => row.id === selectedId);
+    if (selected?.state !== "awaiting_file") return null;
+    try {
+      if (owned) throw new Error("Another download is already using this file.");
+      const ready = await finishFile(selectedId, filePath, undefined, { manual: true });
+      return ready?.id ?? null;
+    } catch (error) {
+      await setState(selectedId, "awaiting_file", { error: error.message });
+      throw error;
+    }
+  }
+  if (owned) return null;
 
   let best = null;
   let bestScore = 0;
@@ -845,6 +865,15 @@ const adoptFile = async (filePath) => {
   const stat = await fsp.stat(filePath).catch(() => null);
   await finishFile(best.id, filePath, stat?.size || 0);
   return best.id;
+};
+
+// The picker and watcher can both see the same file before verification
+// records its owner. Serialize those checks so only one row can claim it.
+let adoptionTail = Promise.resolve();
+const adoptFile = (filePath, selectedId = null) => {
+  const job = adoptionTail.then(() => adoptNextFile(filePath, selectedId));
+  adoptionTail = job.catch(() => {});
+  return job;
 };
 
 // Files still being written must be left alone until their size stops changing.
