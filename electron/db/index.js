@@ -819,6 +819,8 @@ const initializeDatabase = (dataDir) => {
     // can assume it exists; see db/downloads.js for the state machine.
     db.run(require('./downloads').DOWNLOADS_DDL);
     for (const indexSql of require('./downloads').DOWNLOADS_INDEXES) db.run(indexSql);
+    db.run(`ALTER TABLE games ADD COLUMN launch_program TEXT;`, () => {});
+    db.run(`ALTER TABLE games ADD COLUMN launch_arguments TEXT;`, () => {});
     db.run(`ALTER TABLE games ADD COLUMN notes TEXT;`, () => {});
     db.run(`ALTER TABLE versions ADD COLUMN notes TEXT;`, () => {});
     // Per-version source identity. A single title can hold versions from

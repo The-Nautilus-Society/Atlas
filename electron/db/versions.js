@@ -682,6 +682,8 @@ function mapVersionRow(row, forceInstalled = false, options = {}) {
   const isInstalled = forceInstalled || (hasGamePath && hasExecPath);
 
   return {
+    launch_program: row.launch_program,
+    launch_arguments: row.launch_arguments,
     version_id: row.version_id ?? row.rowid,
     version: row.version,
     game_path: row.game_path,
@@ -779,8 +781,9 @@ const getVersionForRecord = (recordId, version) => {
          v.playstate,
          v.source,
          v.source_app_id,
-         sm.steam_id
+         sm.steam_id, g.launch_program, g.launch_arguments
        FROM versions v
+       JOIN games g ON g.record_id = v.record_id
        LEFT JOIN steam_mappings sm ON v.record_id = sm.record_id
        WHERE v.record_id = ?${versionClause}
        ORDER BY v.date_added DESC, v.version DESC
@@ -905,7 +908,7 @@ const getGame = (recordId, appPath, isDev, mediaStorageMode = "stream") => {
         games.creator as creator,
         games.engine as engine,
         games.description,
-        games.notes,
+        games.notes, games.launch_program, games.launch_arguments,
         COALESCE(games.is_favorite, 0) as is_favorite,
         games.playstate as playstate,
         game_personal_ratings.story as personal_rating_story,
@@ -1066,7 +1069,7 @@ const getGames = (
         games.creator as creator,
         games.engine as engine,
         games.description,
-        games.notes,
+        games.notes, games.launch_program, games.launch_arguments,
         COALESCE(games.is_favorite, 0) as is_favorite,
         games.playstate as playstate,
         game_personal_ratings.story as personal_rating_story,

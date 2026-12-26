@@ -13,7 +13,7 @@ const { recordGameLaunchStarted, recordGamePlaytime, getLibraryStats } = require
 // undefined and set-tag-override failed with "getTagState is not a function"
 // AFTER already writing the override.
 const { getTagState, clearTagOverride, getKnownTags, bulkEditTags } = require('../db/tagOverrides')
-const { sanitizeChildEnv, resolveLinuxLaunch, resolveEmulatorLaunch, WINDOWS_ONLY_EXTENSIONS } = require('../launchEnv')
+const { sanitizeChildEnv, resolveLinuxLaunch, resolveEmulatorLaunch, resolveTitleLaunch, WINDOWS_ONLY_EXTENSIONS } = require('../launchEnv')
 const { readProfile, saveProfile, planProfileLaunch, readDefaults, saveDefaults, scanRunnerVersions, resolveProfile } = require('../linuxLaunchProfiles')
 const linuxProfileRoot = () => path.join(path.dirname(app.getPath('userData')), 'linux-launch')
 const { getEmulatorForFile } = require('../db/settings')
@@ -194,7 +194,7 @@ async function spawnTrackedGame(command, args, { recordId, version, cwd, shell =
   return child
 }
 
-async function launchGame({ execPath, gamePath, extension, recordId, version, source, sourceAppId }) {
+async function launchGame({ execPath, gamePath, extension, recordId, version, source, sourceAppId, launcher, parameters }) {
   const hasExecutable = !!execPath && fs.existsSync(execPath)
   // Source-aware Steam launch: a version tagged source='steam' (or one sitting
   // in a steamapps/common path) launches via the Steam client. Prefer the
@@ -220,6 +220,16 @@ async function launchGame({ execPath, gamePath, extension, recordId, version, so
   }
   if (!hasExecutable) {
     throw new Error(`Executable not found: ${execPath}`)
+  }
+  if (process.platform === 'win32' && extension === 'exe') {
+    const plan = resolveTitleLaunch({ execPath, launcher, parameters })
+    if (plan?.error) throw new Error(plan.error)
+    if (plan) {
+      await spawnTrackedGame(plan.command, plan.args, {
+        recordId, version, cwd: path.dirname(execPath), confirmSpawn: true,
+      })
+      return
+    }
   }
   let emulator
   if (process.platform === 'linux' && recordId && source !== 'steam' && !isSteamInstallPath(gamePath)) {
@@ -806,6 +816,8 @@ function registerGamesHandlers(ctx) {
         recordId: data.recordId,
         version: selectedVersion.version,
         source: selectedVersion.source || null,
+        launcher: selectedVersion.launch_program,
+        parameters: selectedVersion.launch_arguments,
         sourceAppId: selectedVersion.source_app_id || null,
       })
       return { success: true, warning }
