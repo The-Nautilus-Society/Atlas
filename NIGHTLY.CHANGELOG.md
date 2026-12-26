@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Steam (#303)** Installing a second Steam version now updates its own library path so it can be launched.
+
 - **Imports (#305)** Dropping a Windows game EXE into Browse or a local title also copies its sibling files and folders.
 
 - Import Steam seasons with a shared, unambiguous F95 thread under the existing title and keep the Steam app ID on each version (#224).

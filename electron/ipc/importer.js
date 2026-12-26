@@ -2046,12 +2046,18 @@ module.exports = function registerImporterHandlers(ctx) {
       if (rid != null) {
         // Read current install state from the DB record.
         const current = await getGame(rid, getAssetBasePath(), process.defaultApp, getMediaStorageMode()).catch(() => null)
-        const wasInstalled = current?.hasInstalledVersion === true
-        if (installed && !wasInstalled) {
+        // One installed season makes the entire title read as installed. Compare
+        // Steam's manifest with the selected row and leave other providers alone.
+        const versionName = version || 'Steam'
+        const selected = current?.versions?.find(row => row.version === versionName)
+        const matchesSteam = (!selected?.source || selected.source === 'steam') &&
+          (!selected?.source_app_id || String(selected.source_app_id) === steamId)
+        const needsPath = !selected?.game_path || path.relative(selected.game_path, installDir || '') !== ''
+        if (current && installed && installDir && matchesSteam && needsPath) {
           // Heal the specific Steam version (by name when known, else 'Steam'),
           // keeping its source tag so it stays identifiable.
           await upsertVersion(
-            { version: version || 'Steam', folder: installDir || '', execPath: '', folderSize: 0, source: 'steam', sourceAppId: steamId },
+            { version: versionName, folder: installDir, execPath: '', folderSize: 0, source: 'steam', sourceAppId: steamId },
             rid,
           )
           changed = true

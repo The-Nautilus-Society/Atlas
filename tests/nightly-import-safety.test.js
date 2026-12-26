@@ -112,6 +112,51 @@ test.each(['import-catalog-entry', 'import-local-game-version'])(
   },
 )
 
+test('#303 the Steam install poll repairs only the selected season, once', async () => {
+  const rows = [
+    { version: 'Season 1', source: 'steam', source_app_id: '101', game_path: '/steam/first' },
+    { version: 'Season 2', source: 'steam', source_app_id: '202', game_path: '' },
+  ]
+  const handlers = new Map()
+  const upsertVersion = vi.fn(async update => {
+    Object.assign(rows.find(row => row.version === update.version), {
+      game_path: update.folder, source_app_id: update.sourceAppId, isInstalled: true,
+    })
+  })
+  const importer = require.resolve('../electron/ipc/importer')
+  const cached = require.cache[importer]
+  const load = Module._load
+  try {
+    // Simulate Steam's manifest and the persisted rows while exercising the real poll.
+    delete require.cache[importer]
+    Module._load = function (request, ...args) {
+      if (request === 'electron') return {
+        ipcMain: { handle: (key, handler) => handlers.set(key, handler) },
+        BrowserWindow: { getAllWindows: () => [] },
+      }
+      if (request === '../scanners/steamscanner') return {
+        isSteamAppInstalled: async () => ({ installed: true, installDir: '/steam/second' }),
+      }
+      if (request === '../db/versions') return {
+        getGame: async () => ({ hasInstalledVersion: true, versions: rows }),
+      }
+      return load.call(this, request, ...args)
+    }
+    require(importer)({ upsertVersion, getAssetBasePath: () => '', getMediaStorageMode: () => 'stream' })
+    const poll = () => handlers.get('steam-check-installed')(null, { recordId: 1, appid: '202', version: 'Season 2' })
+    expect(await poll()).toMatchObject({ installed: true, changed: true })
+    expect(rows.map(row => [row.game_path, row.source_app_id])).toEqual([
+      ['/steam/first', '101'], ['/steam/second', '202'],
+    ])
+    expect(await poll()).toMatchObject({ installed: true, changed: false })
+    expect(upsertVersion).toHaveBeenCalledTimes(1)
+  } finally {
+    Module._load = load
+    delete require.cache[importer]
+    if (cached) require.cache[importer] = cached
+  }
+})
+
 test('#488 cancelling a missing 7-Zip prompt leaves the next import usable', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-import-'))
   const handlers = new Map()
