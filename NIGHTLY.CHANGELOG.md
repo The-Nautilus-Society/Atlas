@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Extension (#513)** Open Atlas on a forum thread now opens the matching Library or Browse title, including when launching Atlas on Windows.
+
 - **Updates (#411)** A title installed at v0.08 or v0.08 Demo now shows an available update to v0.1.
 
 - **Steam (#303)** Installing a second Steam version now updates its own library path so it can be launched.

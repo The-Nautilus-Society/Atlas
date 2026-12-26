@@ -232,22 +232,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  btnOpenAtlas.addEventListener('click', async () => {
+  btnOpenAtlas.addEventListener('click', async (event) => {
+    if (readout.dataset.state !== 'offline') event.preventDefault();
+    const url = tabs?.[0]?.url || '';
+    const thread = /^https?:\/\/(?:www\.)?(?:f95zone\.to|lewdcorner\.com)\/threads\//i.test(url);
     try {
-      const token = await getToken();
-      const res = await fetch(`${RPC_URL}/api/window/show`, {
-        method: 'POST',
-        headers: authHeaders(token),
-      });
-      if (!res.ok) {
-        alert(
-          res.status === 401
-            ? 'Atlas rejected the pairing token. Re-pair from Atlas Settings.'
-            : 'Could not focus Atlas window.',
-        );
-      }
+      const reply = api.runtime.sendMessage({ action: 'open_atlas_thread', url: thread ? url : '' });
+      // Keep the Windows launch tied to the click. The background worker owns
+      // the authenticated navigation after the native protocol prompt opens.
+      const result = await reply;
+      if (!result?.ok) alert(result?.error || 'Could not open Atlas.');
     } catch {
-      alert('Could not focus Atlas window. Is Atlas running?');
+      alert('Could not open Atlas.');
     }
   });
 

@@ -264,6 +264,28 @@ if (menus) {
 // Handle messages from content.js (proxy RPC requests cleanly to prevent
 // cross-origin issues or special permission popups)
 api.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request?.action === 'open_atlas_thread' && sender.url === api.runtime.getURL('popup/popup.html')) {
+    // The popup can close as soon as Windows foregrounds Atlas. Finish sending
+    // the paired request here, retrying only while the desktop app starts.
+    const open = async () => {
+      await loadToken()
+      for (let attempt = 0; attempt < 90; attempt++) {
+        const res = await fetch(`${rpcURL}/api/window/show`, {
+          method: 'POST',
+          headers: { 'X-Atlas-Token': rpcToken, 'Content-Type': 'application/json' },
+          body: request.url ? JSON.stringify({ url: request.url }) : undefined,
+        }).catch(() => null)
+        if (res && res.status !== 503) {
+          if (!res.ok) throw new Error(res.status === 401 ? 'Re-pair the extension in Atlas Settings.' : 'Atlas could not open this title.')
+          return
+        }
+        await sleep(500)
+      }
+      throw new Error('Atlas did not start. Check the desktop app and its extension settings.')
+    }
+    open().then(() => sendResponse({ ok: true }), err => sendResponse({ ok: false, error: err.message }))
+    return true
+  }
   if (request && request.action === 'get_data') {
     Promise.all([
       rpcCall('GET', '/api/games', null),
