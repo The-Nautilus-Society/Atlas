@@ -462,3 +462,17 @@ it('uses the current AtlasDB artwork for an F95-only saved Wishlist snapshot', a
   const unchanged = entries.find(entry => entry.identity_key === 'alt:f95:2')
   expect(unchanged).toMatchObject({ banner_url: other, preview_urls: other })
 })
+
+it('links a saved Wishlist entry to its Library detail by provider ID (#336)', async () => {
+  await openFreshDatabase()
+  await insertGame(7)
+  await linkSteam(7, 1072420)
+  for (const id of [1072420, 999]) {
+    await run('INSERT INTO wishlist_entries (identity_key, source, steam_id, title, flagged_at) VALUES (?, ?, ?, ?, 1)',
+      [`steam:${id}`, 'steam', id, 'Same title'])
+  }
+  const { getWishlistEntries } = require('../electron/db/wishlist')
+  const entries = await getWishlistEntries()
+  expect(entries.find(row => row.identity_key === 'steam:1072420').localRecordId).toBe(7)
+  expect(entries.find(row => row.identity_key === 'steam:999').localRecordId).toBeNull()
+})

@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Open the Library detail from Wishlist when a saved entry matches a local title (#336).
+
 - Show the poster for the selected Steam version in the About panel (#307).
 
 - Use the mapped Steam game for screenshot downloads when the catalog still links a different app (#223).

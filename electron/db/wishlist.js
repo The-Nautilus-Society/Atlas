@@ -150,6 +150,7 @@ const mapWishlistRow = (row = {}) => {
 
   return {
     wishlist_id: row.wishlist_id,
+    localRecordId: row.local_record_id ?? null,
     record_id: `wishlist:${row.wishlist_id}`,
     // record_id above is a wishlist handle, not a library record and not a
     // `catalog:` ref, so downloads-install could resolve neither and refused
@@ -538,8 +539,16 @@ const toggleWishlistEntry = async (entry = {}) => {
 const getWishlistEntries = () => {
   return new Promise((resolve, reject) => {
     getDb().all(
-      `${wishlistHydratedSelect}
-       ORDER BY wishlist_entries.flagged_at DESC, wishlist_entries.title COLLATE NOCASE ASC`,
+      // Older snapshots can outlive an install. Supply the Library detail ID while
+      // preserving the wishlist handle for removal and other wishlist actions.
+      `SELECT saved.*, COALESCE(
+         (SELECT MIN(record_id) FROM atlas_mappings WHERE atlas_id = saved.current_atlas_id),
+         (SELECT MIN(record_id) FROM f95_zone_mappings WHERE f95_id = saved.current_f95_id),
+         (SELECT MIN(record_id) FROM lewdcorner_mappings WHERE lc_id = saved.current_lc_id),
+         (SELECT MIN(record_id) FROM steam_mappings WHERE steam_id = saved.current_steam_id)
+       ) AS local_record_id
+       FROM (${wishlistHydratedSelect}) AS saved
+       ORDER BY saved.flagged_at DESC, saved.title COLLATE NOCASE ASC`,
       [],
       (err, rows) => {
         if (err) reject(err)
