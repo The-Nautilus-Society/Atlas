@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Browse (#465)** The date slider counts today as the first day and displays the selected range consistently across time zones and daylight-saving changes.
+
 - **Bulk import (#230)** Compact archive versions use the matched catalog label when their release digits agree, keeping older builds distinct.
 
 - **Extension (#513)** Open Atlas on a forum thread now opens the matching Library or Browse title, including when launching Atlas on Windows.
