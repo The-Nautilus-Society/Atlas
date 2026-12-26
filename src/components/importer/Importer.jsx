@@ -636,7 +636,7 @@ const Importer = () => {
       const isSteamVersion = status?.status === 'steamVersion'
       const isLewdCornerVersion = status?.status === 'lewdCornerVersion'
       return applyReplaceOptions({
-        ...game, recordExist,
+        ...game, version: status?.version ?? game.version, recordExist,
         existingRecordId: status?.recordId || '',
         scanStatus: recordExist ? 'alreadyImported' : isSteamVersion ? 'steamVersion' : isLewdCornerVersion ? 'lewdCornerVersion' : status?.status === 'repairPath' ? 'repairPath' : 'new',
         scanMessage: recordExist ? 'Already imported' : isSteamVersion ? 'Add as Steam version' : isLewdCornerVersion ? 'Add as LewdCorner version' : status?.status === 'repairPath' ? 'Repair path' : game.scanMessage || (game.isArchive ? 'Archive' : 'Ready to import'),
@@ -1340,6 +1340,7 @@ const Importer = () => {
       return {
         ...game,
         [field]: value,
+        ...(field === 'version' ? { filenameVersion: undefined } : {}),
         ...(MATCH_INPUT_FIELDS.includes(field) ? { matchDirty: true } : {}),
         ...(manuallyCorrected
           ? {

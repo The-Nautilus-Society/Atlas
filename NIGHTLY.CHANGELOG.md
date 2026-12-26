@@ -8,6 +8,16 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Browse (#465)** The date slider counts today as the first day and displays the selected range consistently across time zones and daylight-saving changes.
+
+- **Bulk import (#230)** Compact archive versions use the matched catalog label when their release digits agree, keeping older builds distinct.
+
+- **Extension (#513)** Open Atlas on a forum thread now opens the matching Library or Browse title, including when launching Atlas on Windows.
+
+- **Updates (#411)** A title installed at v0.08 or v0.08 Demo now shows an available update to v0.1.
+
+- **Steam (#303)** Installing a second Steam version now updates its own library path so it can be launched.
+
 - **Imports (#305)** Dropping a Windows game EXE into Browse or a local title also copies its sibling files and folders.
 
 - Import Steam seasons with a shared, unambiguous F95 thread under the existing title and keep the Steam app ID on each version (#224).
