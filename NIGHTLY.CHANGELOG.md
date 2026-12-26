@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Restore the saved version when reopening a Library title from a stale tile (#215).
+
 - Keep downloaded animated GIF banners and previews in their original format to avoid a slow conversion (#229).
 
 - Speed up Update Matches in large importer scans by batching progress updates (#114).
