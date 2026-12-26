@@ -9,6 +9,13 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 ## Unreleased
 
 - Configure a Windows launcher and arguments per title under Properties → Versions, including Locale Emulator for translated games.
+- Open a manually mapped F95 thread from the Detail Website button when the title has no stored website (#235).
+
+- Clear the navigation button glow after using Settings or Updates (#228).
+
+- Refresh previews for all mapped Steam seasons, including seasons whose metadata has never been cached (#222).
+
+- Skip Steam trailer manifests when choosing a screenshot to replace a failed banner (#206).
 
 - Resolve Steam library logos from app-info when the store omits the logo and the usual CDN filenames are missing (#275).
 
