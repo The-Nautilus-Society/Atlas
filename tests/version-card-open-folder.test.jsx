@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { test, expect, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
 import fs from 'fs'
 import path from 'path'
 
+import GameDetailPage from '../src/components/detail/GameDetailPage.jsx'
 import ActionBar from '../src/components/detail/page/ActionBar.jsx'
 import VersionCard from '../src/components/detail/page/VersionCard.jsx'
 
@@ -137,4 +138,25 @@ test('selecting the card still works', () => {
   renderCard({ onSelect })
   fireEvent.click(screen.getByText('v1.0'))
   expect(onSelect).toHaveBeenCalledTimes(1)
+})
+
+test('reopened Detail restores the saved version when the fresh game replaces the cached tile (#215)', async () => {
+  const previous = window.electronAPI
+  window.electronAPI = { getPreviews: async () => [], onGameUpdated: () => () => {} }
+  try {
+    const versions = [
+      version({ version_id: 1, version: 'Season 1' }),
+      version({ version_id: 2, version: 'Season 2' }),
+    ]
+    const game = { ...GAME, versions, selected_version_id: 1 }
+    const { rerender } = render(<GameDetailPage game={game} />)
+    await act(async () => {})
+    const selected = () => screen.getByText('Selected Version').parentElement.textContent
+    expect(selected()).toContain('Season 1')
+    rerender(<GameDetailPage game={{ ...game, selected_version_id: 2 }} />)
+    await act(async () => {})
+    expect(selected()).toContain('Season 2')
+  } finally {
+    window.electronAPI = previous
+  }
 })

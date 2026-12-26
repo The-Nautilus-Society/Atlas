@@ -1645,9 +1645,20 @@ module.exports = function registerImporterHandlers(ctx) {
   // downloadMediaForInstalledGame fetches only URLs not already stored, so
   // calling this after any mapping save is cheap and never duplicates a
   // gallery. Fire and forget: a failed download never fails the caller.
-  const startBackgroundMediaFill = (recordId, label = "media-fill") => {
+  const startBackgroundMediaFill = (recordId, label = "media-fill", mappedSteamId = null) => {
     if (!recordId || getMediaStorageMode() !== "download") return;
     (async () => {
+    // A manually entered app may have no local store metadata yet. Populate
+    // it before resolving image URLs, keeping the network work off the save.
+    if (mappedSteamId) {
+      try {
+        const database = dbModule.db || db;
+        const cached = await dbGet(database, "SELECT 1 FROM steam_data WHERE steam_id = ? AND COALESCE(header, '') != ''", [mappedSteamId]);
+        if (!cached) await fetchAndStoreSteamData(database, mappedSteamId, getLiveConfig()?.Metadata?.steamAssetSourceOrder);
+      } catch (err) {
+        console.warn(`[${label}] Steam metadata fetch failed:`, err?.message || err);
+      }
+    }
     // Sync-safe lookup: a synchronous throw must not kill the fill.
     let atlasId = null;
     try {

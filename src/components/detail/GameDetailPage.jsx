@@ -253,10 +253,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const bannerRef     = useRef(null)
   const bannerDimsRef = useRef(null)
   const browsePreviewCacheRef = useRef(new Map())
-  // Tracks the record_id we've already applied the persisted selected version
-  // for, so opening a different game (or the same game freshly) always restores
-  // its own selected_version_id, while an in-session manual pick is preserved.
-  const restoredSelectionForRecordRef = useRef(null)
+  // A deliberate pick takes precedence while this Detail view is open, even
+  // if a slower getGame response still contains the previous selection.
+  const manualSelectionRecordRef = useRef(null)
 
   // ── Effects ───────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -265,32 +264,17 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     const persisted = versions.find(
       (version) => Number(version.version_id) === Number(game.selected_version_id)
     )
-    // When we haven't yet restored this record's selection (a freshly opened
-    // game), apply the persisted selected_version_id. This runs again when the
-    // fresh getGame data arrives (record_id unchanged but selected_version_id
-    // now populated), so the correct version is restored even though the first
-    // render used a stale library object.
-    if (restoredSelectionForRecordRef.current !== game.record_id) {
-      if (persisted) {
-        restoredSelectionForRecordRef.current = game.record_id
-        setSelectedVersion(persisted)
-      } else if (Number(game.selected_version_id) > 0) {
-        // selected_version_id is set but the fresh versions list hasn't arrived
-        // yet — wait for it (don't mark restored, don't fall back to default).
-        setSelectedVersion((current) => current || getDefaultVersion(versions))
-      } else {
-        // No persisted selection for this game — use the default.
-        restoredSelectionForRecordRef.current = game.record_id
-        setSelectedVersion((current) => current || getDefaultVersion(versions))
-      }
+    if (manualSelectionRecordRef.current !== game.record_id) {
+      manualSelectionRecordRef.current = null
+      // The initial Library tile can carry an older preference. Reconcile
+      // again when the full record arrives, until the user makes a choice.
+      setSelectedVersion(persisted || getDefaultVersion(versions))
     } else {
-      // Same record, already restored: keep the user's current pick, just
-      // re-resolve it against the latest versions array (e.g. after a refresh).
       setSelectedVersion((current) => {
-        if (!current) return persisted || getDefaultVersion(versions)
-        return versions.find(
-          (v) => v.version === current.version && v.game_path === current.game_path
-        ) || persisted || getDefaultVersion(versions)
+        const match = current && versions.find((version) => current.version_id != null
+          ? version.version_id === current.version_id
+          : version.version === current.version && version.game_path === current.game_path)
+        return match || persisted || getDefaultVersion(versions)
       })
     }
     const loadPreviews = async () => {
@@ -1267,9 +1251,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
 
   const selectVersion = async (version) => {
     setSelectedVersion(version)
-    // A manual pick counts as this record's restored selection so the restore
-    // effect preserves it on subsequent re-renders.
-    if (game?.record_id) restoredSelectionForRecordRef.current = game.record_id
+    manualSelectionRecordRef.current = game?.record_id
     if (!canManageLocalTitle || !game?.record_id || !version?.version_id) return
     const result = await window.electronAPI.setSelectedGameVersion(
       game.record_id,

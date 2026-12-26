@@ -995,8 +995,12 @@ function registerGamesHandlers(ctx) {
       // manually — the blob is the record of what the user typed, but Steam
       // data joins through steam_mappings elsewhere.
       const steamId = Number.parseInt(saved.steam_appid ?? saved.steam_id, 10)
+      let mappedSteamId = null
       if (Number.isInteger(steamId) && steamId > 0 && typeof addSteamMapping === 'function') {
-        try { await addSteamMapping(recordId, steamId) } catch (e) { console.warn('addSteamMapping (manual) failed:', e.message) }
+        try {
+          await addSteamMapping(recordId, steamId)
+          mappedSteamId = steamId
+        } catch (e) { console.warn('addSteamMapping (manual) failed:', e.message) }
       }
       // GOG: same pattern — persist the mapping so art/metadata joins through
       // gog_mappings, then fetch metadata so the details page fills in the box
@@ -1009,7 +1013,7 @@ function registerGamesHandlers(ctx) {
       // A new id brings new remote art; fetch what is not stored yet (#84).
       // Read from ctx at call time: importer.js publishes it after this
       // handler group is registered.
-      ctx.startBackgroundMediaFill?.(recordId, 'set-manual-mappings')
+      ctx.startBackgroundMediaFill?.(recordId, 'set-manual-mappings', mappedSteamId)
       return { success: true, mappings: saved }
     } catch (err) {
       console.error('set-manual-mappings error:', err)
