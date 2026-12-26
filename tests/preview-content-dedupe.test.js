@@ -476,3 +476,15 @@ it('links a saved Wishlist entry to its Library detail by provider ID (#336)', a
   expect(entries.find(row => row.identity_key === 'steam:1072420').localRecordId).toBe(7)
   expect(entries.find(row => row.identity_key === 'steam:999').localRecordId).toBeNull()
 })
+
+it('supplies catalog likes, best community rating and thread dates for Wishlist sorting (#336)', async () => {
+  await openFreshDatabase()
+  await run("INSERT INTO f95_zone_data (f95_id, likes, rating, thread_updated) VALUES (10, 40, 3, 1717784940)")
+  await run("INSERT INTO lewdcorner_data (lc_id, likes, rating, thread_updated) VALUES (20, 219, 4, 1700000000)")
+  await run("INSERT INTO wishlist_entries (identity_key, source, f95_id, lc_id, title, flagged_at) VALUES ('f95:10', 'f95', 10, 20, 'Fixture', 1)")
+  const { getWishlistEntries } = require('../electron/db/wishlist')
+  const [entry] = await getWishlistEntries()
+  expect(Number(entry.likes)).toBe(219)
+  expect(Number(entry.rating)).toBe(4)
+  expect(Number(entry.thread_updated)).toBe(1717784940)
+})

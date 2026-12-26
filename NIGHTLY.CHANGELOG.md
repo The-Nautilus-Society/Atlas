@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Sort Wishlist titles by current likes, community ratings, and thread updates. Show sort options that apply to saved titles (#336).
+
 - Open the Library detail from Wishlist when a saved entry matches a local title (#336).
 
 - Show the poster for the selected Steam version in the About panel (#307).

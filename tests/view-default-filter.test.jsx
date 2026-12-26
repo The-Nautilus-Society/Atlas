@@ -80,3 +80,12 @@ it('keeps Favorites sorting and exclusions separate from Library while preservin
     sort: 'newlyPlayed', sortDirection: 'desc', excludedTags: [], favoritesOnly: true,
   })
 })
+
+it('offers Wishlist sorts with available values and recovers a saved Library-only sort (#336)', async () => {
+  rememberDefaultSort('wishlist', '', { sort: 'playtime', sortDirection: 'desc' })
+  const filters = loadViewDefault('wishlist')
+  await act(async () => { render(<SearchSidebar isVisible isWishlistMode activeFilters={filters} />) })
+  expect(screen.queryByRole('button', { name: 'Playtime' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Date Added' })).toBeTruthy()
+  expect(filters).toMatchObject({ sort: 'name', sortDirection: 'asc' })
+})
