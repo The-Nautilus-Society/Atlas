@@ -55,6 +55,17 @@ describe('download queue order', () => {
     }
   })
 
+  it('keeps only one active download for simultaneous submissions of the same URL (#313)', async () => {
+    const payload = { title: 'Game', url: 'https://example.test/game.zip', state: 'paused' }
+    const results = await Promise.all([downloadsDb.enqueueDownload(payload), downloadsDb.enqueueDownload(payload)])
+    expect(await downloadsDb.listDownloads()).toHaveLength(1)
+    expect(results.filter(result => result.success)).toHaveLength(1)
+    expect(results.find(result => !result.success)?.error).toMatch(/already in the download queue/i)
+    const original = results.find(result => result.success)
+    await downloadsDb.updateDownload(original.id, { state: 'canceled' })
+    expect((await downloadsDb.enqueueDownload(payload)).success).toBe(true)
+  })
+
   it('puts a new download ahead of the front and skips a row that cannot run', async () => {
     const a = await downloadsDb.enqueueDownload({ title: 'A', state: 'queued' })
     const b = await downloadsDb.enqueueDownload({ title: 'B', state: 'queued' })

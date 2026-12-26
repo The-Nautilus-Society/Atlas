@@ -190,3 +190,20 @@ test('escape in sidebar inputs releases focus like the header box', async () => 
   }
   result.unmount()
 })
+
+test('#177 only a left overlay beside the navigation rail needs a rail offset', async () => {
+  const props = { isVisible: true, activeFilters: baseFilters, onFilterChange: vi.fn() }
+  for (const [side, mode, hasNavRail, offset] of [
+    ['left', 'overlay', true, true],
+    ['left', 'overlay', false, false],
+    ['right', 'overlay', true, false],
+    ['left', 'inline', true, false],
+  ]) {
+    let view
+    await act(async () => {
+      view = render(<SearchSidebar {...props} {...{ side, mode, hasNavRail }} />)
+    })
+    expect(view.container.firstElementChild.classList.contains('left-[max(60px,var(--nav-size))]')).toBe(offset)
+    view.unmount()
+  }
+})

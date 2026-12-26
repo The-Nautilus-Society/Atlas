@@ -301,25 +301,32 @@ const enqueueDownload = async ({
 
   // A new download runs first, so it takes a number ahead of the front rather
   // than behind the tail. MIN - 1 keeps positions distinct after removals.
-  const tail = await get(`SELECT COALESCE(MIN(queue_order) - 1, 0) AS next FROM downloads`);
+  const cleanUrl = String(url || "").trim();
   const timestamp = now();
   // No URL means Atlas is not fetching this one — it is waiting for the file to
   // show up in the watch folder.
-  const initialState = state || (String(url).trim() ? "queued" : "awaiting_file");
+  const initialState = state || (cleanUrl ? "queued" : "awaiting_file");
 
+  // Test and insert in one statement so concurrent submissions cannot both win.
+  // Empty URLs are independent watch-folder requests, with no link to compare.
   const result = await run(
     `INSERT INTO downloads
        (record_id, title, creator, version, url, host, source, file_name,
         state, on_complete, queue_order, created_at, updated_at, catalog_ref,
         build_label)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MIN(queue_order) - 1, 0) FROM downloads), ?, ?, ?, ?
+     WHERE ? = '' OR NOT EXISTS (
+       SELECT 1 FROM downloads WHERE TRIM(url) = ? AND state NOT IN (${TERMINAL_STATES.map(() => "?").join(", ")})
+     )`,
     [
-      recordId, clean, creator, version, url, host, source, fileName,
+      recordId, clean, creator, version, cleanUrl, host, source, fileName,
       initialState, onComplete === "add" ? "add" : "replace",
-      tail?.next || 0, timestamp, timestamp, catalogRef || null,
+      timestamp, timestamp, catalogRef || null,
       buildLabel == null ? null : String(buildLabel).trim(),
+      cleanUrl, cleanUrl, ...TERMINAL_STATES,
     ],
   );
+  if (!result.changes) return { success: false, error: "This link is already in the download queue." };
   return { success: true, id: result.lastID, item: await getDownload(result.lastID) };
 };
 

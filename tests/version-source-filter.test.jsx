@@ -74,3 +74,20 @@ describe('version source filter (#348)', () => {
     expect(last?.versionSources).toEqual(['steam'])
   })
 })
+
+describe('mixed version playstate filters (#245)', () => {
+  const mixed = { title: 'Two seasons', versions: [{ playstate: 'played' }, { playstate: 'planned' }] }
+  const matches = (game, filters) => filterGamesWithState([game], normalizeFilterState(filters)).length === 1
+
+  it.each(['played', 'planned'])('matches %s independently for include and exclude', state => {
+    expect(matches(mixed, { playstates: [state] })).toBe(true)
+    expect(matches(mixed, { excludedPlaystates: [state] })).toBe(false)
+  })
+
+  it('keeps explicit title overrides and ignores unrelated states', () => {
+    expect(matches({ ...mixed, playstate: 'finished' }, { playstates: ['played'] })).toBe(false)
+    expect(matches({ ...mixed, playstate: 'finished' }, { playstates: ['finished'] })).toBe(true)
+    expect(matches(mixed, { playstates: ['dropped'] })).toBe(false)
+    expect(matches(mixed, { playstates: ['played'], excludedPlaystates: ['planned'] })).toBe(false)
+  })
+})

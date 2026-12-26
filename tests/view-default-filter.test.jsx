@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { useRef } from 'react'
 import SearchSidebar from '../src/components/search/SearchSidebar.jsx'
-import { browseEntryFilters, loadViewDefault, rememberDefaultSort, saveViewDefault, useFilters } from '../src/hooks/useFilters.js'
+import { browseEntryFilters, normalizeFilterState, loadViewDefault, rememberDefaultSort, saveViewDefault, useFilters, useViewFilterMemory } from '../src/hooks/useFilters.js'
 
 const named = { id: 'my-preset', filters: { sort: 'name', sortDirection: 'asc', tags: ['other'] } }
 const noGames = async () => []
@@ -88,4 +88,27 @@ it('offers Wishlist sorts with available values and recovers a saved Library-onl
   expect(screen.queryByRole('button', { name: 'Playtime' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Date Added' })).toBeTruthy()
   expect(filters).toMatchObject({ sort: 'name', sortDirection: 'asc' })
+})
+
+it('restores separate live criteria on returning to Library, Browse and Wishlist (#151)', () => {
+  const library = { playstates: ['played'] }
+  const browse = { excludedTags: ['demo'] }
+  const wishlist = { status: ['Completed'] }
+  const { result, rerender } = renderHook(({ mode, criteria }) =>
+    useViewFilterMemory(mode, normalizeFilterState(criteria)), {
+    initialProps: { mode: 'local', criteria: library },
+  })
+  const visit = (mode, criteria) => rerender({ mode, criteria })
+  expect(result.current('catalog').playstates).toEqual([])
+  visit('catalog', browse)
+  visit('wishlist', wishlist)
+  // A named preset or collection has its own navigation identity.
+  visit(null, { tags: ['preset'] })
+  for (const [mode, criteria] of [['local', library], ['catalog', browse], ['wishlist', wishlist]]) {
+    const restored = result.current(mode)
+    expect(restored).toMatchObject(criteria)
+    expect(restored.tags).toEqual([])
+    visit(mode, restored)
+  }
+  expect(loadViewDefault('local').playstates).toEqual([])
 })

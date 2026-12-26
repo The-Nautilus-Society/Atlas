@@ -31,11 +31,11 @@ describe('entering Browse keeps the search (#196)', () => {
 
   it('is what App.jsx uses when Browse is entered', () => {
     const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'App.jsx'), 'utf8')
-    expect(app).toMatch(/const browseFilters = browseEntryFilters\(catalogQueryFilters, loadViewDefault\('catalog'\)\)/)
+    expect(app).toMatch(/browseEntryFilters\(catalogQueryFilters, filtersForView\('catalog'\)\)/)
   })
 })
 
 it('carries the Browse query into the Library defaults on return', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'App.jsx'), 'utf8')
-  expect(app).toContain("browseEntryFilters(activeFilters, loadViewDefault('local'))")
+  expect(app).toContain("browseEntryFilters(activeFilters, filtersForView('local'))")
 })
