@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **Bulk import (#230)** Compact archive versions use the matched catalog label when their release digits agree, keeping older builds distinct.
+
 - **Extension (#513)** Open Atlas on a forum thread now opens the matching Library or Browse title, including when launching Atlas on Windows.
 
 - **Updates (#411)** A title installed at v0.08 or v0.08 Demo now shows an available update to v0.1.

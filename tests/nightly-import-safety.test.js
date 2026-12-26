@@ -157,6 +157,40 @@ test('#303 the Steam install poll repairs only the selected season, once', async
   }
 })
 
+test('#230 bulk match resolution reconciles only the archive with matching release digits', async () => {
+  const importer = require.resolve('../electron/ipc/importer')
+  const cached = require.cache[importer]
+  const load = Module._load
+  const handlers = new Map()
+  const statusVersions = []
+  try {
+    delete require.cache[importer]
+    Module._load = function (request, ...args) {
+      if (request === 'electron') return { ipcMain: { handle: (name, fn) => handlers.set(name, fn) } }
+      if (request === '../db/atlas') return {
+        getImportRecordStatus: async row => {
+          statusVersions.push(row.version)
+          return { status: 'new' }
+        },
+      }
+      return load.call(this, request, ...args)
+    }
+    const latestVersion = 'Ch.1 v0.331'
+    require(importer)({ searchAtlas: async () => [{ atlas_id: 42, title: 'A Debt Paid', latestVersion }] })
+    const rows = ['0331', '0330'].map(version => ({
+      title: 'adebtpaid', version, filenameVersion: version, isArchive: true,
+      sourceFile: `adebtpaid-v${version}-pc.zip`, scanStatus: 'pendingMatch',
+    }))
+    const matched = await handlers.get('resolve-import-matches')(null, rows)
+    expect(matched.map(row => row.version)).toEqual([latestVersion, '0330'])
+    expect(statusVersions).toEqual([latestVersion, '0330'])
+  } finally {
+    Module._load = load
+    delete require.cache[importer]
+    if (cached) require.cache[importer] = cached
+  }
+})
+
 test('#488 cancelling a missing 7-Zip prompt leaves the next import usable', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-import-'))
   const handlers = new Map()

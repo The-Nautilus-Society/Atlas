@@ -26,6 +26,7 @@ const dbModule = require('../db/index')
 const { fetchAndStoreSteamData, isSteamAppInstalled } = require('../scanners/steamscanner')
 const { fetchAndStoreGogData, startGogScan } = require('../scanners/gogscanner')
 const { findExecutables } = require("../scanners/executableScanner");
+const { matchedArchiveVersion } = require("../scanners/f95scanner");
 const { getDefaultRenpySaveRoot, scanRenpySaveFolders } = require("../scanners/renpySaveScanner");
 const { findRecordBySteamId, recordHasSteamMapping, uniqueSteamVersionLabel, findAtlasBySteamId } = require('../db/steam')
 const { findRecordByGogId, addGogMapping, getGogIDbyRecord } = require('../db/gog')
@@ -1514,6 +1515,7 @@ const hydrateImportMatch = async (game, selectedValue) => {
     };
   }
 
+  updatedGame.version = matchedArchiveVersion(updatedGame);
   const status = await getImportRecordStatus(updatedGame);
   const recordExist = status?.status === "alreadyImported";
   const isSteamVersion = status?.status === "steamVersion";
@@ -3449,7 +3451,8 @@ ipcMain.handle("get-atlas-data", async (event, atlasId) => {
 
 ipcMain.handle("get-import-record-status", async (event, game) => {
   try {
-    return await getImportRecordStatus(game);
+    const version = matchedArchiveVersion(game);
+    return { ...await getImportRecordStatus({ ...game, version }), version };
   } catch (err) {
     console.error("get-import-record-status error:", err);
     return { status: "new", recordId: null, exactPath: false };
