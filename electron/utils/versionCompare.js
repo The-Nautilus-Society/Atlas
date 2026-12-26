@@ -166,7 +166,14 @@ function extractSemver(cleaned, consumedLabels) {
   // v-prefixed or bare dotted numeric; allow a stray letter right after v (va1.4.0)
   const m = s.match(/v?[a-z]?(\d+(?:\.\d+)+)/i) || s.match(/(?:^|\s)v?[a-z]?(\d+)(?=\D|$)/i);
   if (!m) return null;
-  return m[1].split(".").map((n) => parseInt(n, 10) || 0);
+  const parts = m[1].split(".");
+  // Some pre-1.0 games count hundredths (0.08 -> 0.1). Keep the leading
+  // zero significant only in this shape; ordinary minor and patch numbers
+  // still sort as integers (0.10 > 0.9 and 1.2.08 > 1.2.7).
+  if (parts.length === 2 && parts[0] === "0" && /^0\d/.test(parts[1])) {
+    return [0, Number("0." + parts[1])];
+  }
+  return parts.map((n) => parseInt(n, 10) || 0);
 }
 
 // Trailing letter revision on the last numeric group: 0.3.6c → 3, va… → n,

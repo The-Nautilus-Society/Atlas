@@ -464,8 +464,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on("detail-click-search-mode-changed", (event, data) => callback(data));
     return () => ipcRenderer.removeAllListeners("detail-click-search-mode-changed");
   },
-  // Fired by the browser-extension RPC server after it writes a wishlist
-  // entry, so an already-open library reflects the change without a restart.
+  // A cold-start target waits until the main renderer has restored its view.
+  takeExtensionThread: () => ipcRenderer.invoke("take-extension-thread"),
+  onExtensionThreadAvailable: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on("extension-thread-available", handler);
+    return () => ipcRenderer.removeListener("extension-thread-available", handler);
+  },
+  // Fired after an extension wishlist write so the open library can refresh.
   onWishlistUpdated: (callback) => {
     const handler = (event, payload) => callback(payload);
     ipcRenderer.on("wishlist-updated", handler);

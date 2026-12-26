@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import http from 'http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { JSDOM } from 'jsdom'
 import {
   extractThreadInfo,
   startExtensionServer,
@@ -34,6 +37,56 @@ describe('Extension Server & Thread Parser', () => {
   it('returns null for non-thread URLs', () => {
     expect(extractThreadInfo('https://google.com')).toBeNull()
     expect(extractThreadInfo('https://f95zone.to/sam/latest-updates/')).toBeNull()
+  })
+
+  it('#513 resolves a forum thread to its local title before its Browse entry', async () => {
+    const { resolveThreadTarget } = await import('../electron/rpc/extensionServer')
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(':memory:')
+    try {
+      db.exec(`CREATE TABLE f95_zone_mappings (record_id INTEGER, f95_id INTEGER);
+        CREATE TABLE f95_zone_data (f95_id INTEGER, atlas_id INTEGER);
+        CREATE TABLE atlas_mappings (atlas_id INTEGER, record_id INTEGER);
+        INSERT INTO f95_zone_data VALUES (34, 80), (35, 81), (36, 82);
+        INSERT INTO f95_zone_mappings VALUES (7, 34);
+        INSERT INTO atlas_mappings VALUES (82, 9);`)
+      const lookup = (sql, params) => db.prepare(sql).get(...params)
+      const resolve = id => resolveThreadTarget(`https://f95zone.to/threads/a-game.${id}/page-2`, lookup)
+      expect(await resolve(34)).toEqual({ recordId: 7 })
+      expect(await resolve(35)).toEqual({ catalogRef: 'catalog:81' })
+      expect(await resolve(36)).toEqual({ recordId: 9 })
+      expect(await resolve(37)).toEqual({ error: 'No matching title in Atlas.' })
+    } finally { db.close() }
+  })
+
+  it.each([true, false])('#513 popup passes the active thread and wakes Atlas only when offline (online=%s)', async online => {
+    const popupDir = path.join(__dirname, '..', 'extension', 'popup')
+    const dom = new JSDOM(fs.readFileSync(path.join(popupDir, 'popup.html'), 'utf8'), { runScripts: 'outside-only' })
+    const { window } = dom
+    const url = 'https://f95zone.to/threads/fixture.34/'
+    const messages = []
+    try {
+      window.atlasBrowser = {
+        storage: { local: { get: async () => ({ rpcToken: 'fixture' }) } },
+        tabs: { query: async () => [{ url }] },
+        runtime: { getManifest: () => ({ version: 'test' }), sendMessage: async msg => {
+          messages.push(msg)
+          return { ok: true }
+        } },
+      }
+      window.atlasHasHostAccess = async () => true
+      window.fetch = async () => ({ ok: online, json: async () => ({}) })
+      const ready = new Promise(resolve => window.addEventListener('load', resolve, { once: true }))
+      window.eval(fs.readFileSync(path.join(popupDir, 'popup.js'), 'utf8'))
+      await ready
+      await new Promise(resolve => setTimeout(resolve, 0))
+      const link = window.document.getElementById('btnOpenAtlas')
+      const click = new window.MouseEvent('click', { bubbles: true, cancelable: true })
+      link.dispatchEvent(click)
+      expect(messages).toEqual([{ action: 'open_atlas_thread', url }])
+      expect(click.defaultPrevented).toBe(online)
+      expect(link.href).toBe('atlas-library://launch')
+    } finally { window.close() }
   })
 
   describe('HTTP RPC Server Endpoints', () => {

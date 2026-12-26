@@ -26,6 +26,7 @@ const dbModule = require('../db/index')
 const { fetchAndStoreSteamData, isSteamAppInstalled } = require('../scanners/steamscanner')
 const { fetchAndStoreGogData, startGogScan } = require('../scanners/gogscanner')
 const { findExecutables } = require("../scanners/executableScanner");
+const { matchedArchiveVersion } = require("../scanners/f95scanner");
 const { getDefaultRenpySaveRoot, scanRenpySaveFolders } = require("../scanners/renpySaveScanner");
 const { findRecordBySteamId, recordHasSteamMapping, uniqueSteamVersionLabel, findAtlasBySteamId } = require('../db/steam')
 const { findRecordByGogId, addGogMapping, getGogIDbyRecord } = require('../db/gog')
@@ -1514,6 +1515,7 @@ const hydrateImportMatch = async (game, selectedValue) => {
     };
   }
 
+  updatedGame.version = matchedArchiveVersion(updatedGame);
   const status = await getImportRecordStatus(updatedGame);
   const recordExist = status?.status === "alreadyImported";
   const isSteamVersion = status?.status === "steamVersion";
@@ -2046,12 +2048,18 @@ module.exports = function registerImporterHandlers(ctx) {
       if (rid != null) {
         // Read current install state from the DB record.
         const current = await getGame(rid, getAssetBasePath(), process.defaultApp, getMediaStorageMode()).catch(() => null)
-        const wasInstalled = current?.hasInstalledVersion === true
-        if (installed && !wasInstalled) {
+        // One installed season makes the entire title read as installed. Compare
+        // Steam's manifest with the selected row and leave other providers alone.
+        const versionName = version || 'Steam'
+        const selected = current?.versions?.find(row => row.version === versionName)
+        const matchesSteam = (!selected?.source || selected.source === 'steam') &&
+          (!selected?.source_app_id || String(selected.source_app_id) === steamId)
+        const needsPath = !selected?.game_path || path.relative(selected.game_path, installDir || '') !== ''
+        if (current && installed && installDir && matchesSteam && needsPath) {
           // Heal the specific Steam version (by name when known, else 'Steam'),
           // keeping its source tag so it stays identifiable.
           await upsertVersion(
-            { version: version || 'Steam', folder: installDir || '', execPath: '', folderSize: 0, source: 'steam', sourceAppId: steamId },
+            { version: versionName, folder: installDir, execPath: '', folderSize: 0, source: 'steam', sourceAppId: steamId },
             rid,
           )
           changed = true
@@ -3443,7 +3451,8 @@ ipcMain.handle("get-atlas-data", async (event, atlasId) => {
 
 ipcMain.handle("get-import-record-status", async (event, game) => {
   try {
-    return await getImportRecordStatus(game);
+    const version = matchedArchiveVersion(game);
+    return { ...await getImportRecordStatus({ ...game, version }), version };
   } catch (err) {
     console.error("get-import-record-status error:", err);
     return { status: "new", recordId: null, exactPath: false };

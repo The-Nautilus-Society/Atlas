@@ -8,6 +8,7 @@ const path = require('path')
 const {
   startExtensionServer,
   stopExtensionServer,
+  setOpenThreadWindow,
   isExtensionServerRunning,
 } = require('../rpc/extensionServer')
 
@@ -282,6 +283,26 @@ function ensureExtensionFiles(ctx) {
 }
 
 function registerExtensionHandlers(ctx) {
+  let pendingTarget = null
+  // A cold-start click can arrive before React subscribes. Keep the latest
+  // destination until the main window asks for it after restoring its view.
+  setOpenThreadWindow(target => {
+    const win = ctx.mainWindow
+    if (!win || win.isDestroyed()) return false
+    pendingTarget = target
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+    win.webContents.send('extension-thread-available')
+    return true
+  })
+  // Only the main library renderer should consume a pending navigation.
+  ipcMain.handle('take-extension-thread', event => {
+    if (event.sender !== ctx.mainWindow?.webContents) return null
+    const target = pendingTarget
+    pendingTarget = null
+    return target
+  })
   const getConfig = () => ctx.getConfig()
   const saveSettings = (newConfig) => ctx.saveSettings(newConfig)
 
@@ -293,6 +314,12 @@ function registerExtensionHandlers(ctx) {
   //
   // Cheap enough to be unconditional: seven small files, and the mtime check
   // means the copy itself is skipped on every launch after the first.
+  // The URL handler only wakes the app. The paired extension still delivers
+  // the thread over authenticated loopback RPC, including on cold start.
+  if (process.platform === 'win32' && app.isPackaged && ctx.getConfig()?.Extension?.rpcEnabled !== false &&
+      !app.getApplicationNameForProtocol('atlas-library://launch')) {
+    app.setAsDefaultProtocolClient('atlas-library')
+  }
   const initial = ensureExtensionFiles(ctx)
   if (!initial.ok) {
     console.error('Extension files are not ready:', initial.error)
@@ -370,6 +397,8 @@ function registerExtensionHandlers(ctx) {
   // Generated on first read rather than at startup, so a user who never installs
   // the extension never has a secret sitting in their config file.
   ipcMain.handle('get-extension-token', async () => {
+    // With side-by-side installs, pairing chooses which copy Windows should wake.
+    if (process.platform === 'win32' && app.isPackaged) app.setAsDefaultProtocolClient('atlas-library')
     const token = await ensureExtensionToken(ctx)
     return { token }
   })

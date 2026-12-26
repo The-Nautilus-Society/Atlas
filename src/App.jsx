@@ -146,6 +146,7 @@ export class AppErrorBoundary extends Component {
 
 const App = () => {
   const [selectedGame, setSelectedGame] = useState(null)
+  const [startupViewRestored, setStartupViewRestored] = useState(false)
   const [sidebarMode, setSidebarMode] = useState(SIDE_PANEL_MODES.GAMES)
   const [libraryMode, setLibraryMode] = useState('local')
   // Where detail-view metadata clicks land ('browse' default). Shift-click
@@ -1076,6 +1077,32 @@ const App = () => {
     else setPendingRatingRecordId(null)
   }, [pendingRatingRecordId, selectedGame?.record_id, gamesByRecordId, selectGame])
 
+  // Subscribe before draining the cold-start target so a request arriving
+  // between startup and subscription is handled on either path.
+  useEffect(() => {
+    if (!startupViewRestored || !window.electronAPI.onExtensionThreadAvailable) return
+    const openThread = async () => {
+      try {
+        const target = await window.electronAPI.takeExtensionThread()
+        if (!target) return
+        if (target.error) throw new Error(target.error)
+        if (target.catalogRef && !browseAvailableRef.current) throw new Error('Browse is unavailable.')
+        const game = target.recordId
+          ? await window.electronAPI.getGame(target.recordId)
+          : (await window.electronAPI.getCatalogEntry(target.catalogRef))?.game
+        if (!game) throw new Error('No matching title in Atlas.')
+        setLibraryMode(target.recordId ? 'local' : 'catalog')
+        setLibraryView('grid')
+        selectGame(game)
+      } catch (err) {
+        toast.error('Open in Atlas', { message: err.message })
+      }
+    }
+    const unsubscribe = window.electronAPI.onExtensionThreadAvailable(openThread)
+    openThread()
+    return unsubscribe
+  }, [startupViewRestored, selectGame, toast])
+
   const refreshDetailGame = useCallback((recordId) => {
     refreshGame(recordId)
     if (browseAvailable) fetchCatalogGames({ search: catalogSearch, filters: catalogQueryFilters })
@@ -1888,6 +1915,7 @@ const App = () => {
         }
       })
       .catch(() => setSidebarMode(SIDE_PANEL_MODES.GAMES))
+      .finally(() => setStartupViewRestored(true))
 
     fetchGames(true, { skipPathValidation: true }).then(() => {
       window.electronAPI.getConfig()
@@ -2783,6 +2811,7 @@ const App = () => {
           >
           {selectedGame ? (
             <GameDetailPage
+              key={selectedGame.record_id}
               game={selectedGame}
               onOpenUpdate={openUpdateModal}
               onBack={handleDetailBack}

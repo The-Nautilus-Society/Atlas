@@ -156,6 +156,7 @@
       justify-content: center;
       gap: 6px;
     }
+    a.btn { text-decoration: none; }
     .btn:hover { background: #2b2e32; border-color: #63666e; }
     .btn:active { transform: translateY(0.5px); }
     .btn:focus-visible {
@@ -338,7 +339,7 @@
   <div class="stack">
     <button id="btnAddPage" class="btn btn-primary" style="display: none;">Add this page</button>
     <div class="btn-row">
-      <button id="btnOpenAtlas" class="btn">Open Atlas</button>
+      <a id="btnOpenAtlas" class="btn" href="atlas-library://launch" target="_blank" rel="noopener">Open in Atlas</a>
       <button id="btnRefresh" class="btn">Sync now</button>
     </div>
     <button id="btnUnpair" class="btn btn-subtle" style="display: none;">Change token</button>

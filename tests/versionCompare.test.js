@@ -45,6 +45,13 @@ function cmp(a, b, expected, note = "") {
 // ── plain semver ─────────────────────────────────────────────────────────────
 upd("v0.10.0", "v0.9.11", true, "0.10 > 0.9.11 numeric not lexical");
 upd("v1.10.3", "v1.2.1", true);
+// #411: a leading zero in a two-component 0.x release carries precision.
+upd("v0.1", "v0.08", true);
+upd("v0.1", "v0.08 Demo", true);
+upd("v0.08", "v0.1", false);
+upd("v0.09", "v0.08", true);
+upd("v0.1", "v0.0.8", true);
+upd("v1.2.08", "v1.2.7", true);
 upd("v0.9", "v0.9", false);
 upd("v1.0", "v1.0.0", false, "1.0 == 1.0.0");
 upd("v0.2", "v0.3", false, "installed newer");

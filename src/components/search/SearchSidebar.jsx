@@ -202,24 +202,22 @@ const SearchSidebar = ({
     }
   };
 
-  // Date slider drives the existing "custom" range as a rolling "last N days"
-  // window (0 = Any time). Derived from dateFrom so it stays in sync.
-  const dateSliderDays = useMemo(() => {
-    if (selectedFilters.dateRange === "custom" && selectedFilters.dateFrom && !selectedFilters.dateTo) {
-      const fromMs = Date.parse(`${selectedFilters.dateFrom}T00:00:00`);
-      if (Number.isFinite(fromMs)) {
-        return Math.max(0, Math.min(365, Math.round((Date.now() - fromMs) / 86400000)));
-      }
-    }
-    return 0;
-  }, [selectedFilters.dateRange, selectedFilters.dateFrom, selectedFilters.dateTo]);
+  // Browse compares date-only filters at local midnight. Count calendar dates
+  // inclusively, using UTC only for arithmetic so DST cannot add or drop a day.
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const dayMs = 86400000;
+  const fromDay = Date.parse(selectedFilters.dateFrom);
+  const dateSliderDays = selectedFilters.dateRange === "custom" && !selectedFilters.dateTo && Number.isFinite(fromDay)
+    ? Math.max(0, Math.min(365, 1 + (today - fromDay) / dayMs))
+    : 0;
 
   const handleDateSlider = (days) => {
     if (!days || days <= 0) {
       updateFilters({ dateRange: "any", dateFrom: "", dateTo: "" });
       return;
     }
-    const iso = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+    const iso = new Date(today - (days - 1) * dayMs).toISOString().slice(0, 10);
     updateFilters({
       dateRange: "custom",
       dateFrom: iso,
@@ -668,7 +666,7 @@ const SearchSidebar = ({
                 <div className="flex items-center justify-between mb-1">
                   <span>Date limit</span>
                   <span className="text-[11px] text-muted">
-                    {dateSliderDays === 0 ? "Any time" : `Last ${dateSliderDays} days`}
+                    {dateSliderDays === 0 ? "Any time" : `Last ${dateSliderDays} ${dateSliderDays === 1 ? "day" : "days"}`}
                   </span>
                 </div>
                 <input
