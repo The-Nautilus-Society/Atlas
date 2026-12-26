@@ -46,6 +46,17 @@ test('Sidebar follows a programmatic jump back to Library', async () => {
   result.unmount()
 })
 
+test('the top navigation Filters button toggles the search panel once', async () => {
+  const onToggleSearchSidebar = vi.fn()
+  let view
+  await act(async () => {
+    view = render(withTheme(<TopNav {...railProps} onToggleSearchSidebar={onToggleSearchSidebar} />))
+  })
+  clickNav('Filters')
+  expect(onToggleSearchSidebar).toHaveBeenCalledTimes(1)
+  view.unmount()
+})
+
 test('TopNav follows a programmatic jump back to Library', async () => {
   let result
   await act(async () => {

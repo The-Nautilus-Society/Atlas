@@ -117,13 +117,8 @@ export function getNavItems({
       },
     },
     {
-      // Opens/closes the SearchSidebar (filter panel). Lives as a proper
-      // nav item now (rather than only the separate floating SearchButton
-      // used in topnav mode) so it can take a fixed position in the
-      // Library/Browse/Add/Settings/Filters ordering on the left side of
-      // the top bar. TopNav still renders SearchButton too today for the
-      // magnifying-glass search field trigger — see TopNav.jsx for how the
-      // two relate.
+      // TopNav owns this shortcut. The sidebar layout already exposes
+      // the same panel through its inline SearchBox.
       name: 'Filters',
       path: [
         '<path d="M3 4C3 3.447715 3.447715 3 4 3H20C20.552285 3 21 3.447715 21 4V5.585C21 5.850715 20.894643 6.105357 20.707107 6.292893L14.292893 12.707107C14.105357 12.894643 14 13.149285 14 13.415V18L10 20V13.415C10 13.149285 9.894643 12.894643 9.707107 12.707107L3.292893 6.292893C3.105357 6.105357 3 5.850715 3 5.585V4Z"/>',

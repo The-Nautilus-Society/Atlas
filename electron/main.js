@@ -1,7 +1,7 @@
 'use strict'
 
 const { writeConfigAtomic } = require('./config/writeConfigAtomic')
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, session, protocol, desktopCapturer } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, screen, session, protocol } = require('electron')
 const path = require('path')
 
 // Local downloaded media (banners/previews) is served to renderers through a
@@ -47,20 +47,14 @@ try {
   }
 }
 const fsp = require('fs').promises
-const sharp = require('sharp')
-const axios = require('axios')
 const { autoUpdater } = require('electron-updater')
-const { spawn } = require('child_process')
-const { Worker } = require('worker_threads')
 const ini = require('ini')
-const cp = require('child_process')
 
-const { isNewerVersion } = require('./utils/versionUtils')
 const { normalizeUpdateError } = require('./utils/updateErrors')
 const { ensureSevenZipConfigured } = require('./utils/sevenZipDetect')
 const {
   addVersion, upsertVersion, updateVersion,
-  findExistingRecordForImport, checkRecordExist, checkPathExist,
+  findExistingRecordForImport, checkPathExist,
   getVersionForRecord, getVersionById, getInstalledVersionsForRecord, getVersionPathsForRecord,
   getGame, getGames, getCatalogGames,
 } = require('./db/versions')
@@ -84,7 +78,7 @@ const {
 const {
   updateFolderSize, getBannerUrl, getScreensUrlList,
   updateBanners, updatePreviews, insertPreviewSortRow, getRemotePreviewUrls, getSteamMovieThumbnails,
-  getPreviews, getPreviewsWithMeta, getBanners, getBanner, getRemoteBannerUrl, getBrowsePreviewUrls,
+  getPreviews, getPreviewsWithMeta, getBanner, getRemoteBannerUrl, getBrowsePreviewUrls,
   getStoredPreviewUrls, getStoredBannerUrls,
   getSteamBrowseMediaForAppId,
   getAllDownloadableAssetUrlsForRecord, upsertMediaAsset,
@@ -95,7 +89,7 @@ const { createLcRequestPacer, createLcCacheMemo } = require('./lcRequestPacer')
 
 const {
   searchAtlas, searchAtlasByF95Id, findF95Id, GetAtlasIDbyRecord,
-  addAtlasMapping, getAtlasData, getImportRecordStatus, insertJsonData,
+  addAtlasMapping, getAtlasData, getImportRecordStatus,
   recomputeNormalizedTitles,
 } = require('./db/atlas')
 const { bootstrapLastSeenWatermarks } = require('./db/catalogIndex')
@@ -115,7 +109,7 @@ const appRepo = require('./config/appRepo')
 const { checkDbUpdates } = require('./db/updates')
 
 const {
-  getSteamIDbyRecord, addSteamMapping, getSteamBannerUrl, getSteamScreensUrlList,
+  getSteamIDbyRecord, addSteamMapping,
 } = require('./db/steam')
 
 const {
@@ -173,7 +167,6 @@ let settingsWindow
 let importerWindow
 let themeBuilderWindow
 let bannerEditorWindow
-let importSourceDialog
 let executableChooserWindow = null
 let appConfig
 // True once the user has been asked (and answered) the NSFW/adult-content
@@ -533,20 +526,6 @@ function getMediaStorageMode() {
 const { normalizeSourceOrder } = require('./db/mediaSources')
 function getMetadataSourceOrder() {
   return normalizeSourceOrder(appConfig?.Metadata?.sourceOrder)
-}
-
-function copyDirectoryIfMissing(source, target) {
-  if (!source || !fs.existsSync(source)) return
-  if (fs.existsSync(target)) {
-    const targetStats = fs.statSync(target)
-    if (!targetStats.isDirectory() || fs.readdirSync(target).length > 0) return
-  }
-  try {
-    fs.cpSync(source, target, { recursive: true, errorOnExist: false })
-    console.log(`Migrated ${source} to ${target}`)
-  } catch (err) {
-    console.error(`Failed to migrate ${source} to ${target}:`, err)
-  }
 }
 
 const firstMediaPath = (value) => Array.isArray(value) ? value[0] || '' : value || ''

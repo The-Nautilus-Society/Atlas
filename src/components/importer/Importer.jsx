@@ -152,11 +152,6 @@ const Importer = () => {
     game.scanStatus === 'steamVersion' ||
     /^\d+$/.test(String(game.steamId || game.steam_id || game.steam_appid || game.appid || '').trim())
   )
-  const isGogImportRow = (game = {}) => (
-    game.sourceType === 'gog' ||
-    game.scanStatus === 'gogVersion' ||
-    Boolean(game.gogId || game.gog_id || game.gog_appid)
-  )
 
   const normalizeMatchState = (game = {}) => {
     const results = Array.isArray(game.results) ? game.results : []
@@ -1956,7 +1951,7 @@ const Importer = () => {
         <div className="flex-1 min-h-0 p-4 overflow-y-auto scroll-window-inset">
           {view === 'settings' && (
             <SettingsStep
-              folder={folder} customFormat={customFormat} useUnstructured={useUnstructured}
+              folder={folder} customFormat={customFormat}
               gameExt={gameExt} archiveExt={archiveExt}
               includeArchives={includeArchives}
               useCustomRegex={useCustomRegex} customRegex={customRegex}
@@ -1966,7 +1961,7 @@ const Importer = () => {
               autoSelectLatestReplaceVersion={autoSelectLatestReplaceVersion}
               defaultLibraryPath={defaultLibraryPath} askingForLibraryFolder={askingForLibraryFolder}
               libraryFormat={libraryFormat} setLibraryFormat={handleLibraryFormatChange}
-              onSelectFolder={selectFolder} onPickScanFolder={pickScanFolder} setFolder={setFolder} saveImporterDefaults={saveImporterDefaults} onStartScan={startScan}
+              onSelectFolder={selectFolder} onPickScanFolder={pickScanFolder} setFolder={setFolder} saveImporterDefaults={saveImporterDefaults}
               onOpenHelp={openImporterHelp}
               livePreview={livePreview}
               setCustomFormat={handleCustomFormatChange} setUseUnstructured={handleUseUnstructuredChange}
@@ -1986,16 +1981,11 @@ const Importer = () => {
               progress={progress} progressLabel={progressLabel} matchProgressRef={matchProgressRef}
               visibleStats={visibleStats}
               sortedRows={sortedRows} isNewScanRow={isNewScanRow} sortConfig={sortConfig}
-              hideMatches={hideMatches} includeUnmatched={includeUnmatched}
-              forceReimport={forceReimport}
-              autoSelectLatestReplaceVersion={autoSelectLatestReplaceVersion}
+              includeUnmatched={includeUnmatched} forceReimport={forceReimport}
               selectedRowKeys={selectedScanRowKeys}
               selectedRowCount={selectedScanRowCount}
               badRowCount={badScanRowCount}
               lastSelectedRowKey={lastSelectedScanRowKey}
-              canImport={canImport} isResolvingMatches={isResolvingMatches}
-              isScanActive={isScanActive} isCancelingScan={isCancelingScan}
-              getImportDisabledReason={getImportDisabledReason}
               importMode={importMode} scanPath={scanPath} scanMessage={scanMessage}
               onSort={handleSort} onUpdateGame={updateGame} onDeleteGame={deleteGame}
               onToggleRowSelection={toggleScanRowSelection}
@@ -2004,13 +1994,12 @@ const Importer = () => {
               onClearRowSelection={clearScanRowSelection}
               onDeleteSelectedRows={deleteSelectedGames}
               onDeleteBadRows={deleteBadRows}
-              onResultChange={handleResultChange} onUpdateMatches={updateMatches}
+              onResultChange={handleResultChange}
               onHydrateManualF95Id={hydrateManualF95Id}
               onHydrateManualLcId={hydrateManualLcId}
-              onCancelMatch={cancelScanOrMatch} onImport={requestImport}
               onSelectRenpyFolder={selectRenpySaveFolder}
               getGameKey={getScanGameKey} getRowImportStatus={getRowImportStatus}
-              setHideMatches={setHideMatches} setIncludeUnmatched={setIncludeUnmatched}
+              setIncludeUnmatched={setIncludeUnmatched}
               setForceReimport={setForceReimport}
               showWishlist={importMode === 'externalLibrary'}
               wishlistCount={wishlistGames.length}

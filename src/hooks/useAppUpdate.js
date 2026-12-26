@@ -163,7 +163,7 @@ export function useAppUpdate(setDbUpdateStatus) {
     [logFooterTransition, setDbUpdateStatus]
   )
 
-  const reconcileAppUpdateState = useCallback(async (source) => {
+  const reconcileAppUpdateState = useCallback(async () => {
     const status = await window.electronAPI.getAppUpdateState?.()
     if (status?.status && status.status !== 'idle') {
       handleUpdateStatus(status)
@@ -186,7 +186,7 @@ export function useAppUpdate(setDbUpdateStatus) {
         handleUpdateStatus({ status: 'error', code: result?.code, error: result?.error || 'Failed to check for updates.' })
         return
       }
-      if (!await reconcileAppUpdateState('header-check')) {
+      if (!await reconcileAppUpdateState()) {
         handleUpdateStatus({ status: 'not-available' })
       }
     } catch (error) {
@@ -200,7 +200,7 @@ export function useAppUpdate(setDbUpdateStatus) {
     if (appUpdateActionBusy || checkingRef.current) return
     try {
       setAppUpdateActionBusy(true)
-      const latestStatus = await reconcileAppUpdateState('header-action')
+      const latestStatus = await reconcileAppUpdateState()
       const effectiveStatus = latestStatus?.status || appUpdateNotice.status
       if (effectiveStatus === 'installing' || effectiveStatus === 'downloading' || effectiveStatus === 'checking') {
         return
@@ -244,7 +244,7 @@ export function useAppUpdate(setDbUpdateStatus) {
             ? `Downloading Atlas ${notice.version}...`
             : 'Downloading update...',
         }))
-        await reconcileAppUpdateState('download-complete')
+        await reconcileAppUpdateState()
       }
     } catch (error) {
       console.error('App update action failed:', error)

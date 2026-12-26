@@ -4,7 +4,6 @@ const path = require('path')
 const fs = require('fs')
 const fsPromises = fs.promises
 const axios = require('axios')
-const sharp = require('sharp')
 const dbModule = require('./index')
 // Carries the project URL so a site operator seeing this traffic can find out
 // what it is. Derived from package.json's publish config (see config/appRepo.js)
@@ -12,8 +11,7 @@ const dbModule = require('./index')
 const { userAgent: ATLAS_USER_AGENT } = require('../config/appRepo')
 const { getSteamPreviewAppIds } = require('./steam')
 const getDb = () => dbModule.db
-const { toLocalAssetPath, getAssetBasePath, normalizePath, normalizeMediaStorageMode,
-        remoteBannerExpression, buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
+const { toLocalAssetPath, getAssetBasePath, normalizePath } = require('./helpers')
 const { deletePathWithElevationFallback, isPathInside } = require('../deleteUtils')
 const { fileURLToPath } = require('node:url')
 const { isLcMediaUrl, shouldWithholdLcMediaForLcId, shouldWithholdLcMediaForRecord } = require('./gamesPlusGate')
@@ -215,8 +213,7 @@ const insertPreviewSortRow = (recordId, identifier, position) => {
 };
 
 // Resolve an F95 id for a record, either from a direct f95_zone_mappings row or
-// via the record's atlas mapping. Mirrors getLewdCornerIDbyRecord so the media
-// refresh can gate F95 work on "does this source even have an id?".
+// via the record's atlas mapping. Mirrors getLewdCornerIDbyRecord.
 const getF95IDbyRecord = (recordId) => {
   return new Promise((resolve, reject) => {
     getDb().get(
@@ -277,14 +274,6 @@ const upsertMediaSourceCache = ({ recordId, originalUrl, etag = null, lastModifi
 };
 
 const isRemoteHttpUrl = (value) => /^https?:\/\//i.test(String(value || "").trim());
-
-const addRemotePreviewUrl = (target, seen, value) => {
-  const url = String(value || "").trim();
-  if (!isRemoteHttpUrl(url) || seen.has(url)) return false;
-  seen.add(url);
-  target.push(url);
-  return true;
-};
 
 const parsePreviewList = (value) => {
   const raw = String(value || "").trim();

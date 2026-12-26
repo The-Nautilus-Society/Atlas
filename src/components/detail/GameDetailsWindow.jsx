@@ -238,7 +238,6 @@ const GameDetailWindow = () => {
   const [mappingDraft, setMappingDraft] = useState({ f95: '', steam: '', gog: '', lewdcorner: '' })
   const [mappingBusy, setMappingBusy] = useState(false)
   const [externalLinksModalOpen, setExternalLinksModalOpen] = useState(false)
-  const [dataReceived, setDataReceived] = useState(false)
   const [loadError, setLoadError] = useState(false)
   const dataHandledRef = useRef(false)
   const retryLoadRef = useRef(null)
@@ -324,7 +323,6 @@ const GameDetailWindow = () => {
     const handleGameData = (event, fetchedGame) => {
       if (dataHandledRef.current) return
       dataHandledRef.current = true
-      setDataReceived(true)
       if (!fetchedGame) { setLoadError(true); return }
       setGame(fetchedGame)
       setVersions(fetchedGame.versions || [])

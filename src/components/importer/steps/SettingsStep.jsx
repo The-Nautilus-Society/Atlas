@@ -13,13 +13,13 @@ function Check({ checked, onChange, title, children }) {
 }
 
 export default function SettingsStep({
-  folder, customFormat, useUnstructured, gameExt, archiveExt,
+  folder, customFormat, gameExt, archiveExt,
   includeArchives, useCustomRegex, customRegex,
   downloadBannerImages, downloadPreviewImages, previewLimit,
   moveFoldersToLibrary, deleteSourceArchiveAfterImport, autoSelectLatestReplaceVersion,
   defaultLibraryPath, askingForLibraryFolder,
   libraryFormat, setLibraryFormat,
-  onSelectFolder, onPickScanFolder, setFolder, saveImporterDefaults, onStartScan, onOpenHelp, livePreview,
+  onSelectFolder, onPickScanFolder, setFolder, saveImporterDefaults, onOpenHelp, livePreview,
   setCustomFormat, setUseUnstructured, setGameExt, setArchiveExt,
   setIncludeArchives, setUseCustomRegex, setCustomRegex,
   setDownloadBannerImages, setDownloadPreviewImages, setMoveFoldersToLibrary,

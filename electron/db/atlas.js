@@ -2,14 +2,10 @@
 
 const path = require('path')
 const fs = require('fs')
-const fsPromises = fs.promises
-const axios = require('axios')
-const lz4 = require('lz4js')
 const dbModule = require('./index')
 const { withWriteLock } = require('./writeLock')
 const getDb = () => dbModule.db
-const { toLocalAssetPath } = require('./helpers')
-const { checkRecordExist, checkPathExist, findExistingRecordForImport, normalizePathForCompare } = require('./versions')
+const { findExistingRecordForImport, normalizePathForCompare } = require('./versions')
 const { findRecordBySteamId } = require('./steam')
 const { findRecordByLewdCornerId } = require('./lewdcorner')
 const { resetCachedFilterOptions } = require('./games')

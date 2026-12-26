@@ -17,17 +17,15 @@ function ScanProgress({ progress, label, matchProgressRef }) {
 
 export default function ScanStep({
   progress, progressLabel, matchProgressRef, visibleStats, sortedRows, isNewScanRow, sortConfig,
-  hideMatches, includeUnmatched, forceReimport,
-  autoSelectLatestReplaceVersion,
+  includeUnmatched, forceReimport,
   selectedRowKeys, selectedRowCount = 0, badRowCount = 0, lastSelectedRowKey,
-  canImport, isResolvingMatches, isScanActive, isCancelingScan, getImportDisabledReason,
   importMode, scanPath, scanMessage,
   onSort, onUpdateGame, onDeleteGame, onResultChange, getGameKey,
   onToggleRowSelection, onSelectRowRange, onSetVisibleRowSelection,
   onClearRowSelection, onDeleteSelectedRows, onDeleteBadRows,
-  getRowImportStatus, onUpdateMatches, onHydrateManualF95Id, onHydrateManualLcId, onCancelMatch, onImport,
+  getRowImportStatus, onHydrateManualF95Id, onHydrateManualLcId,
   onSelectRenpyFolder,
-  setHideMatches, setIncludeUnmatched, setForceReimport,
+  setIncludeUnmatched, setForceReimport,
   showWishlist = false, wishlistCount = 0, onToggleWishlist,
   onSetVisibleWishlist,
 }) {

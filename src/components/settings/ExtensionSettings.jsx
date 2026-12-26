@@ -22,7 +22,6 @@ const ExtensionSettings = () => {
   const [tokenVisible, setTokenVisible] = useState(false)
   const [tokenCopied, setTokenCopied] = useState(false)
   const [regenerating, setRegenerating] = useState(false)
-  const [saving, setSaving] = useState(false)
   const [testResult, setTestResult] = useState(null)
 
   const loadStatus = async () => {
@@ -87,7 +86,6 @@ const ExtensionSettings = () => {
   const updateSetting = async (key, value) => {
     const newStatus = { ...extStatus, [key]: value }
     setExtStatus(newStatus)
-    setSaving(true)
 
     try {
       if (window.electronAPI?.saveExtensionSettings) {
@@ -109,8 +107,6 @@ const ExtensionSettings = () => {
       }
     } catch (err) {
       console.error('Failed to save extension settings:', err)
-    } finally {
-      setSaving(false)
     }
   }
 

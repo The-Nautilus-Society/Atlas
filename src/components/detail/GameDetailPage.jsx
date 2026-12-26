@@ -24,7 +24,7 @@ import RefreshMediaModal from '../ui/RefreshMediaModal.jsx'
 import {
   LAUNCH_STATE, filterOutBanner, formatPlaytime,
   sortVersionsDesc, getInstalledVersions, getDefaultVersion, isVideoUrl, formatReleaseDate,
-  isSteamGame, getMappedSteamAppId, isGogGame, getMappedGogId, resolveDeveloper, formatLanguages, getCategoryIcon, splitCsv,
+  isSteamGame, getMappedSteamAppId, getMappedGogId, resolveDeveloper, formatLanguages, getCategoryIcon, splitCsv,
   seasonLogoOverride, dedupePreviewsForDisplay,
 } from './page/gameDetailUtils.js'
 import { buildGroupedGameLinks, gogStoreUrl } from './gameLinks.js'
@@ -32,7 +32,6 @@ import { buildThreadUrl } from '../downloads/threadUrl.js'
 import { parseExternalIds } from './externalLinks.js'
 import InstallSourceModal from './page/InstallSourceModal.jsx'
 import { resolveInstallSources } from './page/installSources.js'
-import GogIcon from '../ui/GogIcon.jsx'
 import ExternalLinksSection from './ExternalLinksSection.jsx'
 import ExternalLinksEditor from './ExternalLinksEditor.jsx'
 import PlaystatePicker from '../ui/PlaystatePicker.jsx'
@@ -62,12 +61,10 @@ const buildPersonalRatingsDraft = (game = {}) =>
     personalRatingFields.map(([key, , gameKey]) => [key, normalizeRatingInput(game?.[gameKey])]),
   )
 
-const getPersonalRatingsPayload = (draft = {}) =>
+// Zero marks a skipped category. Save it explicitly so averages exclude it.
+const getPersonalRatingsPayload = (draft) =>
   Object.fromEntries(
-    personalRatingFields.map(([key]) => [
-      key,
-      draft[key] === '' ? null : Math.max(0, Math.min(10, Math.round(Number(draft[key])))),
-    ]),
+    PERSONAL_RATING_CATEGORIES.map(({ key }) => [key, Number(draft?.[key]) || 0]),
   )
 
 const splitPreviewUrls = (value) => {
@@ -217,7 +214,6 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const [showLocalImportPanel, setShowLocalImportPanel] = useState(false)
   const [localArchiveExtensions, setLocalArchiveExtensions] = useState(['zip', '7z', 'rar'])
   const [personalRatingsDraft, setPersonalRatingsDraft] = useState(() => buildPersonalRatingsDraft(game))
-  const [personalRatingsSaved, setPersonalRatingsSaved] = useState(() => buildPersonalRatingsDraft(game))
   const [personalRatingsBusy, setPersonalRatingsBusy] = useState(false)
   const [personalRatingsError, setPersonalRatingsError] = useState('')
   const [ratingModalOpen, setRatingModalOpen] = useState(false)
@@ -432,7 +428,6 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     setShowLocalImportPanel(false)
     const nextRatings = buildPersonalRatingsDraft(game)
     setPersonalRatingsDraft(nextRatings)
-    setPersonalRatingsSaved(nextRatings)
     setPersonalRatingsError('')
     setPersonalRatingsBusy(false)
     return () => { cancelledWishCheck = true }
@@ -745,13 +740,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     ...(steam ? [] : [['Category', game.category]]),
   ].filter(([, v]) => v !== undefined && v !== null && v !== '')
 
-  const localVersion = actionVersion?.version || selectedVersion?.version || game.versions?.[0]?.version || game.version || ''
   const localImportIsArchive = isArchiveSourcePath(localImportPath, localArchiveExtensions)
 
   // Folded so DLC render under the game they belong to instead of as a flat
   // run of identical Steam rows. The flat list stays for anything counting links.
   const externalLinkGroups = buildGroupedGameLinks(game)
-  const personalRatingsDirty = JSON.stringify(personalRatingsDraft) !== JSON.stringify(personalRatingsSaved)
   // Shared with RatingModal and electron/db/ratingCategories.js rather than
   // averaged here, because a private copy is exactly how this diverged: the
   // local one counted an unrated 0 as a score of zero and dragged the average
@@ -1163,24 +1156,12 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     }
   }
 
-  const updatePersonalRatingDraft = (field, value) => {
-    setPersonalRatingsError('')
-    setPersonalRatingsDraft((current) => ({
-      ...current,
-      [field]: normalizeRatingInput(value),
-    }))
-  }
-
   const savePersonalRatings = async (draft) => {
     if (!canManagePersonalRatings || personalRatingsBusy) return
     setPersonalRatingsBusy(true)
     setPersonalRatingsError('')
     try {
-      // 0 is sent through as-is: the database stores it and every average
-      // excludes it, which is what makes a category skippable.
-      const payload = Object.fromEntries(
-        PERSONAL_RATING_CATEGORIES.map(({ key }) => [key, Number(draft?.[key]) || 0]),
-      )
+      const payload = getPersonalRatingsPayload(draft)
       const result = await window.electronAPI.setGamePersonalRatings?.(game.record_id, payload)
       if (!result?.success) throw new Error(result?.error || 'Personal rating update failed')
       const saved = Object.fromEntries(
@@ -1190,7 +1171,6 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         ]),
       )
       setPersonalRatingsDraft(saved)
-      setPersonalRatingsSaved(saved)
       setRatingModalOpen(false)
       onRefresh?.(game.record_id)
     } catch (err) {

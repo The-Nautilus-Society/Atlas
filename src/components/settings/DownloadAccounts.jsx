@@ -22,15 +22,6 @@ import HostIcon from '../downloads/HostIcon.jsx'
 // When the OS has no secure storage the whole screen says so and saving is
 // disabled, rather than silently writing credentials somewhere weaker.
 
-function formatBytes(value) {
-  const bytes = Number(value) || 0
-  if (bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  const index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
-  const scaled = bytes / 1024 ** index
-  return `${scaled.toFixed(index === 0 ? 0 : 1)} ${units[index]}`
-}
-
 // Quota renders decimal to match the host's own site.
 function formatQuotaBytes(value) {
   const bytes = Number(value) || 0

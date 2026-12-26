@@ -1,10 +1,3 @@
-// ── What a download card asserts, and where it points ────────────────────────
-//
-// Both decisions live here because the card is rendered twice -- DownloadsPage
-// and DownloadsDock -- and the dock has no game records at all. Inline copies
-// would drift, and one of them already had: the "keeps both versions" line was
-// duplicated in both files and wrong in both.
-
 import { isInstalledGame } from './threadUrl.js'
 
 /**
