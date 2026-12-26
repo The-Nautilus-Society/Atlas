@@ -1,7 +1,7 @@
 import PlaystatePicker from '../../ui/PlaystatePicker.jsx'
 
 export default function VersionsTab({
-  versions, selectedVersion, versionData,
+  versions, selectedVersion, versionData, launchOptions, onLaunchOptionChange,
   onVersionSelect, onVersionInputChange,
   onSetPath, onOpenGamePath, onRefreshVersionSize, onChangeExecutable,
   onAddVersion, onRemoveVersion, onDeleteVersionFiles,
@@ -91,6 +91,26 @@ export default function VersionsTab({
           <input name="executable" value={versionData.executable || ''} onChange={onVersionInputChange} className="flex-grow bg-tertiary border border-border p-1 rounded" />
           <button onClick={onChangeExecutable} className="ml-2 px-2 py-1 bg-button hover:bg-buttonHover rounded">Change</button>
         </div>
+        {launchOptions && (
+          <fieldset className="border border-border rounded p-2 space-y-2">
+            <legend className="px-1">Title launch options</legend>
+            <label className="flex items-center gap-2">
+              Launcher
+              <input value={launchOptions.launch_program || ''} onChange={e => onLaunchOptionChange('launch_program', e.target.value)}
+                placeholder="Use the game executable" className="flex-grow bg-tertiary border border-border p-1 rounded" />
+            </label>
+            <button type="button" className="px-2 py-1 bg-button hover:bg-buttonHover rounded" onClick={async () => {
+              const file = await window.electronAPI.selectFile()
+              if (file) onLaunchOptionChange('launch_program', file)
+            }}>Browse for launcher</button>
+            <label className="flex items-center gap-2">
+              Arguments
+              <input value={launchOptions.launch_arguments || ''} onChange={e => onLaunchOptionChange('launch_arguments', e.target.value)}
+                className="flex-grow bg-tertiary border border-border p-1 rounded" />
+            </label>
+            <p className="text-xs text-muted">Applies to every Windows EXE version of this title. A launcher receives the game path after the arguments. Use %GAME% to place it elsewhere.</p>
+          </fieldset>
+        )}
         {[
           { name: 'last_played', label: 'Last Played', titleName: 'last_played_title' },
           { name: 'playtime', label: 'Playtime' },

@@ -323,7 +323,15 @@ function resolveEmulatorLaunch({ emulator, execPath }) {
   return { command: program, args, usedPlaceholder: Boolean(placeholder) }
 }
 
+// A title override follows the selected executable across version changes. Wrappers
+// receive the game path as one argument; a directly launched game only gets its flags.
+function resolveTitleLaunch({ execPath, launcher = '', parameters = '' }) {
+  if (launcher) return resolveEmulatorLaunch({ execPath, emulator: { program_path: launcher, parameters } })
+  return parameters ? { command: execPath, args: parseCommandArgs(parameters) } : null
+}
+
 module.exports = {
+  resolveTitleLaunch,
   parseCommandArgs,
   resolveEmulatorLaunch,
   GAME_PLACEHOLDERS,

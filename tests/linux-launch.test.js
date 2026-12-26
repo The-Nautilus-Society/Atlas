@@ -31,6 +31,18 @@ const appImageEnv = () => ({
   HOME: '/home/u',
 })
 
+test('title launch options preserve the game path and quoted arguments', () => {
+  const game = String.raw`D:\Games\Dragon Blood\Game.exe`
+  const launcher = process.execPath
+  expect(le.resolveTitleLaunch({ execPath: game, launcher, parameters: '-run' })).toMatchObject({
+    command: launcher, args: ['-run', game],
+  })
+  expect(le.resolveTitleLaunch({ execPath: game, parameters: '--language "Japanese text"' })).toEqual({
+    command: game, args: ['--language', 'Japanese text'],
+  })
+  expect(le.resolveTitleLaunch({ execPath: game })).toBeNull()
+})
+
 beforeEach(() => le.resetWineCache())
 
 // The AppImage launch breaker: a game inheriting LD_LIBRARY_PATH pointed at

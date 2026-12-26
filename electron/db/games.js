@@ -231,6 +231,16 @@ const updateGame = async (game, { recordBaseEdits = false } = {}) => {
     // games column rather than an override (see the migration in db/index.js).
     if (hasKey(game, "notes"))       { baseAssignments.push("notes = ?");       baseParams.push(normalizeText(game.notes)) }
 
+    // Launch commands are local user preferences; metadata imports must never set them.
+    if (recordBaseEdits) {
+      for (const field of ['launch_program', 'launch_arguments']) {
+        if (hasKey(game, field)) {
+          baseAssignments.push(field + ' = ?')
+          baseParams.push(normalizeText(game[field]).trim())
+        }
+      }
+    }
+
     // Must run BEFORE the UPDATE, while the previous values are still readable.
     if (recordBaseEdits) {
       await recordBaseFieldOriginals(recordId, basePending)

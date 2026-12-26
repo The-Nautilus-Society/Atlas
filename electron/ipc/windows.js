@@ -109,6 +109,8 @@ async function handleContextAction(data, sender, ctx) {
         recordId: data.recordId,
         version: selectedVersion.version,
         source: selectedVersion.source || null,
+        launcher: selectedVersion.launch_program,
+        parameters: selectedVersion.launch_arguments,
         sourceAppId: selectedVersion.source_app_id || null,
       });
       return { success: true, warning };

@@ -100,6 +100,8 @@ export function gameToFormData(g) {
     genre: g.genre || '',
     voice: g.voice || '',
     rating: g.rating || '',
+    launch_program: g.launch_program || '',
+    launch_arguments: g.launch_arguments || '',
     notes: g.notes || '',
   }
 }
@@ -129,6 +131,8 @@ const FORM_TO_PAYLOAD = {
   rating: 'rating',
   description: 'overview',
   // A real games column, not an override — see the migration in db/index.js.
+  launch_program: 'launch_program',
+  launch_arguments: 'launch_arguments',
   notes: 'notes',
 }
 
@@ -1069,6 +1073,8 @@ const GameDetailWindow = () => {
                 versions={versions}
                 selectedVersion={selectedVersion}
                 versionData={versionData}
+                launchOptions={window.electronAPI?.isWindows?.() ? formData : null}
+                onLaunchOptionChange={(name, value) => setFormData(current => ({ ...current, [name]: value }))}
                 onVersionSelect={(version) => handleVersionSelect(version, true)}
                 onVersionInputChange={(e) => setVersionData({ ...versionData, [e.target.name]: e.target.value })}
                 onSetPath={handleSetPath}
