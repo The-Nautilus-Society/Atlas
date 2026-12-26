@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Prevent the same link from being added twice to the active download queue (#313).
+
 - Configure a Windows launcher and arguments per title under Properties → Versions, including Locale Emulator for translated games.
 - Open a manually mapped F95 thread from the Detail Website button when the title has no stored website (#235).
 
