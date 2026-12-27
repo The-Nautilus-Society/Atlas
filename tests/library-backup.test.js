@@ -97,7 +97,7 @@ describe('offline Atlas rollback backup', () => {
     await expect(create(root, { signal: controller.signal, onProgress: item => {
       if (item.phase === 'compressing') controller.abort()
     } })).rejects.toThrow()
-    expect(await fs.readdir(path.join(root, 'backups'))).toEqual([path.basename(previous.archivePath)])
+    expect(await fs.readdir(path.join(root, 'backups'))).toEqual(['.atlas-backups.json', path.basename(previous.archivePath)])
   })
 
   test('rejects extra members and changed member contents; does not extract to live paths', async () => {
@@ -130,7 +130,7 @@ test('source mutation during compression prevents publishing a backup; config is
   await expect(create(root, { onProgress: item => {
     if (item.phase === 'compressing') writeFileSync(path.join(root, 'config.ini'), 'changed during backup')
   } })).rejects.toThrow(/changed|checksum|manifest/)
-  expect(await fs.readdir(path.join(root, 'backups'))).toEqual([path.basename(previous.archivePath)])
+  expect(await fs.readdir(path.join(root, 'backups'))).toEqual(['.atlas-backups.json', path.basename(previous.archivePath)])
   await fs.unlink(path.join(root, 'config.ini'))
   const second = await create(root)
   expect(second.manifest.files.map(item => item.name)).toEqual(['data.db'])
@@ -159,5 +159,41 @@ test('fixed-flag cold backup entry point reports result before explicitly relaun
   expect(denied.success).toBe(false)
   expect(calls.map(item => item[0])).toEqual(['failed', 'exit'])
   expect(calls.at(-1)).toEqual(['exit', 1])
-  expect(await fs.readdir(path.join(root, 'backups'))).toEqual([path.basename(result.archivePath)])
+  expect(await fs.readdir(path.join(root, 'backups'))).toEqual(['.atlas-backups.json', path.basename(result.archivePath)])
+})
+
+test('configured retention is applied only after successful offline archive verification', async () => {
+  const { setRetention } = require('../electron/backup/retention')
+  const root = await fixture()
+  const first = await create(root)
+  await setRetention(path.join(root, 'backups'), 1)
+  await expect(create(root, { executable: path.join(root, 'nonexistent-7za') })).rejects.toThrow()
+  expect(await fs.stat(first.archivePath)).toBeTruthy()
+  const next = await create(root)
+  expect(next.retentionWarning).toBeNull()
+  expect(await fs.stat(next.archivePath)).toBeTruthy()
+  await expect(fs.stat(first.archivePath)).rejects.toThrow()
+})
+
+test('pending cold startup consumes marker before work; no retry after failed attempt', async () => {
+  const { runColdLibraryBackup } = require('../electron/backup/coldBackup')
+  const { hasPendingBackup, schedulePendingBackup } = require('../electron/backup/pendingBackup')
+  const root = await fixture()
+  const app = { isPackaged: true, hasSingleInstanceLock: () => true, getVersion: () => 'test', exit: () => {} }
+  const dialog = { showMessageBox: async () => ({ response: 1 }), showErrorBox: () => {} }
+  schedulePendingBackup(root)
+  const args = { app, dialog, dataDir: root, hasSingleInstanceLock: true, consumePending: true }
+  const result = await runColdLibraryBackup({ ...args, withBootProgress: async (_heading, task) => {
+    expect(hasPendingBackup(root)).toBe(false)
+    return task(() => {})
+  } })
+  expect(result.success).toBe(true)
+  expect(hasPendingBackup(root)).toBe(false)
+  schedulePendingBackup(root)
+  const failed = await runColdLibraryBackup({ ...args, withBootProgress: async () => {
+    expect(hasPendingBackup(root)).toBe(false)
+    throw Error('simulated interruption')
+  } })
+  expect(failed.success).toBe(false)
+  expect(hasPendingBackup(root)).toBe(false)
 })

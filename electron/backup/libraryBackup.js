@@ -10,6 +10,7 @@ const { createHash, randomUUID } = require('node:crypto')
 const { spawn } = require('node:child_process')
 const sqlite3 = require('sqlite3')
 const { resolveUnpacked } = require('../unpackedPath')
+const { recordVerifiedBackup } = require('./retention')
 
 const DB_NAME = 'data.db'
 const CONFIG_NAME = 'config.ini'
@@ -226,7 +227,7 @@ async function verifyArchive(executable, archive, { signal, onProgress, stageDir
 }
 
 /** Create an offline raw rollback archive; leave existing backups untouched. */
-async function createLibraryBackup({ dataDir, version, backupDir, assertExclusive, signal, onProgress, executable }) {
+async function createLibraryBackup({ dataDir, version, backupDir, assertExclusive, signal, onProgress, executable, retain = true }) {
   if (typeof version !== 'string' || !version || version.length > 128) throw Error('Backup version required')
   await requireExclusive(assertExclusive)
   abortIfNeeded(signal)
@@ -286,10 +287,15 @@ async function createLibraryBackup({ dataDir, version, backupDir, assertExclusiv
     const archiveName = `Atlas-${version.replace(/[^a-z0-9._-]/gi, '_')}-${createdAt.replace(/[:.]/g, '-')}-${randomUUID()}.7z`
     const finalPath = path.join(destination, archiveName)
     // Publish only after verification. Unique filename means no good backup is
-    // replaced; no pruning of old archives occurs here.
+    // replaced. Retention follows only a successful new verified archive.
     await fsp.rename(archive, finalPath)
+    let retentionWarning = null
+    if (retain && destination === path.join(root, 'backups')) {
+      try { await recordVerifiedBackup(destination, finalPath, manifest) }
+      catch (error) { retentionWarning = 'Backup saved, but retention could not finish: ' + error.message }
+    }
     onProgress?.({ phase: 'complete' })
-    return { archivePath: finalPath, manifest, bytes: (await fsp.stat(finalPath)).size }
+    return { archivePath: finalPath, manifest, bytes: (await fsp.stat(finalPath)).size, retentionWarning }
   } finally { await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {}) }
 }
 
@@ -329,4 +335,102 @@ async function prepareLibraryRestore({ archivePath, destinationDir, signal, onPr
   } finally { if (workDir) await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {}) }
 }
 
-module.exports = { createLibraryBackup, prepareLibraryRestore }
+// Revalidate the exact staged manifest and all member bytes. Cold activation
+// additionally checks the minimum Atlas schema and SQLite integrity, not just
+// the fact that the file can be opened as some SQLite database.
+async function validateStagedBackup(stageDir, expectedManifestSha256, { signal, full = false } = {}) {
+  const manifestPath = path.join(stageDir, MANIFEST_NAME)
+  const stat = await regularFile(manifestPath)
+  if (stat.size > BigInt(MAX_MANIFEST_BYTES)) throw Error('Staged backup manifest is too large')
+  const raw = await fsp.readFile(manifestPath)
+  const manifestSha256 = createHash('sha256').update(raw).digest('hex')
+  if (expectedManifestSha256 != null && manifestSha256 !== expectedManifestSha256) throw Error('Staged backup manifest changed')
+  const manifest = JSON.parse(raw)
+  const entries = new Map()
+  for (const name of await fsp.readdir(stageDir)) {
+    if (!allowed.has(name)) throw Error('Unexpected staged backup file')
+    entries.set(name, Number((await regularFile(path.join(stageDir, name))).size))
+  }
+  validateManifest(manifest, entries)
+  const verifyFiles = async () => {
+    for (const item of manifest.files) {
+      await regularFile(path.join(stageDir, item.name))
+      const actual = await digestFile(path.join(stageDir, item.name), signal)
+      if (actual.bytes !== item.bytes || actual.sha256 !== item.sha256) throw Error('Staged backup member changed: ' + item.name)
+    }
+  }
+  await verifyFiles()
+  const database = path.join(stageDir, DB_NAME)
+  await ensureNoSidecars(database)
+  const db = await openDatabase(database, sqlite3.OPEN_READWRITE)
+  try {
+    await queryAll(db, 'PRAGMA trusted_schema = OFF')
+    const tables = Object.fromEntries((await queryAll(db, "SELECT name, type FROM sqlite_schema WHERE name IN ('games','versions')")).map(row => [row.name, row.type]))
+    for (const [name, required] of Object.entries({ games: ['record_id', 'title', 'creator'], versions: ['record_id', 'version', 'game_path', 'exec_path'] })) {
+      const columns = await queryAll(db, 'PRAGMA table_info(' + name + ')')
+      if (tables[name] !== 'table' || !required.every(column => columns.some(row => row.name === column))) {
+        throw Error('Staged database is not a compatible Atlas library: ' + name)
+      }
+    }
+    const command = full ? 'integrity_check' : 'quick_check'
+    const rows = await queryAll(db, 'PRAGMA ' + command)
+    if (rows.length !== 1 || rows[0][command] !== 'ok') throw Error('Staged database failed SQLite ' + command)
+  } finally { await closeDatabase(db) }
+  await ensureNoSidecars(database)
+  await verifyFiles()
+  return { manifest, manifestSha256 }
+}
+
+// Archives intentionally do not contain downloaded bytes. Do not let foreign
+// queue rows auto-start or claim/delete a coincidentally matching local file.
+// Operate only on the verified incoming copy, before it becomes the live DB.
+async function pauseRestoredDownloads(database, signal) {
+  await regularFile(database)
+  await ensureNoSidecars(database)
+  const db = await openDatabase(database, sqlite3.OPEN_READWRITE)
+  let paused = 0, clearedPaths = 0
+  try {
+    await queryAll(db, 'PRAGMA trusted_schema = OFF')
+    const [table] = await queryAll(db, "SELECT type FROM sqlite_schema WHERE name = 'downloads'")
+    if (table) {
+      if (table.type !== 'table') throw Error('Imported downloads schema is not supported')
+      const columns = await queryAll(db, 'PRAGMA table_info(downloads)')
+      if (!['state', 'file_path', 'received_bytes', 'error'].every(name => columns.some(column => column.name === name))) {
+        throw Error('Imported downloads schema is not supported')
+      }
+      const triggers = await queryAll(db, "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'downloads'")
+      if (triggers.length) throw Error('Imported downloads table has unsupported triggers')
+      abortIfNeeded(signal)
+      await queryAll(db, 'BEGIN IMMEDIATE')
+      try {
+        // Terminal history stays terminal, but no imported archive path is
+        // trusted as a local file. Nonterminal rows keep URLs and metadata;
+        // Resume is explicit and starts from zero instead of stale partials.
+        const [statistics] = await queryAll(db, `SELECT
+          COALESCE(SUM(CASE WHEN state IS NULL OR state NOT IN ('done','canceled') THEN 1 ELSE 0 END), 0) AS paused,
+          COALESCE(SUM(CASE WHEN COALESCE(file_path, '') <> '' THEN 1 ELSE 0 END), 0) AS cleared
+          FROM downloads`)
+        paused = statistics.paused
+        clearedPaths = statistics.cleared
+        if (paused) await queryAll(db, `UPDATE downloads
+          SET state = 'paused', received_bytes = 0, error = 'Restored from backup; review and resume manually'
+          WHERE state IS NULL OR state NOT IN ('done','canceled')`)
+        if (clearedPaths) await queryAll(db, "UPDATE downloads SET file_path = '' WHERE COALESCE(file_path, '') <> ''")
+        abortIfNeeded(signal)
+        await queryAll(db, 'COMMIT')
+      } catch (error) {
+        await queryAll(db, 'ROLLBACK').catch(() => {})
+        throw error
+      }
+    }
+    const rows = await queryAll(db, 'PRAGMA integrity_check')
+    if (rows.length !== 1 || rows[0].integrity_check !== 'ok') throw Error('Prepared restore failed SQLite integrity_check')
+    const [checkpoint] = await queryAll(db, 'PRAGMA wal_checkpoint(TRUNCATE)')
+    if (!checkpoint || checkpoint.busy !== 0 || checkpoint.log !== checkpoint.checkpointed) throw Error('Prepared restore checkpoint incomplete')
+  } finally { await closeDatabase(db) }
+  await ensureNoSidecars(database)
+  abortIfNeeded(signal)
+  return { paused, clearedPaths, ...(await digestFile(database, signal)) }
+}
+
+module.exports = { createLibraryBackup, prepareLibraryRestore, validateStagedBackup, requireExclusive, ensureNoSidecars, digestFile, pauseRestoredDownloads }

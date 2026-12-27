@@ -41,7 +41,7 @@ function checkedName(name) {
   return parts
 }
 
-function signedManifest(manifest, publicKey, expectedVersion, expectedChannel) {
+function parseSignedManifest(manifest, publicKey, expectedVersion, expectedChannel) {
   if (!manifest || !publicKey || typeof expectedVersion !== 'string') fail('Trusted update manifest and key required')
   const { bytes, signature } = manifest
   if (!Buffer.isBuffer(bytes) || bytes.length > MANIFEST_LIMIT ||
@@ -54,12 +54,16 @@ function signedManifest(manifest, publicKey, expectedVersion, expectedChannel) {
   }
   const parsed = JSON.parse(bytes.toString('utf8'))
   const { schema, product, platform, arch, version, channel, files } = parsed
-  if (schema !== 1 || product !== 'Atlas' || platform !== 'win32' || arch !== 'x64' ||
+  if (![1, 2].includes(schema) || product !== 'Atlas' || platform !== 'win32' || arch !== 'x64' ||
       version !== expectedVersion || channel !== expectedChannel ||
       !/^\d+\.\d+\.\d+(?:-nightly\.\d+)?$/.test(version) ||
       channel !== (version.includes('-nightly.') ? 'nightly' : 'stable') ||
       !Array.isArray(files) || !files.length || files.length > 30000) {
     fail('Manifest does not match the selected Atlas Windows release')
+  }
+  if (schema === 2 && (!parsed.archive || parsed.archive.name !== 'Atlas-' + version + '-windows-x64.zip' ||
+    !Number.isSafeInteger(parsed.archive.size) || parsed.archive.size <= 0 || !/^[0-9a-f]{64}$/.test(parsed.archive.sha256))) {
+    fail('Invalid signed update archive metadata')
   }
   const names = new Map()
   const entries = new Map()
@@ -89,7 +93,23 @@ function signedManifest(manifest, publicKey, expectedVersion, expectedChannel) {
       entries.get('resources/app.asar')?.path !== 'resources/app.asar') {
     fail('Atlas executable and application archive are required')
   }
-  return entries
+  return { entries, archive: schema === 2 ? parsed.archive : null }
+}
+
+function signedManifest(manifest, publicKey, expectedVersion, expectedChannel) {
+  return parseSignedManifest(manifest, publicKey, expectedVersion, expectedChannel).entries
+}
+
+// Call before listing or extracting archive contents. The verified archive
+// must remain in private, immutable staging; reverify after any path handoff.
+function verifySignedArchive({ manifest, publicKey, expectedVersion, expectedChannel, archivePath }) {
+  const { archive } = parseSignedManifest(manifest, publicKey, expectedVersion, expectedChannel)
+  if (!archive) fail('Signed archive metadata is required (manifest schema 2)')
+  if (typeof archivePath !== 'string' || !path.isAbsolute(archivePath)) fail('Expected absolute update archive path')
+  const root = realDirectory(path.dirname(archivePath))
+  const found = inspect(root, [path.basename(archivePath)])
+  if (!fileMatches(found, archive)) fail('Update archive does not match signed manifest')
+  return archive
 }
 
 function samePath(a, b) {
@@ -226,6 +246,9 @@ function prepareStagedUpdate(options) {
   const inside = rel => rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel))
   if (inside(relative) || inside(reverse)) fail('Payload must be outside the installation')
   const files = plan(options)
+  const next = parseSignedManifest(options.nextManifest, options.publicKey, options.nextVersion, options.nextChannel)
+  if (next.archive) verifySignedArchive({ manifest: options.nextManifest, publicKey: options.publicKey,
+    expectedVersion: options.nextVersion, expectedChannel: options.nextChannel, archivePath: options.archivePath })
   preflight(installDir, files)
 
   // A writable portable installation can stage locally. No elevation, registry
@@ -355,5 +378,5 @@ async function recoverStagedUpdate(options) {
 }
 
 module.exports = {
-  signedManifest, prepareStagedUpdate, activateStagedUpdate, recoverStagedUpdate,
+  signedManifest, verifySignedArchive, checkedName, prepareStagedUpdate, activateStagedUpdate, recoverStagedUpdate,
 }

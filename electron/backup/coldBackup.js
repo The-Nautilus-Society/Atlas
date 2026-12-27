@@ -1,6 +1,7 @@
 'use strict'
 
 const { createLibraryBackup } = require('./libraryBackup')
+const { consumePendingBackup } = require('./pendingBackup')
 const BACKUP_FLAG = '--atlas-library-backup'
 const isLibraryBackupBoot = argv => argv.includes(BACKUP_FLAG)
 const normalLaunchArgs = argv => argv.slice(1).filter(arg => arg !== BACKUP_FLAG)
@@ -8,11 +9,14 @@ const normalLaunchArgs = argv => argv.slice(1).filter(arg => arg !== BACKUP_FLAG
 // A fixed flag, no user-supplied source/target paths. The data root has already
 // been resolved and Chromium's instance lock acquired by main.js. This boot
 // never initializes the real DB singleton or registers ordinary IPC/services.
-async function runColdLibraryBackup({ app, dialog, dataDir, hasSingleInstanceLock, withBootProgress, argv = process.argv }) {
+async function runColdLibraryBackup({ app, dialog, dataDir, hasSingleInstanceLock, withBootProgress, argv = process.argv, consumePending = false }) {
   let result
   try {
     if (!app.isPackaged || !hasSingleInstanceLock || !app.hasSingleInstanceLock()) {
       throw Error('Close Atlas completely and start its packaged executable in backup mode')
+    }
+    if (consumePending && !consumePendingBackup(dataDir, () => hasSingleInstanceLock && app.hasSingleInstanceLock())) {
+      throw Error('Pending backup request no longer exists')
     }
     result = await withBootProgress('Backing up Atlas library', report => {
       let last = '', lastTime = 0
@@ -47,7 +51,9 @@ async function runColdLibraryBackup({ app, dialog, dataDir, hasSingleInstanceLoc
     const { response } = await dialog.showMessageBox({
       type: 'info', title: 'Atlas — verified library backup',
       message: 'Verified private rollback backup saved.',
-      detail: `${result.archivePath}\n\nIncludes the raw database and configuration (if present). This may contain private data. Game files, game saves, credentials stored outside the database/configuration, artwork, and theme/template files are not included. Keep the backup private.`,
+      detail: `${result.archivePath}\n\nIncludes the raw database and configuration (if present). This may contain private data. Game files, game saves, credentials stored outside the database/configuration, artwork, and theme/template files are not included. Keep the backup private.
+
+${result.retentionWarning || ''}`,
       buttons: ['Start Atlas', 'Exit'], defaultId: 0, cancelId: 1, noLink: true,
     })
     if (response === 0) app.relaunch({ args: normalLaunchArgs(argv) })

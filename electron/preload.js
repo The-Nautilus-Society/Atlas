@@ -124,6 +124,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getManualMappings: (recordId) =>
     ipcRenderer.invoke("get-manual-mappings", recordId),
   runDbAudit: () => ipcRenderer.invoke("run-db-audit"),
+  getLibraryBackups: () => ipcRenderer.invoke("library-backup-list"),
+  requestLibraryBackup: () => ipcRenderer.invoke("library-backup-request"),
+  cancelLibraryBackupRequest: () => ipcRenderer.invoke("library-backup-cancel-request"),
+  setLibraryBackupRetention: (keep) => ipcRenderer.invoke("library-backup-set-retention", keep),
+  copyLibraryBackupCommand: () => ipcRenderer.invoke("library-backup-copy-command"),
+  openLibraryBackupFolder: () => ipcRenderer.invoke("library-backup-open-folder"),
+  prepareLibraryRestore: () => ipcRenderer.invoke("library-backup-prepare-restore"),
+  cancelLibraryRestoreRequest: () => ipcRenderer.invoke("library-restore-cancel-request"),
   processF95Artwork: (repair) => ipcRenderer.invoke("process-f95-artwork", { repair: repair === true }),
   getF95ArtworkState: () => ipcRenderer.invoke("get-f95-artwork-state"),
   onF95ArtworkProgress: (callback) => {

@@ -48,6 +48,7 @@ try {
 }
 const fsp = require('fs').promises
 const { autoUpdater } = require('electron-updater')
+const { PlatformUpdateProvider } = require('./update/platformUpdateProvider')
 const ini = require('ini')
 
 const { normalizeUpdateError, windowsUpdateBridgeError } = require('./utils/updateErrors')
@@ -264,15 +265,24 @@ if (!process.defaultApp) {
 
 
 const { isLibraryBackupBoot, runColdLibraryBackup } = require('./backup/coldBackup')
-const libraryBackupMode = isLibraryBackupBoot(process.argv)
+const { hasPendingBackup } = require('./backup/pendingBackup')
 const hasSingleInstanceLock = app.requestSingleInstanceLock()
+let pendingLibraryBackup = false
+try { pendingLibraryBackup = hasSingleInstanceLock && app.isPackaged && hasPendingBackup(dataDir) } catch (error) { console.warn('Invalid library backup request:', error.message) }
+const libraryBackupMode = isLibraryBackupBoot(process.argv) || pendingLibraryBackup
+const { getRequest: getRestoreRequest, getJournal: getRestoreJournal } = require('./backup/libraryRestore')
+let libraryRestoreMode = false
+if (hasSingleInstanceLock) {
+  try { libraryRestoreMode = !!(getRestoreJournal(dataDir) || getRestoreRequest(dataDir)) }
+  catch (error) { libraryRestoreMode = true; console.warn('Invalid restore control file:', error.message) }
+}
 if (!hasSingleInstanceLock) {
   console.log('Failed to acquire single instance lock, quitting')
   app.quit()
 } else {
   console.log('Acquired single instance lock')
   app.on('second-instance', (_event, commandLine = []) => {
-    if (libraryBackupMode) return
+    if (libraryBackupMode || libraryRestoreMode) return
     if (isLibraryBackupBoot(commandLine)) {
       dialog.showErrorBox('Atlas — library backup', 'Close Atlas completely before starting backup mode. No backup was started.')
       return
@@ -775,7 +785,8 @@ function configureAppUpdateBranch(branch, { resetStatus = false } = {}) {
   // One explicit log line beats a misleading error.
   if (appRepo.isConfigured) {
     autoUpdater.setFeedURL({
-      provider: 'github',
+      provider: 'custom',
+      updateProvider: PlatformUpdateProvider,
       owner: appRepo.owner,
       repo: appRepo.repo,
       channel: isNightly ? 'nightly' : 'latest',
@@ -2325,8 +2336,12 @@ app.whenReady().then(async () => {
 
   // Cold maintenance shares the resolved data root and instance lock, but
   // must return before any normal DB initialization, IPC or background jobs.
+  if (libraryRestoreMode) {
+    await require('./backup/coldRestore').runColdLibraryRestore({ app, dialog, dataDir, hasSingleInstanceLock, withBootProgress })
+    return
+  }
   if (libraryBackupMode) {
-    await runColdLibraryBackup({ app, dialog, dataDir, hasSingleInstanceLock, withBootProgress })
+    await runColdLibraryBackup({ app, dialog, dataDir, hasSingleInstanceLock, withBootProgress, consumePending: pendingLibraryBackup })
     return
   }
 
@@ -2628,6 +2643,7 @@ app.whenReady().then(async () => {
   registerGamesHandlers(ctx)
   registerWindowsHandlers(ctx)
   registerSettingsHandlers(ctx)
+  require('./ipc/backup')(ctx)
   registerUpdaterHandlers(ctx)
   registerMediaHandlers(ctx)
   registerImporterHandlers(ctx)
@@ -2685,7 +2701,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (libraryBackupMode) return
+  if (libraryBackupMode || libraryRestoreMode) return
   if (mainWindow && !mainWindow.isDestroyed()) {
     focusWindow(mainWindow)
   } else if (hasSingleInstanceLock) {

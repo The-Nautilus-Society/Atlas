@@ -8,6 +8,12 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Publish each complete Nightly platform independently, uploading and verifying packages before exposing that platform's manifest. If the latest release is incomplete for this OS, look for the newest ready package on the chosen channel (#507).
+
+- Add Settings > Database backup controls for manual backup on next startup, backup history, configurable retention and verified database-only restore with a mandatory rollback backup (#319).
+
+- Add opt-in Ed25519 signing for Windows staged-update packages, verifying the archive and complete runtime inventory before publication. A dedicated Atlas signing key and native activation testing are still required (#567).
+
 - Windows: temporarily require a manual ZIP update to protect separate Atlas installations. The legacy installer update path is refused before removing another installation; signed staged replacement is under development (#561, #567).
 
 - Add a cold maintenance-mode private rollback archive with verified raw library database and configuration; use `--atlas-library-backup` while Atlas is closed. Settings, automatic retention and live restore integration remain under development (#319).

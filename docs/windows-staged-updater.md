@@ -103,3 +103,49 @@ must not be trusted from a mutable renderer or workspace journal.
 - Preserve Linux package updates and test signed release metadata/download
   channel selection on both platforms. This documentation alone is not an
   instruction to release the incomplete updater.
+
+## Atlas-only signing setup (not enabled by default)
+
+The optional Nightly signing step publishes the normal manual ZIP and SHA-256,
+plus two **distinct authenticated update assets**: the ZIP's
+`.staged.json` and `.staged.sig`. The signed manifest schema 2 contains the
+same full file inventory as above, and an `archive` object with the exact
+versioned ZIP name, byte size, and SHA-256. Signature verification authenticates
+the exact manifest bytes before any ZIP contents are listed or extracted.
+The package signer rechecks its own signature and archive hash; Windows CI
+also compares every ZIP entry against the complete signed runtime inventory.
+Publication verifies the archive/signature again with the pinned public key
+and checks uploaded asset digests before uploading the platform manifest.
+
+Only an Atlas maintainer should provision the dedicated signing key. Never use
+the Argonaut signing key. On a trusted local computer, with the private key
+stored **outside the repository** in a restricted local directory, use:
+
+```sh
+openssl genpkey -algorithm Ed25519 -out /secure/location/atlas-windows-private.pem
+openssl pkey -in /secure/location/atlas-windows-private.pem -pubout -out build/atlas-windows-update-public.pem
+```
+
+Review and commit **only** `build/atlas-windows-update-public.pem` to Atlas.
+In Atlas repository Settings → Secrets and variables → Actions, create the
+repository or appropriately restricted environment secret
+`ATLAS_WINDOWS_SIGNING_PRIVATE_KEY` containing the complete private PEM.
+Never paste it into chat, logs, issues, commits, or release assets. Store an
+offline backup and limit access to maintainers who can publish releases.
+Review the pin and branch/workflow protection before enabling signing.
+Set repository Actions variable `ATLAS_SIGN_WINDOWS_UPDATES` to `true`
+only when the pin and secret are correctly provisioned. With signing disabled,
+the unsigned manual bridge ZIP remains available and does **not** become an
+authenticated updater payload. When enabled, missing/mismatched keys, invalid
+archive content, or invalid signed asset pairs fail Windows publication.
+Linux packages are unchanged. Existing published releases are immutable;
+enable signing for a new release, not a rerun that would replace old assets.
+
+No key is supplied by the same release that it authenticates. The source
+tree intentionally contains no placeholder trusted pin. Even after
+provisioning, live activation remains disabled until the native helper,
+safe bounded extraction, rollback/health checks, and disposable Windows VM
+regressions listed above are completed. Schema 1 remains supported by the
+local transaction fixtures, but is explicitly rejected for archive
+authentication. Native signing/ZIP verification and CI must be validated
+on a real Windows runner before relying on the new signed assets.
