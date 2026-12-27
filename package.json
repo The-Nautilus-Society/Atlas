@@ -120,6 +120,7 @@
     },
     "files": [
       "electron/**/*",
+      "build/atlas-windows-update-public.pem",
       "dist/renderer/**/*",
       "workers/**/*",
       "src/assets/ui/**/*",
