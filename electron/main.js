@@ -50,7 +50,7 @@ const fsp = require('fs').promises
 const { autoUpdater } = require('electron-updater')
 const ini = require('ini')
 
-const { normalizeUpdateError } = require('./utils/updateErrors')
+const { normalizeUpdateError, windowsUpdateBridgeError } = require('./utils/updateErrors')
 const { ensureSevenZipConfigured } = require('./utils/sevenZipDetect')
 const {
   addVersion, upsertVersion, updateVersion,
@@ -263,13 +263,20 @@ if (!process.defaultApp) {
 }
 
 
+const { isLibraryBackupBoot, runColdLibraryBackup } = require('./backup/coldBackup')
+const libraryBackupMode = isLibraryBackupBoot(process.argv)
 const hasSingleInstanceLock = app.requestSingleInstanceLock()
 if (!hasSingleInstanceLock) {
   console.log('Failed to acquire single instance lock, quitting')
   app.quit()
 } else {
   console.log('Acquired single instance lock')
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, commandLine = []) => {
+    if (libraryBackupMode) return
+    if (isLibraryBackupBoot(commandLine)) {
+      dialog.showErrorBox('Atlas — library backup', 'Close Atlas completely before starting backup mode. No backup was started.')
+      return
+    }
     console.log('Second instance attempted, focusing existing window')
     if (mainWindow && !mainWindow.isDestroyed()) {
       focusWindow(mainWindow)
@@ -862,6 +869,9 @@ function configureAppUpdateBranch(branch, { resetStatus = false } = {}) {
 
 configureAppUpdateBranch(getDefaultAppUpdateBranch())
 autoUpdater.autoDownload = false
+// The electron-updater default also installs a downloaded installer at quit.
+// Disable that implicit path on Windows until staged activation is ready.
+if (windowsUpdateBridgeError()) autoUpdater.autoInstallOnAppQuit = false
 
 // ── Updater diagnostics ─────────────────────────────────────────────────────
 // electron-updater's console output only appears in the main-process log, which
@@ -895,16 +905,9 @@ autoUpdater.logger = {
   debug: (m) => updaterLog('DEBUG', m),
 }
 
-// Pass the CURRENT install directory to the new installer so it updates
-// in-place. electron-updater appends this as the NSIS /D= switch (the last
-// installer argument), which the electron-builder NSIS template honors over
-// the stale InstallLocation recorded in the registry. Without this, a moved
-// portable copy would reinstall to the original location (e.g. AppData).
-// NOTE: the property is `installDirectory` (a string); `installerArgs` is not
-// a real electron-updater option and is silently ignored.
-if (!process.defaultApp && process.platform === 'win32') {
-  autoUpdater.installDirectory = path.dirname(process.execPath)
-}
+// Do not set NSIS installDirectory. /D selects the new directory, but NSIS
+// independently resolves the registered old uninstaller and may erase a
+// different installation. Normal Windows in-app installer updates are blocked.
 
 autoUpdater.on('checking-for-update', () => {
   console.log('Checking for updates...')
@@ -914,6 +917,11 @@ autoUpdater.on('update-available', (info) => {
   updateInfo = info
   updateDownloaded = false
   installAfterDownload = false
+  const blocked = windowsUpdateBridgeError()
+  if (blocked) {
+    sendUpdateStatus({ status: 'error', error: `Atlas ${info.version} is available. ${blocked.error}`, code: blocked.code, retryable: false }, 'windows-update-bridge-required')
+    return
+  }
   sendUpdateStatus({ status: 'available', version: info.version }, 'update-available')
 })
 autoUpdater.on('update-not-available', () => {
@@ -935,6 +943,13 @@ autoUpdater.on('download-progress', (progress) => {
 })
 autoUpdater.on('update-downloaded', (info) => {
   updateInfo = info
+  const blocked = windowsUpdateBridgeError()
+  if (blocked) {
+    updateDownloaded = false
+    installAfterDownload = false
+    sendUpdateStatus({ status: 'error', error: blocked.error, code: blocked.code, retryable: false }, 'windows-update-bridge-required')
+    return
+  }
   updateDownloaded = true
   if (installAfterDownload) {
     installAfterDownload = false
@@ -2308,6 +2323,13 @@ app.whenReady().then(async () => {
   if (!(await checkDataFolderWritable())) return
   if (!hasSingleInstanceLock) return
 
+  // Cold maintenance shares the resolved data root and instance lock, but
+  // must return before any normal DB initialization, IPC or background jobs.
+  if (libraryBackupMode) {
+    await runColdLibraryBackup({ app, dialog, dataDir, hasSingleInstanceLock, withBootProgress })
+    return
+  }
+
   registerDataLocationHandlers()
 
   // Serve local downloaded media (atlas-media://local/<encoded-abs-path>).
@@ -2663,6 +2685,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
+  if (libraryBackupMode) return
   if (mainWindow && !mainWindow.isDestroyed()) {
     focusWindow(mainWindow)
   } else if (hasSingleInstanceLock) {

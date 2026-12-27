@@ -52,17 +52,18 @@ beforeEach(() => {
     desktopCapturer: { getSources: async () => [] },
     screen: { getAllDisplays: () => [] },
   }
-  // windows.js destructures launchGame out of ./games at module scope, so the
-  // module has to be replaced rather than the export spied on.
-  const gamesStub = {
-    launchGame: async (args) => { launchCalls.push(args); return launchResult(args) },
-    registerGamesHandlers: () => {},
-  }
-
   const originalLoad = Module._load
   Module._load = function patched(request, parent, isMain) {
     if (request === 'electron') return electronStub
-    if (request === './games') return gamesStub
+    if (request === './games') {
+      const { launchTrustedVersion } = require('../electron/ipc/games')
+      return {
+        launchTrustedVersion: (data, lookup) => launchTrustedVersion(data, lookup, async args => {
+          launchCalls.push(args)
+          return launchResult(args)
+        }),
+      }
+    }
     if (request === '../db/wishlist') {
       return {
         toggleWishlistEntry: async (entry) => {
@@ -176,6 +177,32 @@ describe('run-context-action', () => {
     expect(launchCalls).toHaveLength(1)
     expect(launchCalls[0].source).toBe('steam')
     expect(launchCalls[0].sourceAppId).toBe('620')
+  })
+
+  test('forwards trusted launcher settings and rejects an untrusted version before execution', async () => {
+    const lookup = async (recordId, version) => {
+      expect(recordId).toBe(7)
+      if (version !== 'v1') throw new Error('Version not found')
+      return {
+        version, exec_path: '/game/Game.EXE', game_path: '/game',
+        source: 'local', launch_program: '/game/Launcher.exe', launch_arguments: '--example',
+      }
+    }
+    const run = register({ getTrustedVersion: lookup })
+    const { launchTrustedVersion } = require('../electron/ipc/games')
+    const args = []
+    const data = { action: 'launch', recordId: 7, version: 'v1', execPath: '/untrusted.exe' }
+    await launchTrustedVersion(data, lookup, async options => args.push(options))
+    await run({ sender: null }, data)
+    expect(launchCalls[0]).toEqual(args[0])
+    expect(args[0]).toEqual({
+      recordId: 7, version: 'v1', execPath: '/game/Game.EXE', gamePath: '/game',
+      extension: 'exe', source: 'local', sourceAppId: null,
+      launcher: '/game/Launcher.exe', parameters: '--example',
+    })
+    expect(await run({ sender: null }, { ...data, version: 'missing' }))
+      .toMatchObject({ success: false, error: 'Version not found' })
+    expect(launchCalls).toHaveLength(1)
   })
 
   // The context-menu toggleWishlist path broadcasts wishlist-updated with a

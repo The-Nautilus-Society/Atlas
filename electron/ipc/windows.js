@@ -5,7 +5,7 @@ const path = require('path')
 const fs = require('fs')
 const { spawn } = require('child_process')
 const { listInstalledBrowsers, resolveBrowserLaunch } = require('../utils/browserDetect')
-const { launchGame } = require('./games')
+const { launchTrustedVersion } = require('./games')
 
 
 const isAllowedExternalUrl = (value) =>
@@ -96,25 +96,8 @@ async function handleContextAction(data, sender, ctx) {
   }
 
   switch (data.action) {
-    case "launch": {
-      const selectedVersion = await ctx.getTrustedVersion(data.recordId, data.version);
-      const execPath = selectedVersion.exec_path || "";
-      const extension = execPath.includes(".") ? execPath.split(".").pop().toLowerCase() : "";
-      // Return the same launcher outcome as the Play button rather than
-      // claiming success before the executable and runner have been checked.
-      const warning = await launchGame({
-        execPath,
-        gamePath: selectedVersion.game_path || "",
-        extension,
-        recordId: data.recordId,
-        version: selectedVersion.version,
-        source: selectedVersion.source || null,
-        launcher: selectedVersion.launch_program,
-        parameters: selectedVersion.launch_arguments,
-        sourceAppId: selectedVersion.source_app_id || null,
-      });
-      return { success: true, warning };
-    }
+    case "launch":
+      return await launchTrustedVersion(data, ctx.getTrustedVersion);
     case "openFolder":
       // Returned rather than logged. This used to end in a .catch that wrote to
       // a console the user does not have open, so a folder that could not be

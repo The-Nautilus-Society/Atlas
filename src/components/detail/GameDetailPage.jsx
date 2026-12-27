@@ -19,6 +19,7 @@ import SearchableDetailValue from './page/SearchableDetailValue.jsx'
 import { isSecondaryModeClick, detailFieldForLabel, escClosesDetail } from '../../utils/metadataSearch.js'
 import SafeImage from '../ui/SafeImage.jsx'
 import ConfirmModal from '../ui/ConfirmModal.jsx'
+import { titleDeletionConfirmation } from './titleDeletionConfirmation.js'
 import VersionCard from './page/VersionCard.jsx'
 import RefreshMediaModal from '../ui/RefreshMediaModal.jsx'
 import {
@@ -1183,36 +1184,16 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
 
   const removeTitleFromLibrary = async () => {
     if (!canManageLocalTitle) return
-    openConfirm({
-      title: 'Remove title from library',
-      body: `Remove "${game.title}" from the local library?\n\nGame files will be kept on disk.`,
-      confirmLabel: 'Remove Title',
-      tone: 'danger',
-      checkboxLabel: 'Also delete the remaining artwork folder, including custom files inside it',
-      onConfirm: (deleteArtworkFolder) => runDialogAction(async () => {
-        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: false, deleteArtworkFolder })
-        if (!result.success) { showAlert('Remove failed', result.error || 'Unknown error'); return }
-        onBack?.()
-      }),
-    })
+    openConfirm(titleDeletionConfirmation(game, false, {
+      runDialogAction, showAlert, onSuccess: onBack,
+    }))
   }
 
   const deleteTitleAndFiles = async () => {
     if (!canManageLocalTitle) return
-    const versionPaths = (game.versions || []).map((v) => v.game_path).filter(Boolean)
-    const pathList = versionPaths.length ? `\n\nFolders to delete:\n${versionPaths.join('\n')}` : '\n\nNo linked folders were found.'
-    openConfirm({
-      title: 'Delete title and files',
-      body: `Delete "${game.title}" and all linked files from disk?${pathList}\n\nThis cannot be undone.`,
-      confirmLabel: 'Delete Everything',
-      tone: 'danger',
-      checkboxLabel: 'Also delete the remaining artwork folder, including custom files inside it',
-      onConfirm: (deleteArtworkFolder) => runDialogAction(async () => {
-        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: true, deleteArtworkFolder })
-        if (!result.success) { showAlert('Delete failed', result.error || 'Unknown error'); return }
-        onBack?.()
-      }),
-    })
+    openConfirm(titleDeletionConfirmation(game, true, {
+      runDialogAction, showAlert, onSuccess: onBack,
+    }))
   }
 
   const refreshMetadataAndImages = () => {

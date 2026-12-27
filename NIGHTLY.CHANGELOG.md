@@ -8,6 +8,12 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Windows: temporarily require a manual ZIP update to protect separate Atlas installations. The legacy installer update path is refused before removing another installation; signed staged replacement is under development (#561, #567).
+
+- Add a cold maintenance-mode private rollback archive with verified raw library database and configuration; use `--atlas-library-backup` while Atlas is closed. Settings, automatic retention and live restore integration remain under development (#319).
+
+- Share trusted launch dispatch, destructive title confirmations and Steam artwork matching rules; make SQLite test setup deterministic (#562, #563, #565, #566).
+
 - Remove eight unused interface components and obsolete code in the renderer and Electron processes.
 
 - Count folder setup toward the two-download limit and show a retryable failure if Atlas cannot prepare the download folder (#551).

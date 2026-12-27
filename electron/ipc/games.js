@@ -330,6 +330,23 @@ async function launchGame({ execPath, gamePath, extension, recordId, version, so
   }
 }
 
+async function launchTrustedVersion(data, getTrustedVersion, launch = launchGame) {
+  const selectedVersion = await getTrustedVersion(data?.recordId, data?.version)
+  const execPath = selectedVersion.exec_path || ''
+  const warning = await launch({
+    execPath,
+    gamePath: selectedVersion.game_path || '',
+    extension: execPath.includes('.') ? execPath.split('.').pop().toLowerCase() : '',
+    recordId: data.recordId,
+    version: selectedVersion.version,
+    source: selectedVersion.source || null,
+    launcher: selectedVersion.launch_program,
+    parameters: selectedVersion.launch_arguments,
+    sourceAppId: selectedVersion.source_app_id || null,
+  })
+  return { success: true, warning }
+}
+
 function registerGamesHandlers(ctx) {
   const {
     getAssetBasePath, getMediaStorageMode, appConfig, configPath,
@@ -818,22 +835,7 @@ function registerGamesHandlers(ctx) {
 
   ipcMain.handle('launch-game', async (event, data) => {
     try {
-      const selectedVersion = await getTrustedVersion(data?.recordId, data?.version)
-      const execPath = selectedVersion.exec_path || ''
-      const gamePath = selectedVersion.game_path || ''
-      const extension = execPath.includes('.')
-        ? execPath.split('.').pop().toLowerCase()
-        : ''
-      const warning = await launchGame({
-        execPath, gamePath, extension,
-        recordId: data.recordId,
-        version: selectedVersion.version,
-        source: selectedVersion.source || null,
-        launcher: selectedVersion.launch_program,
-        parameters: selectedVersion.launch_arguments,
-        sourceAppId: selectedVersion.source_app_id || null,
-      })
-      return { success: true, warning }
+      return await launchTrustedVersion(data, getTrustedVersion)
     } catch (err) {
       console.error('Error launching game:', err)
       return { success: false, error: err.message }
@@ -1114,4 +1116,4 @@ function registerGamesHandlers(ctx) {
   })
 }
 
-module.exports = { registerGamesHandlers, launchGame, broadcastGameDeleted }
+module.exports = { registerGamesHandlers, launchGame, launchTrustedVersion, broadcastGameDeleted }

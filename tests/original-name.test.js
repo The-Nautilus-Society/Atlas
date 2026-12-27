@@ -6,6 +6,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { waitForSchema, closeFixture } from './sqlite-fixture.js'
 
 const dbIndex = require('../electron/db/index')
 const { addGame } = require('../electron/db/games')
@@ -24,10 +25,6 @@ const { filterGamesWithState } = require('../src/hooks/useFilters.js')
 
 let tmpDir
 
-// initializeDatabase runs several CREATE TABLE + ALTER statements on the
-// callback queue; give them a tick to settle before we use the connection.
-const settle = () => new Promise((r) => setTimeout(r, 300))
-
 const run = (sql, params = []) =>
   new Promise((resolve, reject) => {
     dbIndex.db.run(sql, params, (err) => (err ? reject(err) : resolve()))
@@ -36,12 +33,11 @@ const run = (sql, params = []) =>
 beforeAll(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-original-name-'))
   dbIndex.initializeDatabase(tmpDir)
-  await settle()
+  await waitForSchema(dbIndex.db, 'SELECT original_name FROM atlas_data LIMIT 0')
 })
 
 afterAll(async () => {
-  try { dbIndex.db && dbIndex.db.close() } catch { /* ignore */ }
-  try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
+  await closeFixture(dbIndex.db, tmpDir)
 })
 
 // A local record mapped to an atlas row whose title differs from its
@@ -181,7 +177,6 @@ describe('Last Seen filters the Library query in main', () => {
     aboveId = await seedLibraryRow(FLOOR + 1, 'Above Floor')
     belowId = await seedLibraryRow(FLOOR - 1, 'Below Floor')
     unmappedId = await seedLibraryRow(null, 'No Catalog Match')
-    await settle()
   })
 
   it('drops rows at or below the floor and rows with no catalog match', async () => {

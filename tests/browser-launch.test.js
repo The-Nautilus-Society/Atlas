@@ -28,7 +28,7 @@ beforeEach(() => {
     desktopCapturer: { getSources: async () => [] },
     screen: { getAllDisplays: () => [] },
   }
-  const gamesStub = { launchGame: async () => {}, registerGamesHandlers: () => {} }
+  const gamesStub = { launchTrustedVersion: async () => ({ success: true }), registerGamesHandlers: () => {} }
   const originalLoad = Module._load
   Module._load = function patched(request, parent, isMain) {
     if (request === 'electron') return electronStub
