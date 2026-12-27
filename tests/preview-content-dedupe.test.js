@@ -5,7 +5,7 @@
 // CDN host, or a different source host (devs re-upload identical files to
 // Steam and F95 — same embedded hash). getPreviews must list it once, with
 // the disk file winning.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
@@ -439,8 +439,14 @@ it('uses the explicit Steam mapping over stale catalog screenshots (#223)', asyn
   await addSteamScreen(2076030, mirador)
   await addSteamScreen(2475780, shrink)
   expect(await getRemotePreviewUrls(1)).toEqual([mirador])
-  const assets = await getAllDownloadableAssetUrlsForRecord(1)
-  expect(assets.filter(asset => asset.assetType === 'steam_screenshot').map(asset => asset.url)).toEqual([mirador])
+  // The assertion is about SQLite linkage, not the live Steam Store API.
+  const lookup = vi.spyOn(require('axios'), 'get').mockResolvedValue({ data: {} })
+  try {
+    const assets = await getAllDownloadableAssetUrlsForRecord(1)
+    expect(assets.filter(asset => asset.assetType === 'steam_screenshot').map(asset => asset.url)).toEqual([mirador])
+  } finally {
+    lookup.mockRestore()
+  }
 })
 
 it('uses synced artwork for a directly mapped F95 title before the Atlas-linked fallback', async () => {

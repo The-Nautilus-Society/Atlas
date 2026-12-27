@@ -1,6 +1,9 @@
-import { describe, test, expect } from 'vitest'
+import { describe, test, expect, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
+import Module from 'node:module'
+import { createRequire } from 'node:module'
+const require = createRequire(import.meta.url)
 
 // electron-updater's quitAndInstall(isSilent, isForceRunAfter) appends /S to the
 // NSIS installer when isSilent is true. With /S the update applied with no
@@ -57,11 +60,49 @@ describe('update installs are not silent', () => {
     }
   })
 
-  test('installDirectory is still supplied so the NSIS directory pages stay skipped', () => {
-    // Dropping /S brings the installer UI back; without /D= (which
-    // autoUpdater.installDirectory provides) a moved copy would reinstall to
-    // the stale location recorded in the registry.
+  test('Windows cannot silently apply a pending installer at quit or on download completion', () => {
     const main = readSource('electron/main.js')
-    expect(main).toMatch(/autoUpdater\.installDirectory\s*=\s*path\.dirname\(process\.execPath\)/)
+    expect(main).not.toMatch(/autoUpdater\.installDirectory\s*=/)
+    expect(main).toMatch(/if \(windowsUpdateBridgeError\(\)\) autoUpdater\.autoInstallOnAppQuit = false/)
+    const downloaded = main.slice(main.indexOf("autoUpdater.on('update-downloaded'"), main.indexOf("autoUpdater.on('error'"))
+    expect(downloaded.indexOf('windowsUpdateBridgeError()')).toBeLessThan(downloaded.indexOf('autoUpdater.quitAndInstall('))
+    const installer = readSource('build/installer.nsh')
+    expect(installer).toMatch(/!macro customInit[\s\S]*?\$\{If\} \$\{isUpdated\}[\s\S]*?SetErrorLevel 2[\s\S]*?Quit[\s\S]*?\$\{EndIf\}/)
+  })
+
+  test.each([false, true])('Windows IPC blocks every installer operation (downloaded=%s)', async (downloaded) => {
+    const handlers = new Map()
+    const modulePath = require.resolve('../electron/ipc/updater.js')
+    const originalLoad = Module._load
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
+    try {
+      Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'win32' })
+      Module._load = function (request, ...rest) {
+        if (request === 'electron') return {
+          BrowserWindow: { getAllWindows: () => [] },
+          ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
+        }
+        return originalLoad.call(this, request, ...rest)
+      }
+      delete require.cache[modulePath]
+      const ctx = {
+        autoUpdater: { downloadUpdate: vi.fn(), quitAndInstall: vi.fn(), checkForUpdates: vi.fn() },
+        updateDownloaded: downloaded, installAfterDownload: true, lastUpdateStatus: { status: 'downloaded' },
+      }
+      require(modulePath)(ctx)
+      for (const channel of ['download-app-update', 'download-and-install-app-update', 'install-app-update']) {
+        const result = await handlers.get(channel)()
+        expect(result).toMatchObject({ success: false, code: 'UPDATE_WINDOWS_BRIDGE_REQUIRED', retryable: false })
+      }
+      expect(ctx.autoUpdater.downloadUpdate).not.toHaveBeenCalled()
+      expect(ctx.autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+      expect(ctx.installAfterDownload).toBe(false)
+      expect(await handlers.get('check-app-update')()).toEqual({ success: true })
+      expect(ctx.autoUpdater.checkForUpdates).toHaveBeenCalledOnce()
+    } finally {
+      Object.defineProperty(process, 'platform', originalPlatform)
+      Module._load = originalLoad
+      delete require.cache[modulePath]
+    }
   })
 })

@@ -1,0 +1,105 @@
+# Windows staged update foundation (#561, #567)
+
+**Not an operational native updater yet.** Existing in-app NSIS updates are
+temporarily refused on Windows, including updates automatically installed
+at quit. Linux retains its existing updater. Checking for a new Windows
+release still works and explains the block.
+
+The existing NSIS `/D=` switch is **not** an isolation guarantee. Electron
+Builder resolves the previous uninstaller separately through HKLM/HKCU and
+can call it for a different registered installation. The new installer
+refuses `--updated` during `customInit`, before the install section calls
+the old uninstaller. This is also necessary for old clients updating to the
+first safe bridge. It does not make already released installers safe, or
+make a manual NSIS install into a second directory safe.
+
+Do not use NSIS to migrate a portable copy on a machine with an existing
+Atlas installation in a different directory. A verified unpacked portable
+release/migration procedure must be available before distributing a bridge.
+No elevation of the normal app or broadening program directory ACLs.
+
+## Tested local foundation
+
+`electron/update/stagedWindowsUpdate.js` operates on an **already extracted**
+runtime payload and signed manifests for the current and next releases.
+Each manifest is an exact-byte UTF-8 JSON document accompanied by a raw
+64-byte Ed25519 signature:
+
+```json
+{
+  "schema": 1,
+  "product": "Atlas",
+  "platform": "win32",
+  "arch": "x64",
+  "version": "0.9.18-nightly.581",
+  "channel": "nightly",
+  "files": [
+    {"path": "Atlas.exe", "size": 123, "sha256": "<64 hex characters>"},
+    {"path": "resources/app.asar", "size": 456, "sha256": "<64 hex characters>"}
+  ]
+}
+```
+
+The real signed file list must contain the entire runtime, not merely those
+two required entries. Unlike a mutable unsigned checksum manifest, this
+format authenticates selected release metadata, file paths and hashes.
+The caller must supply the independently provisioned trusted release public
+key and exact expected channel/version. The module does not fetch a key from
+the same release as the manifest and ships no private or placeholder key.
+Tests use ephemeral keys and disposable fixtures only.
+
+Preparation verifies both manifests, checks the existing managed files and
+refuses collisions with any previously untracked file. It copies verified
+files into a unique workspace inside the exact writable installation. It
+never replaces data, game folders, launchers, the portable marker, or the
+registered uninstaller. The old file list determines what can be moved;
+unknown files are neither overwritten nor recursively removed. Workspaces
+cannot be applied to a different installation.
+
+Activation requires the trusted caller's explicit cold-maintenance and
+verified-library-backup assertions to succeed before changing program files.
+These are hooks for the real updater/backup lifecycle, not evidence that the
+app has already been stopped. The rollback set stays in the workspace, and
+the started/completed markers distinguish interrupted activation from staging.
+On rename failure, restoration checks signed hashes before undoing changes;
+if any content is unfamiliar it stops and retains available rollback files.
+The caller must persist both signed manifests, exact installation identity
+and expected release metadata independently for restart recovery; these
+must not be trusted from a mutable renderer or workspace journal.
+
+## Remaining release gates (do not enable live activation before these)
+
+- Provision the real CI release-signing key and pin its public key in trusted
+  Atlas code; publish signed manifests and a verified Windows unpacked-runtime
+  artifact, including the current release's manifest. Do not rely on a
+  mutable manifest/hash served alongside an unsigned archive. Explicitly
+  preserve the existing stable/nightly installed-baseline policy even when
+  changing channels. Current older Windows clients need a manual safe bridge.
+- Verify the archive itself before extraction, with safe entry listing and
+  traversal/link/reparse-point, case collision, and extraction resource limits.
+  The transaction engine checks already-extracted files; it is **not** a safe
+  archive extractor or download routine.
+- Implement a separately trusted native/helper restart and resumable activation
+  protocol, bind it to the current install and revalidate Windows filesystem
+  identities/reparse points at operation time. The Node fixture checks do not
+  prove resistance to arbitrary same-user concurrent rename/link attacks or
+  power loss. Acquire a true exclusive maintenance/activation lock, stop work
+  admission, drain import/download/DB writers, and checkpoint/close DB handles
+  before calling the verified local backup engine (#319). If a protected
+  Program Files installation is not writable, use a separately trusted and
+  narrowly scoped elevated helper or fail safely; never run games elevated.
+- Stage without disrupting active work; show real verification/backup progress,
+  error/cancel state, and explicit restart. Confirm the new runtime and restore
+  a compatible database backup if rollback after DB migration is necessary.
+  A started/completed file is not a health acknowledgment; old runtime and
+  backup remain until successful launch/health check. Retry/cleanup after
+  interruption must not loop or remove unrelated files.
+- Native disposable Windows VM tests: legacy `--updated` installer refuses before
+  modifying registered A/B, no downloads or auto-install-on-quit escape,
+  correct normal same-path and portable activation, two separate installations,
+  moved path, explicit permissions, native reparse points, locked files,
+  disk-full, canceled/failed update and power-interruption/recovery. Compare
+  the untouched installation's files, launcher and registrations.
+- Preserve Linux package updates and test signed release metadata/download
+  channel selection on both platforms. This documentation alone is not an
+  instruction to release the incomplete updater.

@@ -7,6 +7,7 @@ import VersionsTab from './window/VersionsTab.jsx'
 import MediaTab from './window/MediaTab.jsx'
 import MappingsTab from './window/MappingsTab.jsx'
 import ConfirmModal from '../ui/ConfirmModal.jsx'
+import { titleDeletionConfirmation } from './titleDeletionConfirmation.js'
 import ExternalLinksEditor from './ExternalLinksEditor.jsx'
 import { sanitizePercentText } from '../../utils/formatPercent.js'
 import { effectiveTitlePlaystate } from '../../utils/playstates.js'
@@ -790,35 +791,15 @@ const GameDetailWindow = () => {
   }
 
   const handleRemoveTitle = async () => {
-    openConfirm({
-      title: 'Remove title from library',
-      body: `Remove "${game.title}" from the local library?\n\nGame files will be kept on disk.`,
-      confirmLabel: 'Remove Title',
-      tone: 'danger',
-      checkboxLabel: 'Also delete the remaining artwork folder, including custom files inside it',
-      onConfirm: (deleteArtworkFolder) => runDialogAction(async () => {
-        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: false, deleteArtworkFolder })
-        if (!result.success) { showAlert('Remove failed', result.error || 'Unknown error'); return }
-        window.electronAPI.closeWindow()
-      }),
-    })
+    openConfirm(titleDeletionConfirmation(game, false, {
+      runDialogAction, showAlert, onSuccess: () => window.electronAPI.closeWindow(),
+    }))
   }
 
   const handleDeleteTitleAndFiles = async () => {
-    const versionPaths = (game.versions || []).map((v) => v.game_path).filter(Boolean)
-    const pathList = versionPaths.length ? `\n\nFolders to delete:\n${versionPaths.join('\n')}` : '\n\nNo linked folders found.'
-    openConfirm({
-      title: 'Delete title and files',
-      body: `Delete "${game.title}" and all linked files from disk?${pathList}\n\nThis cannot be undone.`,
-      confirmLabel: 'Delete Everything',
-      tone: 'danger',
-      checkboxLabel: 'Also delete the remaining artwork folder, including custom files inside it',
-      onConfirm: (deleteArtworkFolder) => runDialogAction(async () => {
-        const result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles: true, deleteArtworkFolder })
-        if (!result.success) { showAlert('Delete failed', result.error || 'Unknown error'); return }
-        window.electronAPI.closeWindow()
-      }),
-    })
+    openConfirm(titleDeletionConfirmation(game, true, {
+      runDialogAction, showAlert, onSuccess: () => window.electronAPI.closeWindow(),
+    }))
   }
 
   const handleSave = async () => {

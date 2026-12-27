@@ -21,6 +21,14 @@
 ; those looked like a fresh install and relocated to Program Files. This adopts
 ; the HKCU location when HKLM has none.
 !macro customInit
+  ; Old Atlas clients still launch this installer with --updated. Stop
+  ; before installSection calls uninstallOldVersion using a registry path.
+  ; /D is only the new target; it cannot constrain the old uninstaller.
+  ${If} ${isUpdated}
+    MessageBox MB_OK|MB_ICONSTOP "Atlas in-app installer updates are paused to protect separate installations. No previous installation has been removed. Download the Windows ZIP from the GitHub release and follow the manual update instructions." /SD IDOK
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   ReadRegStr $0 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
   ${If} $0 == ""
     ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation

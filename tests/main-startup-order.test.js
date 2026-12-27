@@ -88,3 +88,16 @@ test('bindings assigned by resolveAppDataRoot are declared before it is called',
     ).toBeLessThan(callSite)
   }
 })
+
+// The cold library backup must return before the ordinary database or IPC
+// registrations, without relying on a cooperative pause of active writers.
+test('offline library backup boot branches before starting ordinary services', () => {
+  const ready = src.slice(at('app.whenReady().then(async () => {'))
+  const maintenance = ready.indexOf('if (libraryBackupMode) {')
+  expect(maintenance).toBeGreaterThan(ready.indexOf('if (!hasSingleInstanceLock) return'))
+  const body = ready.slice(maintenance, ready.indexOf('registerDataLocationHandlers()'))
+  expect(body).toContain('await runColdLibraryBackup(')
+  expect(body).toContain('return')
+  expect(maintenance).toBeLessThan(ready.indexOf('initializeDatabase(dataDir)'))
+  expect(src.slice(at("app.on('activate', () => {")).split('\n').slice(0, 3).join('\n')).toContain('if (libraryBackupMode) return')
+})

@@ -3,6 +3,15 @@
 const PACKAGE_NOT_READY_MESSAGE =
   'Update package is not ready yet. The release exists, but the downloadable update files have not finished building/uploading. Please try again in a few minutes.'
 
+const WINDOWS_UPDATE_BRIDGE_MESSAGE =
+  'Windows in-app installer updates are paused to protect separate Atlas installations. Do not run an installer over another copy. Download the matching Windows ZIP from the GitHub release and follow the manual update instructions in the README.'
+
+function windowsUpdateBridgeError(platform = process.platform) {
+  return platform === 'win32'
+    ? { success: false, error: WINDOWS_UPDATE_BRIDGE_MESSAGE, code: 'UPDATE_WINDOWS_BRIDGE_REQUIRED', retryable: false }
+    : null
+}
+
 const NO_RELEASE_ON_CHANNEL_MESSAGE =
   'No update is published on this channel yet. You are on the latest available build for this branch.'
 
@@ -117,6 +126,7 @@ function normalizeUpdateError(error) {
 
 module.exports = {
   normalizeUpdateError,
+  windowsUpdateBridgeError,
   PACKAGE_NOT_READY_MESSAGE,
   NO_RELEASE_ON_CHANNEL_MESSAGE,
   NETWORK_ERROR_MESSAGE,

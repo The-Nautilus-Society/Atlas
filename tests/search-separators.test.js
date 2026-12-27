@@ -9,6 +9,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { waitForSchema, closeFixture } from './sqlite-fixture.js'
 
 const dbIndex = require('../electron/db/index')
 const { getCatalogGames } = require('../electron/db/versions')
@@ -16,21 +17,19 @@ const { rebuildCatalogIndex, queryCatalogIndex } = require('../electron/db/catal
 const { filterGamesWithState } = require('../src/hooks/useFilters.js')
 
 let tmpDir
-const settle = () => new Promise((r) => setTimeout(r, 300))
 const run = (sql, params = []) =>
   new Promise((resolve, reject) => dbIndex.db.run(sql, params, (err) => (err ? reject(err) : resolve())))
 
 beforeAll(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-search-sep-'))
   dbIndex.initializeDatabase(tmpDir)
-  await settle()
+  await waitForSchema(dbIndex.db, 'SELECT atlas_id FROM atlas_data LIMIT 0')
   await run('INSERT INTO atlas_data (atlas_id, title, creator) VALUES (?, ?, ?)', [91001, 'Temptations of Love', 'SepDev'])
   await run('INSERT INTO atlas_data (atlas_id, title, creator) VALUES (?, ?, ?)', [91002, 'Love Bites', 'OtherDev'])
 })
 
-afterAll(() => {
-  try { dbIndex.db && dbIndex.db.close() } catch { /* ignore */ }
-  try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
+afterAll(async () => {
+  await closeFixture(dbIndex.db, tmpDir)
 })
 
 const library = [

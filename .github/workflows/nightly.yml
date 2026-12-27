@@ -165,6 +165,36 @@ jobs:
         run: npx electron-builder --win --x64 -p always --config.publish.releaseType=draft --config.publish.channel=nightly
         shell: cmd
 
+      # The Windows in-app NSIS path is unsafe across multiple installs (#561).
+      # Offer the exact packaged application as an installer-free manual bridge.
+      - name: Publish Windows manual update ZIP
+        if: matrix.os == 'windows-latest'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = node -p "require('./package.json').version"
+          $source = (Resolve-Path 'release/win-unpacked').Path
+          $zip = Join-Path (Resolve-Path 'release').Path "Atlas-$version-windows-x64.zip"
+          if (Test-Path $zip) { throw "Unexpected existing package: $zip" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($source, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $names = @($archive.Entries | ForEach-Object { $_.FullName.Replace([char]92, [char]47) })
+            if ($names -notcontains 'Atlas.exe' -or $names -notcontains 'resources/app.asar') {
+              throw 'Manual update ZIP is missing the application files.'
+            }
+            if ($names | Where-Object { $_ -match '^(data|launchers)(/|$)' -or $_ -eq 'portable.txt' }) {
+              throw 'Manual update ZIP unexpectedly contains user-owned files.'
+            }
+          } finally { $archive.Dispose() }
+          $digest = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          "$digest  $(Split-Path -Leaf $zip)" | Set-Content -Path "$zip.sha256" -Encoding ascii
+          gh release upload "v$version" $zip "$zip.sha256" --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not upload manual update ZIP.' }
+
       - name: Build and publish nightly (Linux)
         if: matrix.os == 'ubuntu-latest'
         env:
@@ -198,8 +228,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-nightly-installer
-          path: release/*.exe
-          if-no-files-found: warn
+          path: |
+            release/*.exe
+            release/*-windows-x64.zip
+          if-no-files-found: error
 
       - name: Upload Linux artifact
         if: always() && matrix.os == 'ubuntu-latest'
@@ -248,7 +280,7 @@ jobs:
         run: |
           set +e
           shopt -s nullglob globstar
-          files=(scan/**/*.exe scan/**/*.AppImage scan/**/*.deb scan/**/*.pacman)
+          files=(scan/**/*.exe scan/**/*.zip scan/**/*.AppImage scan/**/*.deb scan/**/*.pacman)
           if [ ${#files[@]} -eq 0 ]; then
             echo "No nightly artifacts were downloaded to scan." | tee -a "$GITHUB_STEP_SUMMARY"
             echo "detections=0" >> "$GITHUB_OUTPUT"
@@ -313,8 +345,10 @@ jobs:
           # old workflow could produce silently. Check before going live.
           win=$(echo "$assets" | tr ' ' '\n' | grep -c '\.exe$' || true)
           lin=$(echo "$assets" | tr ' ' '\n' | grep -cE '\.(deb|AppImage|pacman)$' || true)
-          if [ "$win" -eq 0 ] || [ "$lin" -eq 0 ]; then
-            echo "::error::Refusing to publish $tag -- Windows assets: $win, Linux assets: $lin."
+          zip=$(echo "$assets" | tr ' ' '\n' | grep -c -- '-windows-x64\.zip$' || true)
+          zipsha=$(echo "$assets" | tr ' ' '\n' | grep -c -- '-windows-x64\.zip\.sha256$' || true)
+          if [ "$win" -eq 0 ] || [ "$lin" -eq 0 ] || [ "$zip" -ne 1 ] || [ "$zipsha" -ne 1 ]; then
+            echo "::error::Refusing to publish $tag -- Windows assets: $win, Linux assets: $lin, manual ZIP: $zip, ZIP checksum: $zipsha."
             echo "The draft has been left in place so the missing build can be re-run."
             exit 1
           fi

@@ -416,6 +416,28 @@ const catalogF95Join = `LEFT JOIN f95_zone_data ON f95_zone_data.f95_id = COALES
   (SELECT MIN(f95_id) FROM f95_zone_data WHERE atlas_id = atlas_mappings.atlas_id)
 )`
 
+// Shared catalog matching fragments. Callers supply only literal SQL columns;
+// screenshot downloads, streamed previews and trailers retain their own
+// linkage rules (notably the corrected explicit mapping guard).
+const steamExternalIdsMatch = (column, includeArray = false) => `
+  atlas_data.external_ids LIKE '%"steam_appid":"' || ${column} || '"%'
+  OR atlas_data.external_ids LIKE '%"steam_appid": "' || ${column} || '"%'
+  OR atlas_data.external_ids LIKE '%"steam_id":"' || ${column} || '"%'
+  OR atlas_data.external_ids LIKE '%"steam_id": "' || ${column} || '"%'
+  ${includeArray ? `OR atlas_data.external_ids LIKE '%"steam_appids"%"' || ${column} || '"%'` : ''}
+`;
+
+const steamScreenCatalogMatch = (includeArray = false) => `(steam_mappings.steam_id IS NULL AND (
+  screen_steam_data.atlas_id = atlas_mappings.atlas_id
+  OR ${steamExternalIdsMatch('steam_screens.steam_id', includeArray)}
+))`;
+
+// Trailer lookup intentionally keeps its broader linkage, unlike screenshots.
+const steamMovieMatch = `steam_movies.steam_id = steam_mappings.steam_id
+  OR movie_steam_data.atlas_id = atlas_mappings.atlas_id
+  OR ${steamExternalIdsMatch('steam_movies.steam_id', true)}
+  OR steam_movies.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')`;
+
 const getAllDownloadableAssetUrlsForRecord = async (recordId, options = {}) => {
   const steamIds = await getSteamPreviewAppIds(recordId)
   return new Promise((resolve, reject) => {
@@ -512,13 +534,7 @@ const getAllDownloadableAssetUrlsForRecord = async (recordId, options = {}) => {
            WHERE steam_screens.steam_id IN (SELECT value FROM json_each(?))
               OR steam_screens.steam_id = steam_mappings.steam_id
               -- A corrected local Steam mapping takes precedence over stale catalog links.
-              OR (steam_mappings.steam_id IS NULL AND (
-                screen_steam_data.atlas_id = atlas_mappings.atlas_id
-                OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_screens.steam_id || '"%'
-                OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
-                OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
-                OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
-              ))
+              OR ${steamScreenCatalogMatch()}
            UNION ALL
            SELECT 'atlas_preview' AS asset_type, preview_url AS url
            FROM atlas_previews
@@ -750,16 +766,7 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
         LEFT JOIN steam_mappings ON games.record_id = steam_mappings.record_id
         LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
         LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
-        WHERE steam_movies.steam_id = steam_mappings.steam_id
-           OR movie_steam_data.atlas_id = atlas_mappings.atlas_id
-           OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_movies.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_movies.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_movies.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_movies.steam_id || '"%'
-           OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_movies.steam_id || '"%'
-           -- Seasons fetched on demand have atlas_id NULL and may be missing
-           -- from external_ids, so link them through their version rows instead.
-           OR steam_movies.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
+        WHERE ${steamMovieMatch}
         UNION
          SELECT 'f95' AS source, f95_zone_screens.screen_url AS url, 1 AS sort_order, NULL AS steam_ref
         FROM games
@@ -788,14 +795,7 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
            OR steam_screens.steam_id IN (SELECT value FROM json_each(?))
            OR (? AND screen_steam_data.atlas_id = atlas_mappings.atlas_id)
            -- A corrected local Steam mapping takes precedence over stale catalog links.
-           OR (steam_mappings.steam_id IS NULL AND (
-             screen_steam_data.atlas_id = atlas_mappings.atlas_id
-             OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_screens.steam_id || '"%'
-             OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
-             OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
-             OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
-             OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_screens.steam_id || '"%'
-           ))
+           OR ${steamScreenCatalogMatch(true)}
            -- Same version-row linkage as above.
            OR steam_screens.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
         UNION
@@ -1728,14 +1728,7 @@ const getSteamMovieThumbnails = (recordId, sourceAppId = null) => {
       LEFT JOIN steam_mappings ON games.record_id = steam_mappings.record_id
       LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
       LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
-      WHERE steam_movies.steam_id = steam_mappings.steam_id
-         OR movie_steam_data.atlas_id = atlas_mappings.atlas_id
-         OR atlas_data.external_ids LIKE '%"steam_appid":"' || steam_movies.steam_id || '"%'
-         OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_movies.steam_id || '"%'
-         OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_movies.steam_id || '"%'
-         OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_movies.steam_id || '"%'
-         OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_movies.steam_id || '"%'
-         OR steam_movies.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
+      WHERE ${steamMovieMatch}
     `;
     getDb().all(query, [recordId], (err, rows) => {
       if (err) {

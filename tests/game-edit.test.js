@@ -10,6 +10,7 @@ import Module from 'node:module'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { waitForSchema, closeFixture } from './sqlite-fixture.js'
 
 const dbIndex = require('../electron/db/index')
 const { addGame, updateGame, getGameOverrides, clearGameOverrides } = require('../electron/db/games')
@@ -21,20 +22,11 @@ let tmpDir
 beforeAll(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-edit-test-'))
   dbIndex.initializeDatabase(tmpDir)
-  // Queue the probe on the initializer's connection behind its schema writes.
-  // SQLite must resolve the games table even when the fresh library is empty.
-  await new Promise((resolve, reject) => {
-    dbIndex.db.serialize(() => {
-      dbIndex.db.get('SELECT record_id FROM games LIMIT 0', err => err ? reject(err) : resolve())
-    })
-  })
+  await waitForSchema(dbIndex.db, 'SELECT record_id FROM games LIMIT 0')
 })
 
 afterAll(async () => {
-  await new Promise((resolve, reject) => {
-    dbIndex.db.close(err => err ? reject(err) : resolve())
-  })
-  try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
+  await closeFixture(dbIndex.db, tmpDir)
 })
 
 it('#224 groups a new Steam season by its unique F95 mapping even when the labels match', async () => {
