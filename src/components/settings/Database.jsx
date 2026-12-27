@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import AssetProcessing from './AssetProcessing.jsx'
+import LibraryBackup from './LibraryBackup.jsx'
 
 // Settings → Database. Lets the user audit the local library for games whose
 // Atlas mapping is no longer valid (remote-removed, orphaned, or never mapped)
@@ -322,6 +323,7 @@ export default function Database() {
         </p>
       </div>
 
+      <LibraryBackup />
       <AssetProcessing />
 
       {/* ── Full client check ─────────────────────────────────────────────── */}

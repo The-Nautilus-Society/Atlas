@@ -90,8 +90,8 @@ function normalizeUpdateError(error) {
     }
   }
 
-  // Release exists but its installer files are not uploaded yet.
-  if (mentionsDownloadAsset && is404) {
+  // Release exists but its current-platform package is not uploaded yet.
+  if (updaterCode === 'UPDATE_PACKAGE_NOT_READY' || (mentionsDownloadAsset && is404)) {
     return {
       code: 'UPDATE_PACKAGE_NOT_READY',
       retryable: true,

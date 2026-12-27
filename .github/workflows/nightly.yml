@@ -9,6 +9,11 @@ on:
 permissions:
   contents: write
 
+# Strict mode gates release publication on a clean scan, while the default
+# report-only mode publishes each completed platform immediately.
+env:
+  FAIL_ON_DETECTION: ${{ vars.ATLAS_FAIL_ON_DETECTION || 'false' }}
+
 # Two nightly runs overlapping would fight over the same release exactly as the
 # matrix legs used to. Queue them instead of cancelling -- a half-uploaded
 # release is worse than a slightly late one.
@@ -17,22 +22,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The 422 this job exists to prevent:
-  #
-  # Both matrix legs ran `electron-builder -p always` with releaseType=prerelease
-  # at the same time, and within each leg the .exe and .exe.blockmap were
-  # published by separate publisher instances. Four concurrent callers each saw
-  # "release doesn't exist" and each POSTed to create it. GitHub answered
-  # 422 "Published releases must have a valid tag", because a PUBLISHED release
-  # needs its tag to exist, and the tag was still being created by whichever
-  # caller got there first.
-  #
-  # So the release is created exactly once, here, as a draft. Drafts do not
-  # require a resolvable tag -- it is cut when the draft is published at the
-  # end. The build legs then find an existing release and only upload to it.
-  #
-  # Second benefit: if one platform fails, the release stays a draft instead of
-  # going live with half its assets.
+  # Resolve the immutable tag and create exactly one draft before either
+  # platform starts. Either successful platform can then publish that draft.
   prepare:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -69,8 +60,15 @@ jobs:
         shell: bash
         run: |
           tag="${{ steps.version.outputs.tag }}"
-          # A re-run of the same run_number reuses the existing draft rather
-          # than failing, so retrying a flaky build leg is safe.
+          # Never move an existing tag, including on retries.
+          existing=$(git ls-remote origin "refs/tags/$tag" | cut -f1)
+          if [ -z "$existing" ]; then
+            git push origin "${{ github.sha }}:refs/tags/$tag"
+          elif [ "$existing" != "${{ github.sha }}" ]; then
+            echo "::error::Tag $tag points to a different commit."
+            exit 1
+          fi
+          # A re-run of the same run_number reuses the existing release.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; reusing it."
             exit 0
@@ -80,7 +78,7 @@ jobs:
           gh release create "$tag" \
             --draft \
             --prerelease \
-            --target "${{ github.sha }}" \
+            --verify-tag \
             --title "Atlas ${{ steps.version.outputs.version }}" \
             --notes-file "$RUNNER_TEMP/atlas-release-notes.md"
 
@@ -88,8 +86,7 @@ jobs:
     needs: prepare
     runs-on: ${{ matrix.os }}
     strategy:
-      # One platform failing must not cancel the other mid-upload, which would
-      # leave the draft holding a partial asset set.
+      # One platform failing must not cancel a successful platform.
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
@@ -157,17 +154,17 @@ jobs:
         run: npm run build:extension
         shell: bash
 
-      - name: Build and publish nightly (Windows)
+      - name: Build nightly (Windows)
         if: matrix.os == 'windows-latest'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win --x64 -p always --config.publish.releaseType=draft --config.publish.channel=nightly
+        run: npx electron-builder --win --x64 -p never --config.publish.releaseType=draft --config.publish.channel=nightly
         shell: cmd
 
       # The Windows in-app NSIS path is unsafe across multiple installs (#561).
       # Offer the exact packaged application as an installer-free manual bridge.
-      - name: Publish Windows manual update ZIP
+      - name: Build Windows manual update ZIP
         if: matrix.os == 'windows-latest'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -192,35 +189,29 @@ jobs:
           } finally { $archive.Dispose() }
           $digest = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
           "$digest  $(Split-Path -Leaf $zip)" | Set-Content -Path "$zip.sha256" -Encoding ascii
-          gh release upload "v$version" $zip "$zip.sha256" --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Could not upload manual update ZIP.' }
 
-      - name: Build and publish nightly (Linux)
+      # Signing is explicit opt-in. No key or placeholder is embedded by CI.
+      # The unsigned manual ZIP remains available before key provisioning.
+      - name: Sign and verify Windows staged package
+        if: matrix.os == 'windows-latest' && vars.ATLAS_SIGN_WINDOWS_UPDATES == 'true'
+        env:
+          ATLAS_WINDOWS_SIGNING_PRIVATE_KEY: ${{ secrets.ATLAS_WINDOWS_SIGNING_PRIVATE_KEY }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "${{ needs.prepare.outputs.version }}"
+          $zip = "release/Atlas-$version-windows-x64.zip"
+          node scripts/sign-windows-update.js release/win-unpacked $zip $version nightly
+          if ($LASTEXITCODE -ne 0) { throw 'Windows staged update signing failed.' }
+          ./scripts/verify-windows-update-zip.ps1 -ArchivePath $zip
+          # The private key is available only in this step.
+
+      - name: Build nightly (Linux)
         if: matrix.os == 'ubuntu-latest'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --linux --x64 -p always --config.publish.releaseType=draft --config.publish.channel=nightly
-        shell: bash
-
-      - name: Verify Linux prerelease assets
-        if: matrix.os == 'ubuntu-latest'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          shopt -s nullglob
-          linux_files=(release/*.deb release/*.AppImage release/*.pacman)
-          if [ ${#linux_files[@]} -eq 0 ]; then
-            echo "No Linux packages were produced in release/."
-            exit 1
-          fi
-
-          tag="v$(node -p "require('./package.json').version")"
-          linux_assets=$(gh release view "$tag" --json assets --jq '[.assets[].name | select(test("\\.(deb|AppImage|pacman)$"))] | length')
-          if [ "$linux_assets" -eq 0 ]; then
-            echo "Prerelease $tag does not contain Linux assets."
-            exit 1
-          fi
+        run: npx electron-builder --linux --x64 -p never --config.publish.releaseType=draft --config.publish.channel=nightly
         shell: bash
 
       - name: Upload Windows artifact
@@ -228,9 +219,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-nightly-installer
+          overwrite: true
           path: |
             release/*.exe
+            release/*.exe.blockmap
             release/*-windows-x64.zip
+            release/*-windows-x64.zip.sha256
+            release/*-windows-x64.zip.staged.json
+            release/*-windows-x64.zip.staged.sig
+            release/nightly.yml
           if-no-files-found: error
 
       - name: Upload Linux artifact
@@ -238,33 +235,42 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-nightly-installer
+          overwrite: true
           path: |
             release/*.deb
             release/*.AppImage
             release/*.pacman
+            release/nightly-linux.yml
           if-no-files-found: error
+
+      - name: Publish complete platform (manifest last)
+        if: env.FAIL_ON_DETECTION != 'true'
+        env:
+          ATLAS_SIGN_WINDOWS_UPDATES: ${{ vars.ATLAS_SIGN_WINDOWS_UPDATES || 'false' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: node scripts/publish-os-release.js "${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}" nightly "${{ needs.prepare.outputs.version }}"
 
   virus-scan:
     name: ClamAV scan of nightly artifacts
     needs: build-and-prerelease
+    if: always()
     runs-on: ubuntu-latest
-    # Report-only by default (see main.yml). Flip to 'true' to fail on hits.
-    env:
-      FAIL_ON_DETECTION: 'false'
+    # In strict mode, publication runs only after this job succeeds.
     steps:
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
           name: windows-nightly-installer
           path: scan/windows
-        continue-on-error: true
+        continue-on-error: ${{ env.FAIL_ON_DETECTION != 'true' }}
 
       - name: Download Linux artifact
         uses: actions/download-artifact@v4
         with:
           name: linux-nightly-installer
           path: scan/linux
-        continue-on-error: true
+        continue-on-error: ${{ env.FAIL_ON_DETECTION != 'true' }}
 
       - name: Install ClamAV
         run: |
@@ -273,7 +279,11 @@ jobs:
           sudo systemctl stop clamav-freshclam || true
 
       - name: Update virus definitions
-        run: sudo freshclam || echo "freshclam returned non-zero (definitions may already be current); continuing."
+        run: |
+          if ! sudo freshclam; then
+            if [ "$FAIL_ON_DETECTION" = true ]; then exit 1; fi
+            echo "freshclam returned non-zero; continuing in report-only mode."
+          fi
 
       - name: Scan artifacts
         id: scan
@@ -284,6 +294,7 @@ jobs:
           if [ ${#files[@]} -eq 0 ]; then
             echo "No nightly artifacts were downloaded to scan." | tee -a "$GITHUB_STEP_SUMMARY"
             echo "detections=0" >> "$GITHUB_OUTPUT"
+            if [ "$FAIL_ON_DETECTION" = true ]; then exit 1; fi
             exit 0
           fi
 
@@ -293,6 +304,7 @@ jobs:
           echo "| --- | --- | --- |" >> "$GITHUB_STEP_SUMMARY"
 
           total_infected=0
+          scan_errors=0
           for f in "${files[@]}"; do
             sha=$(sha256sum "$f" | awk '{print $1}')
             out=$(clamscan --no-summary --stdout "$f" 2>&1)
@@ -306,14 +318,16 @@ jobs:
               total_infected=$((total_infected + 1))
             else
               result="⚠️ Scan error (exit $code)"
+              scan_errors=$((scan_errors + 1))
             fi
             echo "| \`$name\` | \`$sha\` | $result |" >> "$GITHUB_STEP_SUMMARY"
             echo "$name  $sha  $result"
           done
 
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "_Report-only. For a multi-engine view, submit an artifact's SHA-256 at https://www.virustotal.com/gui/search_ ." >> "$GITHUB_STEP_SUMMARY"
+          echo "_For a multi-engine view, submit an artifact's SHA-256 at https://www.virustotal.com/gui/search_ ." >> "$GITHUB_STEP_SUMMARY"
           echo "detections=$total_infected" >> "$GITHUB_OUTPUT"
+          if [ "$FAIL_ON_DETECTION" = true ] && [ "$scan_errors" -ne 0 ]; then exit 1; fi
 
       - name: Enforce detection policy
         if: steps.scan.outputs.detections != '0' && env.FAIL_ON_DETECTION == 'true'
@@ -321,38 +335,27 @@ jobs:
           echo "ClamAV reported ${{ steps.scan.outputs.detections }} infected artifact(s) and FAIL_ON_DETECTION is true."
           exit 1
 
-  # Nothing is visible to users until this runs. If either platform failed, the
-  # draft stays a draft and no half-populated prerelease ever appears.
-  publish-release:
-    name: Publish nightly prerelease
-    needs: [prepare, build-and-prerelease]
+  publish-strict:
+    name: Publish scanned nightly platform
+    if: vars.ATLAS_FAIL_ON_DETECTION == 'true' && needs.build-and-prerelease.result == 'success' && needs.virus-scan.result == 'success'
+    needs: [prepare, build-and-prerelease, virus-scan]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows, linux]
     steps:
-      - name: Verify both platforms uploaded, then publish
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.platform }}-nightly-installer
+          path: release
+      - name: Publish scanned platform (manifest last)
         env:
+          ATLAS_SIGN_WINDOWS_UPDATES: ${{ vars.ATLAS_SIGN_WINDOWS_UPDATES || 'false' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag="${{ needs.prepare.outputs.tag }}"
-
-          assets=$(gh release view "$tag" --json assets --jq '[.assets[].name] | join(" ")')
-          echo "Assets on $tag: $assets"
-
-          # Publishing a release with only half the platforms is the failure the
-          # old workflow could produce silently. Check before going live.
-          win=$(echo "$assets" | tr ' ' '\n' | grep -c '\.exe$' || true)
-          lin=$(echo "$assets" | tr ' ' '\n' | grep -cE '\.(deb|AppImage|pacman)$' || true)
-          zip=$(echo "$assets" | tr ' ' '\n' | grep -c -- '-windows-x64\.zip$' || true)
-          zipsha=$(echo "$assets" | tr ' ' '\n' | grep -c -- '-windows-x64\.zip\.sha256$' || true)
-          if [ "$win" -eq 0 ] || [ "$lin" -eq 0 ] || [ "$zip" -ne 1 ] || [ "$zipsha" -ne 1 ]; then
-            echo "::error::Refusing to publish $tag -- Windows assets: $win, Linux assets: $lin, manual ZIP: $zip, ZIP checksum: $zipsha."
-            echo "The draft has been left in place so the missing build can be re-run."
-            exit 1
-          fi
-
-          gh release edit "$tag" --draft=false --prerelease
-          echo "Published $tag"
-
+        run: node scripts/publish-os-release.js "${{ matrix.platform }}" nightly "${{ needs.prepare.outputs.version }}"
