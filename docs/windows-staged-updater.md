@@ -104,9 +104,9 @@ must not be trusted from a mutable renderer or workspace journal.
   channel selection on both platforms. This documentation alone is not an
   instruction to release the incomplete updater.
 
-## Atlas-only signing setup (not enabled by default)
+## Atlas-only Windows Nightly release signing
 
-The optional Nightly signing step publishes the normal manual ZIP and SHA-256,
+The required Nightly signing step publishes the normal manual ZIP and SHA-256,
 plus two **distinct authenticated update assets**: the ZIP's
 `.staged.json` and `.staged.sig`. The signed manifest schema 2 contains the
 same full file inventory as above, and an `archive` object with the exact
@@ -127,22 +127,23 @@ openssl pkey -in /secure/location/atlas-windows-private.pem -pubout -out build/a
 ```
 
 Review and commit **only** `build/atlas-windows-update-public.pem` to Atlas.
-In Atlas repository Settings → Secrets and variables → Actions, create the
-repository or appropriately restricted environment secret
-`ATLAS_WINDOWS_SIGNING_PRIVATE_KEY` containing the complete private PEM.
+It is also included in the packaged application as a trusted public key.
+In Atlas repository Settings → Environments, use the
+`atlas-windows-signing` environment restricted to the `nightly` branch.
+Create the environment secret `ATLAS_WINDOWS_SIGNING_PRIVATE_KEY` containing
+the complete private PEM; do not keep a duplicate repository-wide secret.
 Never paste it into chat, logs, issues, commits, or release assets. Store an
 offline backup and limit access to maintainers who can publish releases.
 Review the pin and branch/workflow protection before enabling signing.
-Set repository Actions variable `ATLAS_SIGN_WINDOWS_UPDATES` to `true`
-only when the pin and secret are correctly provisioned. With signing disabled,
-the unsigned manual bridge ZIP remains available and does **not** become an
-authenticated updater payload. When enabled, missing/mismatched keys, invalid
-archive content, or invalid signed asset pairs fail Windows publication.
+Nightly Windows signing is required, not an opt-in variable. Missing/mismatched
+keys, invalid archive content, or invalid signed asset pairs fail Windows
+publication. The older unsigned bridge releases are not authenticated updater
+payloads.
 Linux packages are unchanged. Existing published releases are immutable;
 enable signing for a new release, not a rerun that would replace old assets.
 
 No key is supplied by the same release that it authenticates. The source
-tree intentionally contains no placeholder trusted pin. Even after
+tree pins the separately provisioned public key; no private key is shipped. Even after
 provisioning, live activation remains disabled until the native helper,
 safe bounded extraction, rollback/health checks, and disposable Windows VM
 regressions listed above are completed. Schema 1 remains supported by the

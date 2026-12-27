@@ -25,6 +25,7 @@ jobs:
   # Resolve the immutable tag and create exactly one draft before either
   # platform starts. Either successful platform can then publish that draft.
   prepare:
+    if: github.ref == 'refs/heads/nightly'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -85,6 +86,8 @@ jobs:
   build-and-prerelease:
     needs: prepare
     runs-on: ${{ matrix.os }}
+    # Repository environment restricts signing to the Nightly branch.
+    environment: atlas-windows-signing
     strategy:
       # One platform failing must not cancel a successful platform.
       fail-fast: false
@@ -190,10 +193,10 @@ jobs:
           $digest = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
           "$digest  $(Split-Path -Leaf $zip)" | Set-Content -Path "$zip.sha256" -Encoding ascii
 
-      # Signing is explicit opt-in. No key or placeholder is embedded by CI.
-      # The unsigned manual ZIP remains available before key provisioning.
+      # Windows packages must be signed before publication. Missing or mismatched
+      # keys fail closed; Linux publishes independently without this step.
       - name: Sign and verify Windows staged package
-        if: matrix.os == 'windows-latest' && vars.ATLAS_SIGN_WINDOWS_UPDATES == 'true'
+        if: matrix.os == 'windows-latest'
         env:
           ATLAS_WINDOWS_SIGNING_PRIVATE_KEY: ${{ secrets.ATLAS_WINDOWS_SIGNING_PRIVATE_KEY }}
         shell: pwsh
@@ -246,7 +249,7 @@ jobs:
       - name: Publish complete platform (manifest last)
         if: env.FAIL_ON_DETECTION != 'true'
         env:
-          ATLAS_SIGN_WINDOWS_UPDATES: ${{ vars.ATLAS_SIGN_WINDOWS_UPDATES || 'false' }}
+          ATLAS_SIGN_WINDOWS_UPDATES: 'true'
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: node scripts/publish-os-release.js "${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}" nightly "${{ needs.prepare.outputs.version }}"
@@ -356,6 +359,6 @@ jobs:
           path: release
       - name: Publish scanned platform (manifest last)
         env:
-          ATLAS_SIGN_WINDOWS_UPDATES: ${{ vars.ATLAS_SIGN_WINDOWS_UPDATES || 'false' }}
+          ATLAS_SIGN_WINDOWS_UPDATES: 'true'
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/publish-os-release.js "${{ matrix.platform }}" nightly "${{ needs.prepare.outputs.version }}"
