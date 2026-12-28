@@ -1,0 +1,41 @@
+name: Windows installer identity migration
+
+# One-time old/new installer upgrade proof. The regular check-app-repo script
+# guards the pinned identity after this migration has passed. Re-run manually if
+# a later packaging change needs an actual Windows upgrade smoke test.
+on:
+  pull_request:
+    paths:
+      - 'scripts/check-windows-installer-identity.ps1'
+      - '.github/workflows/windows-installer-identity.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/check-app-repo.js
+      - run: npm run build:extension
+      - run: npx vite build
+      # Never publish this synthetic version or pass any signing credentials.
+      - run: npm version 0.9.18-nightly.9999 --no-git-tag-version
+      - run: npx electron-builder --win --x64 -p never
+      - name: Verify packaged identity and disposable installer upgrade
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node -e "const a=require('@electron/asar');const p=JSON.parse(a.extractFile('release/win-unpacked/resources/app.asar','package.json'));if(p.name!=='atlas'||p.atlasAppId!=='com.nautilussociety.atlas'||p.atlasRepo.owner!=='The-Nautilus-Society'||p.atlasRepo.repo!=='Atlas')throw Error('Packaged identity mismatch');console.log('Packaged identity matches')"
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged identity check failed.' }
+          ./scripts/check-windows-installer-identity.ps1

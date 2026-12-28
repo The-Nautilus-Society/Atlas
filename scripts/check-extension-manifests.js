@@ -83,6 +83,12 @@ check('shared fields are byte-identical across targets', () => {
   }
 });
 
+check('extension listings link to the current Atlas repository', () => {
+  const { homepage } = require('../package.json');
+  assert.ok(typeof homepage === 'string' && homepage.startsWith('https://github.com/'));
+  for (const manifest of Object.values(loaded)) assert.strictEqual(manifest.homepage_url, homepage);
+});
+
 check('compat.js is loaded before content.js everywhere', () => {
   // content.js reads globalThis.atlasBrowser at module scope. Reversed order is
   // not a subtle bug -- the content script throws immediately and no badges

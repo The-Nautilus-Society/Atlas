@@ -60,6 +60,8 @@ Grab the latest version from the [releases](https://github.com/The-Nautilus-Soci
 
 ### Windows Nightly manual update (temporary safety bridge)
 
+The Windows application identity follows The Nautilus Society while retaining the existing installer registration and data paths. If an old pinned taskbar shortcut opens a duplicate icon, unpin it and pin the new Atlas icon. Your existing library and portable folder are unchanged.
+
 Atlas still checks for newer releases. Windows in-app installer activation is disabled in this Nightly because updating one portable installation could remove the program files of another registered installation ([#561](https://github.com/The-Nautilus-Society/Atlas/issues/561)). A per-installation staged updater is in development ([#567](https://github.com/The-Nautilus-Society/Atlas/issues/567)).
 
 1. Download the matching `Atlas-<version>-windows-x64.zip` and its `.sha256` file from the official releases page. Compare PowerShell `Get-FileHash -Algorithm SHA256 <downloaded-zip>` against the checksum.

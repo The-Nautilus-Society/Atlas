@@ -4,6 +4,15 @@ const { writeConfigAtomic } = require('./config/writeConfigAtomic')
 const { app, BrowserWindow, ipcMain, dialog, shell, screen, session, protocol } = require('electron')
 const path = require('path')
 
+// The shell identity is separate from the package name and data directories.
+// electron-builder strips build from packaged package.json, so use its
+// extraMetadata copy there and the build config when running in development.
+if (process.platform === 'win32') {
+  const pkg = require('../package.json')
+  const appId = pkg.atlasAppId || pkg.build?.appId
+  if (appId) app.setAppUserModelId(appId)
+}
+
 // Local downloaded media (banners/previews) is served to renderers through a
 // dedicated privileged scheme. Raw file:// URLs are blocked when the renderer
 // is served over http (the Vite dev server), so this makes downloaded images

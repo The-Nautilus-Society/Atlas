@@ -337,14 +337,22 @@ Two things to get right:
   design — package.json stays internally consistent, and only the command line
   differs.
 
-Two identifiers deliberately do NOT follow a change of owner:
+Two compatibility identifiers need special care on a change of owner:
 
-- `build.appId` (`com.towerwatchman.atlas`) — NSIS keys the installed app off
-  it. Change it and the next update installs side by side instead of upgrading,
-  leaving users with two copies of Atlas.
+- `build.appId` is now `com.nautilussociety.atlas`, but the original
+  NSIS installer GUID (`f959af4d-0d11-55fc-bf4d-c3e3a1b4f967`) is explicitly
+  pinned in `build.nsis.guid`. Do not regenerate it for future branding changes:
+  it preserves Windows installation and uninstall registry keys. The new
+  AppUserModelID is used by the running app and installer shortcuts;
+  separately pinned taskbar shortcuts may need unpinning and repinning.
+  The package and product names, portable marker and database paths remain
+  unchanged.
 - the Firefox extension's `browser_specific_settings.gecko.id` — changing it
   makes the extension a different add-on, breaking the update path for everyone
   who installed it from AMO.
 
-Both are opaque identifiers no user ever sees. Continuity is worth more than
-tidiness here; leave them alone.
+These are compatibility identifiers, not publisher or project listings. Public
+package homepage, repository, issue tracker and extension homepages follow the
+current organization. Do not change the Firefox ID without planning the add-on storage/update
+migration. The Windows installer migration has a separate disposable
+GitHub-hosted runner test; never test it against a real user installation.
