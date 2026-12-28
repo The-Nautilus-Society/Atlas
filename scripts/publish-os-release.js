@@ -64,7 +64,7 @@ async function localAssets(dir, platform, channel, version, signingRequired, pub
   return { files, manifest }
 }
 
-async function publishPlatform({ dir, platform, channel, version, release, upload, promote, signingRequired = false, publicKey, readRemoteFile }) {
+async function publishPlatform({ dir, platform, channel, version, release, upload, promote, signingRequired = platform === 'windows', publicKey, readRemoteFile }) {
   const { manifest, patterns } = requirements(platform, channel, version, signingRequired)
   if (platform === 'windows' && signingRequired && !publicKey) throw Error('Atlas Windows release public key pin required')
   const before = await release()
@@ -117,7 +117,9 @@ async function main() {
   const found = releases().find(r => r.tag_name === tag)
   if (!found || found.prerelease !== (channel === 'nightly')) throw Error('Prepared release not found or incorrect channel: ' + tag)
   const release = () => JSON.parse(gh('api', 'repos/{owner}/{repo}/releases/' + found.id))
-  const signingRequired = platform === 'windows' && process.env.ATLAS_SIGN_WINDOWS_UPDATES === 'true'
+  // Both distribution channels require signed Windows assets. The workflow
+  // cannot accidentally disable this by omitting an environment switch.
+  const signingRequired = platform === 'windows'
   const publicKey = signingRequired ? fs.readFileSync(path.join(__dirname, '..', 'build', 'atlas-windows-update-public.pem')) : null
   await publishPlatform({
     dir: 'release', platform, channel, version, release, signingRequired, publicKey,
