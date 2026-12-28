@@ -1,0 +1,45 @@
+name: Disposable packaged Nightly regression
+on:
+  push:
+    branches: [dot/atlas-stable-regression-qa]
+permissions:
+  contents: read
+jobs:
+  packaged:
+    name: Packaged client QA (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify and extract exact Nightly 583
+        run: python qa/setup_package.py
+      - name: Install isolated Playwright controller
+        shell: bash
+        run: npm install --no-save --prefix "$RUNNER_TEMP/atlas-qa-driver" playwright@1.62.1
+      - name: Install virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool openbox libgtk-3-0t64 libnss3 libasound2t64
+      - name: Actual packaged Windows UI regression
+        if: runner.os == 'Windows'
+        run: node qa/packaged-nightly.cjs
+      - name: Actual packaged Linux UI regression
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' bash -c 'openbox >/tmp/atlas-qa-wm.log 2>&1 & node qa/packaged-nightly.cjs'
+      - name: Capture real screenshots and assertions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-nightly-583-qa-${{ matrix.os }}
+          path: atlas-qa-evidence/
+          if-no-files-found: warn
+          retention-days: 7
