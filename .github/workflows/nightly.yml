@@ -169,29 +169,8 @@ jobs:
       # Offer the exact packaged application as an installer-free manual bridge.
       - name: Build Windows manual update ZIP
         if: matrix.os == 'windows-latest'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = node -p "require('./package.json').version"
-          $source = (Resolve-Path 'release/win-unpacked').Path
-          $zip = Join-Path (Resolve-Path 'release').Path "Atlas-$version-windows-x64.zip"
-          if (Test-Path $zip) { throw "Unexpected existing package: $zip" }
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          [System.IO.Compression.ZipFile]::CreateFromDirectory($source, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
-          try {
-            $names = @($archive.Entries | ForEach-Object { $_.FullName.Replace([char]92, [char]47) })
-            if ($names -notcontains 'Atlas.exe' -or $names -notcontains 'resources/app.asar') {
-              throw 'Manual update ZIP is missing the application files.'
-            }
-            if ($names | Where-Object { $_ -match '^(data|launchers)(/|$)' -or $_ -eq 'portable.txt' }) {
-              throw 'Manual update ZIP unexpectedly contains user-owned files.'
-            }
-          } finally { $archive.Dispose() }
-          $digest = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-          "$digest  $(Split-Path -Leaf $zip)" | Set-Content -Path "$zip.sha256" -Encoding ascii
+        run: ./scripts/build-windows-update-zip.ps1
 
       # Windows packages must be signed before publication. Missing or mismatched
       # keys fail closed; Linux publishes independently without this step.
@@ -260,7 +239,12 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     # In strict mode, publication runs only after this job succeeds.
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
@@ -290,47 +274,7 @@ jobs:
 
       - name: Scan artifacts
         id: scan
-        run: |
-          set +e
-          shopt -s nullglob globstar
-          files=(scan/**/*.exe scan/**/*.zip scan/**/*.AppImage scan/**/*.deb scan/**/*.pacman)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "No nightly artifacts were downloaded to scan." | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "detections=0" >> "$GITHUB_OUTPUT"
-            if [ "$FAIL_ON_DETECTION" = true ]; then exit 1; fi
-            exit 0
-          fi
-
-          echo "## ClamAV scan results (nightly)" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Artifact | SHA-256 | Result |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| --- | --- | --- |" >> "$GITHUB_STEP_SUMMARY"
-
-          total_infected=0
-          scan_errors=0
-          for f in "${files[@]}"; do
-            sha=$(sha256sum "$f" | awk '{print $1}')
-            out=$(clamscan --no-summary --stdout "$f" 2>&1)
-            code=$?
-            name=$(basename "$f")
-            if [ $code -eq 0 ]; then
-              result="✅ Clean"
-            elif [ $code -eq 1 ]; then
-              sig=$(echo "$out" | grep -o ': .* FOUND' | sed 's/^: //; s/ FOUND$//' | paste -sd '; ' -)
-              result="🚨 INFECTED — ${sig:-detection}"
-              total_infected=$((total_infected + 1))
-            else
-              result="⚠️ Scan error (exit $code)"
-              scan_errors=$((scan_errors + 1))
-            fi
-            echo "| \`$name\` | \`$sha\` | $result |" >> "$GITHUB_STEP_SUMMARY"
-            echo "$name  $sha  $result"
-          done
-
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "_For a multi-engine view, submit an artifact's SHA-256 at https://www.virustotal.com/gui/search_ ." >> "$GITHUB_STEP_SUMMARY"
-          echo "detections=$total_infected" >> "$GITHUB_OUTPUT"
-          if [ "$FAIL_ON_DETECTION" = true ] && [ "$scan_errors" -ne 0 ]; then exit 1; fi
+        run: bash scripts/scan-release-artifacts.sh
 
       - name: Enforce detection policy
         if: steps.scan.outputs.detections != '0' && env.FAIL_ON_DETECTION == 'true'

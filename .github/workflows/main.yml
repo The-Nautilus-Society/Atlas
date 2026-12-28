@@ -4,201 +4,206 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  FAIL_ON_DETECTION: ${{ vars.ATLAS_FAIL_ON_DETECTION || 'false' }}
+
+concurrency:
+  group: atlas-stable-release
+  cancel-in-progress: false
 
 jobs:
-  build-and-release:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    timeout-minutes: 60
-
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Prepare immutable stable tag and draft
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/prepare-stable-release.sh
 
-      - name: Install dependencies (Windows)
-        if: matrix.os == 'windows-latest'
-        run: npm install
+  build-windows:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    # Only this job needs the Stable, main-restricted signing environment.
+    # Linux can still publish independently of the Windows approval/key.
+    environment: atlas-windows-stable-signing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
         shell: cmd
-
-      - name: Install dependencies (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: npm install
+      - run: npx vite build
+        shell: cmd
+      - run: npm run build:extension
+        shell: cmd
+      - name: Build Windows without publishing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --x64 -p never --config.publish.releaseType=draft --config.publish.channel=latest
+        shell: cmd
+      - name: Build Windows manual update ZIP
+        shell: pwsh
+        run: ./scripts/build-windows-update-zip.ps1
+      - name: Sign and verify Windows staged package
+        env:
+          ATLAS_WINDOWS_SIGNING_PRIVATE_KEY: ${{ secrets.ATLAS_WINDOWS_SIGNING_PRIVATE_KEY }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "${{ needs.prepare.outputs.version }}"
+          $zip = "release/Atlas-$version-windows-x64.zip"
+          node scripts/sign-windows-update.js release/win-unpacked $zip $version stable
+          if ($LASTEXITCODE -ne 0) { throw 'Windows staged update signing failed.' }
+          ./scripts/verify-windows-update-zip.ps1 -ArchivePath $zip
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-stable-installer
+          overwrite: true
+          path: |
+            release/*.exe
+            release/*.exe.blockmap
+            release/*-windows-x64.zip
+            release/*-windows-x64.zip.sha256
+            release/*-windows-x64.zip.staged.json
+            release/*-windows-x64.zip.staged.sig
+            release/latest.yml
+          if-no-files-found: error
+      - name: Publish complete Windows platform (manifest last)
+        if: env.FAIL_ON_DETECTION != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
+        run: node scripts/publish-os-release.js windows latest "${{ needs.prepare.outputs.version }}"
 
+  build-linux:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
       - name: Install Linux system dependencies
-        if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
           sudo apt-get install -y libarchive-tools rpm
-          # appimagetool (bundled by electron-builder to build the AppImage
-          # target) is itself an AppImage and needs FUSE2 to run. Ubuntu
-          # 24.04 ("noble", what ubuntu-latest currently points to) renamed
-          # libfuse2 -> libfuse2t64; fall back to the old name in case the
-          # runner image changes again.
           sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2
-        shell: bash
-
-      - name: Build renderer
-        if: matrix.os == 'windows-latest'
-        run: npx vite build
-        shell: cmd
-
-      - name: Build renderer (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: npx vite build
-        shell: bash
-
-      - name: Build extension zip (Windows)
-        if: matrix.os == 'windows-latest'
-        run: npm run build:extension
-        shell: cmd
-
-      - name: Build extension zip (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: npm run build:extension
-        shell: bash
-
-      - name: Build and publish (Windows)
-        if: matrix.os == 'windows-latest'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win --x64 -p always
-        shell: cmd
-
-      - name: Build and publish (Linux)
-        if: matrix.os == 'ubuntu-latest'
+      - run: npx vite build
+      - run: npm run build:extension
+      - name: Build Linux without publishing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --linux --x64 -p always
-        shell: bash
-
-      - name: Verify Linux release assets
-        if: matrix.os == 'ubuntu-latest'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          shopt -s nullglob
-          linux_files=(release/*.deb release/*.AppImage release/*.pacman)
-          if [ ${#linux_files[@]} -eq 0 ]; then
-            echo "No Linux packages were produced in release/."
-            exit 1
-          fi
-
-          tag="v$(node -p "require('./package.json').version")"
-          linux_assets=$(gh release view "$tag" --json assets --jq '[.assets[].name | select(test("\\.(deb|AppImage|pacman)$"))] | length')
-          if [ "$linux_assets" -eq 0 ]; then
-            echo "Release $tag does not contain Linux assets."
-            exit 1
-          fi
-        shell: bash
-
-      - name: Upload Windows artifact
-        if: matrix.os == 'windows-latest'
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-installer
-          path: release/*.exe
-          if-no-files-found: warn
-
+        run: npx electron-builder --linux --x64 -p never --config.publish.releaseType=draft --config.publish.channel=latest
       - name: Upload Linux artifact
-        if: always() && matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v4
         with:
-          name: linux-installer
+          name: linux-stable-installer
+          overwrite: true
           path: |
             release/*.deb
             release/*.AppImage
             release/*.pacman
+            release/latest-linux.yml
           if-no-files-found: error
+      - name: Publish complete Linux platform (manifest last)
+        if: env.FAIL_ON_DETECTION != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/publish-os-release.js linux latest "${{ needs.prepare.outputs.version }}"
 
   virus-scan:
-    name: ClamAV scan of release artifacts
-    needs: build-and-release
+    name: ClamAV scan of stable artifacts
+    needs: [build-windows, build-linux]
+    if: always() && needs.build-windows.result != 'skipped' && needs.build-linux.result != 'skipped'
     runs-on: ubuntu-latest
-    # Report-only by default: ClamAV can false-positive on unsigned/packed
-    # Electron installers, so a detection should be surfaced loudly but not
-    # block a release. Flip FAIL_ON_DETECTION to 'true' to make hits fail.
-    env:
-      FAIL_ON_DETECTION: 'false'
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
-          name: windows-installer
+          name: windows-stable-installer
           path: scan/windows
-        continue-on-error: true
-
+        continue-on-error: ${{ env.FAIL_ON_DETECTION != 'true' }}
       - name: Download Linux artifact
         uses: actions/download-artifact@v4
         with:
-          name: linux-installer
+          name: linux-stable-installer
           path: scan/linux
-        continue-on-error: true
-
+        continue-on-error: ${{ env.FAIL_ON_DETECTION != 'true' }}
       - name: Install ClamAV
         run: |
           sudo apt-get update
           sudo apt-get install -y clamav
-          # freshclam holds a lock via the daemon; stop it so we can update.
           sudo systemctl stop clamav-freshclam || true
-
       - name: Update virus definitions
-        run: sudo freshclam || echo "freshclam returned non-zero (definitions may already be current); continuing."
-
+        run: |
+          if ! sudo freshclam; then
+            if [ "$FAIL_ON_DETECTION" = true ]; then exit 1; fi
+            echo "freshclam returned non-zero; continuing in report-only mode."
+          fi
       - name: Scan artifacts
         id: scan
-        run: |
-          set +e
-          shopt -s nullglob globstar
-          files=(scan/**/*.exe scan/**/*.AppImage scan/**/*.deb scan/**/*.pacman)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "No release artifacts were downloaded to scan." | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "detections=0" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          echo "## ClamAV scan results" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Artifact | SHA-256 | Result |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| --- | --- | --- |" >> "$GITHUB_STEP_SUMMARY"
-
-          total_infected=0
-          for f in "${files[@]}"; do
-            sha=$(sha256sum "$f" | awk '{print $1}')
-            # --no-summary keeps output to one "FOUND"/"OK" line per file.
-            out=$(clamscan --no-summary --stdout "$f" 2>&1)
-            code=$?
-            name=$(basename "$f")
-            if [ $code -eq 0 ]; then
-              result="✅ Clean"
-            elif [ $code -eq 1 ]; then
-              sig=$(echo "$out" | grep -o ': .* FOUND' | sed 's/^: //; s/ FOUND$//' | paste -sd '; ' -)
-              result="🚨 INFECTED — ${sig:-detection}"
-              total_infected=$((total_infected + 1))
-            else
-              result="⚠️ Scan error (exit $code)"
-            fi
-            echo "| \`$name\` | \`$sha\` | $result |" >> "$GITHUB_STEP_SUMMARY"
-            echo "$name  $sha  $result"
-          done
-
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "_Report-only. For a multi-engine view, submit an artifact's SHA-256 at https://www.virustotal.com/gui/search_ ." >> "$GITHUB_STEP_SUMMARY"
-          echo "detections=$total_infected" >> "$GITHUB_OUTPUT"
-
+        run: bash scripts/scan-release-artifacts.sh
       - name: Enforce detection policy
         if: steps.scan.outputs.detections != '0' && env.FAIL_ON_DETECTION == 'true'
         run: |
           echo "ClamAV reported ${{ steps.scan.outputs.detections }} infected artifact(s) and FAIL_ON_DETECTION is true."
           exit 1
+
+  publish-strict:
+    name: Publish scanned stable platform
+    if: vars.ATLAS_FAIL_ON_DETECTION == 'true' && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && needs.virus-scan.result == 'success'
+    needs: [prepare, build-windows, build-linux, virus-scan]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows, linux]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.platform }}-stable-installer
+          path: release
+      - name: Publish scanned platform (manifest last)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/publish-os-release.js "${{ matrix.platform }}" latest "${{ needs.prepare.outputs.version }}"

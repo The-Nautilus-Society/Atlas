@@ -69,9 +69,10 @@ must not be trusted from a mutable renderer or workspace journal.
 
 ## Remaining release gates (do not enable live activation before these)
 
-- Provision the real CI release-signing key and pin its public key in trusted
-  Atlas code; publish signed manifests and a verified Windows unpacked-runtime
-  artifact, including the current release's manifest. Do not rely on a
+- Nightly already pins the Atlas release public key and publishes signed manifests
+  and a verified Windows unpacked-runtime archive. Provision the separately
+  protected Stable signing environment before an approved Stable release, and
+  retain the signed manifest for each release used by the native updater. Do not rely on a
   mutable manifest/hash served alongside an unsigned archive. Explicitly
   preserve the existing stable/nightly installed-baseline policy even when
   changing channels. Current older Windows clients need a manual safe bridge.
@@ -104,9 +105,9 @@ must not be trusted from a mutable renderer or workspace journal.
   channel selection on both platforms. This documentation alone is not an
   instruction to release the incomplete updater.
 
-## Atlas-only Windows Nightly release signing
+## Atlas-only Windows release signing
 
-The required Nightly signing step publishes the normal manual ZIP and SHA-256,
+The required Nightly signing step (and the separate Stable release workflow) publishes the normal manual ZIP and SHA-256,
 plus two **distinct authenticated update assets**: the ZIP's
 `.staged.json` and `.staged.sig`. The signed manifest schema 2 contains the
 same full file inventory as above, and an `archive` object with the exact
@@ -135,7 +136,26 @@ the complete private PEM; do not keep a duplicate repository-wide secret.
 Never paste it into chat, logs, issues, commits, or release assets. Store an
 offline backup and limit access to maintainers who can publish releases.
 Review the pin and branch/workflow protection before enabling signing.
-Nightly Windows signing is required, not an opt-in variable. Missing/mismatched
+For a future approved Stable release, create a **separate** protected repository
+environment `atlas-windows-stable-signing`, restricted to the `main` branch
+and requiring release approval where supported. Provision the same Atlas-only
+private key from its trusted offline copy as the environment secret
+`ATLAS_WINDOWS_SIGNING_PRIVATE_KEY`, matching the existing packaged public pin.
+Do not weaken the Nightly environment or create a repo-wide secret; do not
+copy, expose, or print key material. The signer only receives the secret at the
+signing step. Channel-bound signatures (`stable` vs `nightly`) are checked.
+
+Stable uses the shared manual ZIP builder and platform publisher: the signed
+Windows archive, SHA-256, `.staged.json` and `.staged.sig` must be verified and
+uploaded before `latest.yml`; Linux can independently publish `latest-linux.yml`
+without access to the signing environment. Strict scan mode gates both platforms.
+Before promoting Stable, deliberately bump the package and lockfile version to
+a new stable version. Existing `v0.9.18` cannot be reused for a different commit;
+the workflow refuses old tags rather than moving them. The workflow correction
+is not authorization to promote Stable. The older installed-app manual ZIP
+bridge remains necessary; never run NSIS for a portable copy.
+
+Windows signing is required in both channels, not an opt-in variable. Missing/mismatched
 keys, invalid archive content, or invalid signed asset pairs fail Windows
 publication. The older unsigned bridge releases are not authenticated updater
 payloads.
