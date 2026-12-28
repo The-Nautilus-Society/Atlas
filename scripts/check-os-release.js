@@ -250,7 +250,22 @@ test('stable preparation refuses an existing version at another commit, and resu
   const prepare = path.join(__dirname, 'prepare-stable-release.sh')
   fs.mkdirSync(repo)
   fs.mkdirSync(bin)
-  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  // A CI checkout can inject shell startup files, Git config/credentials,
+  // npm's NODE_OPTIONS, or a different cwd. Build a hermetic environment
+  // for both fixture Git and the release subprocess; only local file remotes
+  // and the fake gh executable are allowed. Never inherit the runner token.
+  const env = {
+    PATH: [bin, path.dirname(process.execPath), '/usr/local/bin', '/usr/bin', '/bin'].join(path.delimiter),
+    HOME: root,
+    XDG_CONFIG_HOME: path.join(root, 'config'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: path.join(root, 'gitconfig'),
+    GIT_ALLOW_PROTOCOL: 'file',
+    GIT_TERMINAL_PROMPT: '0',
+    LC_ALL: 'C',
+    LANG: 'C',
+  }
+  const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   git('init', '-b', 'main')
   git('init', '--bare', remote)
   git('config', 'user.name', 'Atlas release fixture')
@@ -273,31 +288,40 @@ test('stable preparation refuses an existing version at another commit, and resu
     'if [ "$1 $2" = "release view" ]; then [ -f "$ATLAS_FIXTURE_RELEASE" ] && cat "$ATLAS_FIXTURE_RELEASE"; exit $?; fi\n' +
     'if [ "$1 $2" = "release create" ]; then printf \'{"isPrerelease":false}\' > "$ATLAS_FIXTURE_RELEASE"; exit 0; fi\n' +
     'exit 2\n', { mode: 0o700 })
-  const run = (sha, ref = 'refs/heads/main') => spawnSync('bash', [prepare], {
-    cwd: repo, encoding: 'utf8',
-    env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, GITHUB_REF: ref,
-      GITHUB_SHA: sha, GITHUB_OUTPUT: output, ATLAS_FIXTURE_RELEASE: marker, ATLAS_FIXTURE_CALLS: calls },
-  })
+  const run = (sha, ref = 'refs/heads/main') => {
+    const result = spawnSync('bash', ['--noprofile', '--norc', prepare], {
+      cwd: repo, encoding: 'utf8',
+      env: { ...env, GITHUB_REF: ref, GITHUB_SHA: sha, GITHUB_OUTPUT: output,
+        ATLAS_FIXTURE_RELEASE: marker, ATLAS_FIXTURE_CALLS: calls },
+    })
+    assert.ifError(result.error)
+    assert.equal(result.signal, null, 'Release fixture was interrupted: ' + result.signal)
+    return result
+  }
+  const diagnostic = result => 'exit=' + result.status + '\nstdout: ' + result.stdout + '\nstderr: ' + result.stderr
+  const rejected = (result, expected, stream = 'stdout') => {
+    assert.equal(result.status, 1, diagnostic(result))
+    assert.match(result[stream], expected, diagnostic(result))
+  }
   const collision = run(duplicate)
-  assert.notEqual(collision.status, 0)
-  assert.match(collision.stdout, /already assigned to another commit/)
+  rejected(collision, /already assigned to another commit/)
   assert.equal(git('ls-remote', 'origin', 'refs/tags/v0.9.18').split('\t')[0], old)
   assert.ok(!fs.existsSync(calls) && !fs.existsSync(output))
   const older = commit('0.9.17', 'older unused stable version')
   const stale = run(older)
-  assert.notEqual(stale.status, 0)
-  assert.match(stale.stdout, /older than 0.9.18/)
+  rejected(stale, /older than 0\.9\.18/)
   assert.equal(git('ls-remote', 'origin', 'refs/tags/v0.9.17'), '')
   assert.ok(!fs.existsSync(calls) && !fs.existsSync(output))
   const next = commit('0.9.19', 'approved new version fixture')
-  assert.notEqual(run(next, 'refs/heads/nightly').status, 0)
+  rejected(run(next, 'refs/heads/nightly'), /requires the exact main-branch checkout/)
   const first = run(next)
-  assert.equal(first.status, 0, first.stderr)
+  assert.equal(first.status, 0, diagnostic(first))
   assert.equal(git('ls-remote', 'origin', 'refs/tags/v0.9.19').split('\t')[0], next)
   assert.match(fs.readFileSync(output, 'utf8'), /version=0.9.19\ntag=v0.9.19/)
-  assert.equal(run(next).status, 0)
+  const retry = run(next)
+  assert.equal(retry.status, 0, diagnostic(retry))
   assert.equal(fs.readFileSync(calls, 'utf8').split('\n').filter(line => line.startsWith('release create')).length, 1)
   fs.writeFileSync(marker, '{"isPrerelease":true}')
-  assert.notEqual(run(next).status, 0)
+  rejected(run(next), /Existing tag is not a stable release/, 'stderr')
   assert.equal(git('ls-remote', 'origin', 'refs/tags/v0.9.19').split('\t')[0], next)
 })
