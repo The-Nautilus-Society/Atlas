@@ -6,6 +6,14 @@
     "email": "atlas@users.noreply.github.com"
   },
   "description": "Atlas: Open-source game and visual novel manager",
+  "homepage": "https://github.com/The-Nautilus-Society/Atlas",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/The-Nautilus-Society/Atlas.git"
+  },
+  "bugs": {
+    "url": "https://github.com/The-Nautilus-Society/Atlas/issues"
+  },
   "license": "SEE LICENSE IN LICENSE",
   "thirdPartyNotices": {
     "note": "Atlas bundles the third-party open-source components listed below. Each remains the property of its respective authors and is used under its stated license. Full license texts are distributed with each package under node_modules. Components with redistribution requirements (LGPL, unRAR, Font Awesome fonts/icons) are called out explicitly.",
@@ -100,7 +108,7 @@
     "lint": "eslint ."
   },
   "build": {
-    "appId": "com.towerwatchman.atlas",
+    "appId": "com.nautilussociety.atlas",
     "productName": "Atlas",
     "directories": {
       "output": "release"
@@ -113,6 +121,7 @@
       "vPrefixedTagName": true
     },
     "extraMetadata": {
+      "atlasAppId": "com.nautilussociety.atlas",
       "atlasRepo": {
         "owner": "The-Nautilus-Society",
         "repo": "Atlas"
@@ -146,6 +155,7 @@
       "icon": "src/assets/images/appicon.ico"
     },
     "nsis": {
+      "guid": "f959af4d-0d11-55fc-bf4d-c3e3a1b4f967",
       "allowToChangeInstallationDirectory": true,
       "oneClick": false,
       "perMachine": true,

@@ -37,6 +37,7 @@
   "name": "Atlas Browser Extension",
   "short_name": "Atlas",
   "author": "Atlas Developer",
+  "homepage_url": "https://github.com/The-Nautilus-Society/Atlas",
   "version": "1.2.1",
   "description": "Integration between visual novel forums and Atlas Desktop Game Manager",
   "browser_specific_settings": {

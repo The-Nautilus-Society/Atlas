@@ -65,6 +65,26 @@ eq(
   "extraMetadata.atlasRepo.repo must match build.publish.repo -- the app would otherwise check a different repo than releases are published to",
 );
 
+// Preserve the original NSIS registry identity independently of the new shell ID.
+// The namespace and UUID.v5 derivation are from app-builder-lib NsisTarget.js.
+const { UUID } = require("builder-util-runtime");
+const installerNamespace = UUID.parse("50e065bc-3134-11e6-9bab-38c9862bdaf3");
+const originalGuid = UUID.v5("com.towerwatchman.atlas", installerNamespace);
+eq(originalGuid, "f959af4d-0d11-55fc-bf4d-c3e3a1b4f967", "original Atlas NSIS GUID");
+eq(pkg.build.nsis.guid, originalGuid, "NSIS installation/uninstall registry identity must remain unchanged");
+eq(pkg.build.appId, "com.nautilussociety.atlas", "current Atlas shell identity");
+eq(pkg.build.extraMetadata?.atlasAppId, pkg.build.appId, "packaged shell identity must match installer AUMID");
+eq(pkg.name, "atlas", "package name is also the default user-data folder identity");
+eq(pkg.build.productName, "Atlas", "product and installation directory name must remain unchanged");
+eq(pkg.build.nsis.deleteAppDataOnUninstall, false, "do not delete app data during uninstall");
+
+// Public package listings must point at the same current repository.
+const repoUrl = `https://github.com/${publish.owner}/${publish.repo}`;
+eq(pkg.homepage, repoUrl, "package homepage must match the current repository");
+eq(pkg.repository?.type, "git", "package repository type is git");
+eq(pkg.repository?.url, `git+${repoUrl}.git`, "package repository URL must match the current repository");
+eq(pkg.bugs?.url, `${repoUrl}/issues`, "package issue URL must match the current repository");
+
 // No owner/repo literal may exist anywhere else. This catches a merge or a
 // find/replace that resurrects a previous owner in one place but not the
 // others; everything downstream (feed URL, About links, release URLs, outbound

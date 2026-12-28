@@ -57,6 +57,15 @@
 ; localised ("Benutzer", "Utilisateurs") so a name-based grant fails outside
 ; English Windows. (OI)(CI) makes the grant inherit to files and subfolders.
 !macro customInstall
+  ; Retained shortcuts may carry the previous AppUserModelID even when their
+  ; relative installation path is unchanged. Refresh only the existing
+  ; installer shortcut locations; don't recreate shortcuts the user removed.
+  ${If} ${FileExists} "$newStartMenuLink"
+    WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+  ${EndIf}
+  ${If} ${FileExists} "$newDesktopLink"
+    WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+  ${EndIf}
   CreateDirectory "$INSTDIR\data"
   CreateDirectory "$INSTDIR\launchers"
   nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR\data" /grant "*S-1-5-32-545:(OI)(CI)M" /T /C /Q'
