@@ -6,6 +6,35 @@ Stable release history. Nightly builds are tracked in
 0.9.14 is explained in [legacy-tag-history.md](./legacy-tag-history.md).
 
 
+## 0.9.19
+
+### Important Windows update information
+
+- Windows users updating from an older release should close Atlas and use the signed manual Windows ZIP for their existing installation (or run the new Setup manually for the same registered install). Do not use the legacy automatic installer update path. The signed, staged automatic updater remains disabled until native activation and rollback testing is complete (#561, #567).
+- Atlas preserves the existing installer registration, portable data directory, and browser add-on identity while moving the application identity and repository links to The Nautilus Society. Separately pinned taskbar shortcuts may need to be recreated (#570).
+- Windows release ZIPs now include a mandatory signed runtime inventory. Ready Windows and Linux packages are published independently, and a temporarily unavailable platform manifest falls back to the latest ready release for that platform (#507, #567).
+
+### Library and database safety
+
+- Settings > Database includes offline, verified 7z backups, configurable retention, and verified restore with a mandatory rollback archive. Restore preserves the current configuration and pauses imported unfinished downloads; game files, saves and artwork are not included (#319).
+- Preserve collection memberships when merging duplicate titles and leave the committed configuration unchanged if a settings save fails (#557, #558).
+- Retain a completed download's archive when removing its queue item unless deletion is explicitly requested; manual archive attachment now honors the selected row and preserves original files (#547, #548).
+- Count directory preparation toward the two-concurrent-download limit and report retryable setup failures (#551); protect against duplicate active links (#313).
+
+### Import, launch and navigation
+
+- Preserve local game versions when checking a Steam installation and keep each imported GOG version's own product ID for correct Galaxy handoff (#549, #552, #553).
+- Share trusted launch dispatch and destructive title confirmations to keep the detail and context menus consistent (#562, #563).
+- Restore Library, Browse and Wishlist filter state on view transitions, ignore stale search results, and apply Wishlist filters to linked Library versions (#151, #554, #555, #556).
+- Faster importer matching through batched progress, corrected version labels and layout improvements (#114, #230).
+
+### Artwork and interface
+
+- More reliable version-specific Steam previews, logos, posters and screenshot sources, including uncached seasons (#84, #206, #222, #223, #275, #307, #565).
+- Avoid duplicate downloaded previews and retain original animated GIFs (#229, #415).
+- Clean up navigation highlighting, filter overlays, stale controls, and remove unused interface code (#177, #228).
+- Additional fixes and issue references are listed in [Nightly release history](./NIGHTLY.CHANGELOG.md).
+
 ## 0.9.15
 
 - **fix**: The date range slider in Browse mode now filters results; the `custom` range was silently ignored. Date filters and sorts also pick up fallback options that match the catalog index fallback chains to keep ordering correct (#465).
