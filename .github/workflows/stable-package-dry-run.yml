@@ -1,0 +1,45 @@
+name: Native Stable package dry run
+on:
+  push:
+    branches: [dot/atlas-stable-package-gate]
+permissions:
+  contents: read
+jobs:
+  dry-run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools rpm
+          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2
+      - run: npx vite build
+      - run: npm run build:extension
+      - if: runner.os == 'Windows'
+        name: Build actual Stable Windows package without publishing
+        run: npx electron-builder --win --x64 -p never --config.publish.releaseType=draft --config.publish.channel=latest
+      - if: runner.os == 'Linux'
+        name: Build actual Stable Linux packages without publishing
+        run: npx electron-builder --linux --x64 -p never --config.publish.releaseType=draft --config.publish.channel=latest
+      - if: runner.os == 'Windows'
+        name: Build actual manual Windows ZIP
+        shell: pwsh
+        run: ./scripts/build-windows-update-zip.ps1
+      - name: Verify real package with disposable test key and in-memory publisher
+        run: node qa/stable-package-dry-run.cjs
+      - if: runner.os == 'Windows'
+        name: Verify each native ZIP entry against signed test inventory
+        shell: pwsh
+        run: ./scripts/verify-windows-update-zip.ps1 -ArchivePath release/Atlas-0.9.19-windows-x64.zip
