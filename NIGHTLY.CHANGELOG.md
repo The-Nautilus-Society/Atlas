@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Correct Atlas application and repository identity for The Nautilus Society while preserving the existing Windows installer registration, portable library storage and Firefox add-on identity. Existing taskbar pins may need to be recreated.
+
 - Publish each complete Nightly platform independently, uploading and verifying packages before exposing that platform's manifest. If the latest release is incomplete for this OS, look for the newest ready package on the chosen channel (#507).
 
 - Add Settings > Database backup controls for manual backup on next startup, backup history, configurable retention and verified database-only restore with a mandatory rollback backup (#319).
