@@ -35,7 +35,33 @@ async function launch(folder,version){
   for(const label of ['Get Started','No','Skip']){const b=main.getByRole('button',{name:label,exact:true});if(await b.isVisible().catch(()=>false))await b.click();await sleep(400)}
   await api('setNsfwEnabled',false)
 }
-async function close(){if(app){await app.close();app=null;main=null;await sleep(1000)}}
+async function close(){
+  if(!app)return
+  const active=app,page=main,child=active.process()
+  const alreadyExited=()=>child.exitCode!==null||child.signalCode!==null
+  const exited=alreadyExited()?Promise.resolve({code:child.exitCode,signal:child.signalCode}):new Promise(resolve=>child.once('exit',(code,signal)=>resolve({code,signal})))
+  console.log('Request normal client Quit, pid',child.pid)
+  // Use the same explicit IPC action as the actual application, not a
+  // Playwright close request that can hang on the older packaged Electron.
+  void page.evaluate(()=>window.electronAPI.quitApp()).catch(()=>{})
+  let result=await Promise.race([exited,sleep(45000).then(()=>null)])
+  if(!result){
+    console.log('Normal Quit did not exit within 45s; request Electron quit as fallback')
+    void active.evaluate(({app})=>app.quit()).catch(()=>{})
+    result=await Promise.race([exited,sleep(25000).then(()=>null)])
+  }
+  app=null;main=null
+  if(!result){
+    // Stop only the unique, disposable runner PID. Never migrate a fixture
+    // whose prior application did not actually exit cleanly.
+    child.kill()
+    throw Error('Previous Atlas process did not exit cleanly after Quit')
+  }
+  console.log('Atlas process exited',JSON.stringify(result))
+  assert.equal(result.code,0,'Atlas did not close successfully')
+  assert.equal(result.signal,null)
+  await sleep(1000)
+}
 async function shot(n){await main.screenshot({path:path.join(out,n+'.png'),timeout:20000})}
 async function check(name,fn){try{await fn();results.push({name,status:'PASS'});console.log('PASS',name)}catch(e){results.push({name,status:'FAIL',error:e.stack});console.error('FAIL',name,e.stack);if(main&&!main.isClosed())await shot('failure-'+results.length).catch(()=>{});throw e}finally{fs.writeFileSync(path.join(out,'results.json'),JSON.stringify(results,null,2))}}
 async function seed(folder,title){
@@ -47,6 +73,8 @@ async function seed(folder,title){
   assert((await api('saveSettings',{Library:{gameFolder:library}})).success)
   await main.reload();await eventually(async()=>await main.getByText(title,{exact:true}).count()>0,'old library row not visible')
   await shot(title.includes('Portable')?'02-old-portable':'01-old-registered')
+  console.log('Old Stable fixture seeded',title,id)
+  assert.equal((await api('getGame',id)).title,title)
   await close()
   const data=path.join(folder,'data')
   assert(fs.existsSync(path.join(data,'data.db')))
