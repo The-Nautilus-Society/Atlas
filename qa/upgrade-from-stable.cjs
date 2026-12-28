@@ -32,28 +32,69 @@ async function launch(folder,version){
   app=await electron.launch({executablePath:path.join(folder,'Atlas.exe'),args:['--no-sandbox','--disable-gpu'],cwd:folder,timeout:60000})
   main=await eventually(async()=>{for(const p of app.windows())if(await p.locator('[data-tour="Library"]').count().catch(()=>0))return p},'main window not rendered')
   assert.equal(await api('getVersion'),version)
+  const pid=app.process().pid
+  await app.evaluate(({app,BrowserWindow},filename)=>{
+    const fs=process.getBuiltinModule('fs')
+    const note=(event,extra={})=>{try{fs.appendFileSync(filename,JSON.stringify({time:new Date().toISOString(),pid:process.pid,event,...extra})+'\n')}catch{}}
+    const watch=win=>{
+      const id=win.id
+      note('window-observed',{id})
+      for(const event of ['close','closed'])win.on(event,()=>note('window-'+event,{id}))
+      win.webContents.on('will-prevent-unload',()=>note('will-prevent-unload',{id}))
+      win.webContents.on('destroyed',()=>note('contents-destroyed',{id}))
+    }
+    for(const win of BrowserWindow.getAllWindows())watch(win)
+    app.on('browser-window-created',(_event,win)=>watch(win))
+    for(const event of ['before-quit','will-quit','window-all-closed','quit'])app.on(event,()=>note(event))
+    note('trace-ready')
+  },path.join(out,'quit-'+pid+'.jsonl'))
   for(const label of ['Get Started','No','Skip']){const b=main.getByRole('button',{name:label,exact:true});if(await b.isVisible().catch(()=>false))await b.click();await sleep(400)}
   await api('setNsfwEnabled',false)
 }
+function nativeProcessSnapshot(pid){
+  // Independently observe the actual Windows image, not a Playwright target.
+  // No command lines or other user data: this runs only in the disposable VM.
+  const r=spawnSync('powershell.exe',['-NoProfile','-Command',
+    `Get-CimInstance Win32_Process -Filter "ProcessId = ${pid} OR ParentProcessId = ${pid}" | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath | ConvertTo-Json -Compress`],{encoding:'utf8',timeout:10000})
+  console.log('Native process snapshot',pid,r.status,r.error?.message||'',r.stdout?.trim()||'(none)',r.stderr?.trim()||'')
+}
+function waitBounded(promise,ms){
+  let timer
+  return Promise.race([promise,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),ms)})]).finally(()=>clearTimeout(timer))
+}
 async function close(){
   if(!app)return
-  const active=app,page=main,child=active.process()
+  const active=app,page=main,child=active.process(),pid=child.pid
+  assert(Number.isInteger(pid)&&pid>0)
   const alreadyExited=()=>child.exitCode!==null||child.signalCode!==null
   const exited=alreadyExited()?Promise.resolve({code:child.exitCode,signal:child.signalCode}):new Promise(resolve=>child.once('exit',(code,signal)=>resolve({code,signal})))
-  console.log('Request normal client Quit, pid',child.pid)
-  // Use the same explicit IPC action as the actual application, not a
-  // Playwright close request that can hang on the older packaged Electron.
-  void page.evaluate(()=>window.electronAPI.quitApp()).catch(()=>{})
-  let result=await Promise.race([exited,sleep(45000).then(()=>null)])
+  active.once('close',()=>console.log('Electron application target closed',pid))
+  page.once('close',()=>console.log('Renderer target closed',pid))
+  console.log('Request normal client Quit, pid',pid,'renderer closed?',page.isClosed())
+  // A rejected evaluate after a successful target shutdown is normal; log it
+  // rather than hiding whether the original request ever reached the app.
+  void page.evaluate(()=>window.electronAPI.quitApp()).then(
+    value=>console.log('Quit IPC returned',pid,JSON.stringify(value)),
+    error=>console.log('Quit IPC rejected',pid,error.message))
+  let result=await waitBounded(exited,45000)
   if(!result){
+    nativeProcessSnapshot(pid)
     console.log('Normal Quit did not exit within 45s; request Electron quit as fallback')
-    void active.evaluate(({app})=>app.quit()).catch(()=>{})
-    result=await Promise.race([exited,sleep(25000).then(()=>null)])
+    void active.evaluate(({app,BrowserWindow})=>{
+      const fs=process.getBuiltinModule('fs')
+      fs.appendFileSync(process.env.ATLAS_QA_OUTPUT+'/quit-'+process.pid+'.jsonl',
+        JSON.stringify({time:new Date().toISOString(),pid:process.pid,event:'fallback-app-quit',windows:BrowserWindow.getAllWindows().map(w=>({id:w.id,destroyed:w.isDestroyed(),visible:w.isVisible()}))})+'\n')
+      app.quit()
+    }).then(()=>console.log('Electron quit returned',pid),error=>console.log('Electron quit rejected',pid,error.message))
+    result=await waitBounded(exited,25000)
   }
   app=null;main=null
+  const trace=path.join(out,'quit-'+pid+'.jsonl')
+  if(fs.existsSync(trace))console.log('Quit lifecycle',pid,fs.readFileSync(trace,'utf8'))
   if(!result){
-    // Stop only the unique, disposable runner PID. Never migrate a fixture
-    // whose prior application did not actually exit cleanly.
+    nativeProcessSnapshot(pid)
+    // Stop only the unique disposable runner process; retain failure even if
+    // the harness can kill it. A clean normal exit is still a release gate.
     child.kill()
     throw Error('Previous Atlas process did not exit cleanly after Quit')
   }
@@ -148,4 +189,6 @@ async function verifyNew(info,label){
     await shot('05-consistent-merge-collections')
     await close()
   })
-} catch(e){console.error(e)}finally{await close().catch(()=>{});fs.writeFileSync(path.join(out,'results.json'),JSON.stringify(results,null,2));console.log(JSON.stringify(results,null,2));process.exitCode=results.some(r=>r.status==='FAIL')?1:0}})()
+} catch(e){console.error(e)}finally{await close().catch(()=>{});fs.writeFileSync(path.join(out,'results.json'),JSON.stringify(results,null,2));console.log(JSON.stringify(results,null,2));// A blocked Electron inspector can keep the driver alive even after the
+    // test process is killed. Persist all results before ending a failed run.
+    if(results.some(r=>r.status==='FAIL'))process.exit(1);process.exitCode=0}})()
