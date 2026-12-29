@@ -1011,14 +1011,23 @@ const SearchSidebar = ({
                       const installState = e.target.value;
                       updateFilters({
                         installState,
-                        includeUninstalled: ['all', 'uninstalled'].includes(installState),
+                        includeUninstalled: ['all', 'uninstalled', 'discovery'].includes(installState),
+                        ...(['uninstalled', 'discovery'].includes(installState) && { updateAvailable: false }),
                       });
                     }}
                   >
                     <option value="installed">Installed titles</option>
                     <option value="all">Installed and uninstalled</option>
                     <option value="uninstalled">Uninstalled only</option>
+                    {(isCatalogMode || selectedFilters.installState === 'discovery') && (
+                      <option value="discovery">Discovery (not in library or wishlist)</option>
+                    )}
                   </select>
+                  {isCatalogMode && (
+                    <p className="text-[11px] text-muted mt-1">
+                      Uninstalled includes owned or linked titles without an actual install. Discovery excludes titles already in your library or wishlist.
+                    </p>
+                  )}
                 </div>
               )}
               {!isWishlistMode && (
@@ -1048,17 +1057,21 @@ const SearchSidebar = ({
                   {clearError && <div className="text-xs text-danger mt-1">{clearError}</div>}
                 </div>
               )}
-              {!isCatalogMode && (
-                <label className="flex items-center space-x-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={selectedFilters.updateAvailable || false}
-                    onChange={() => updateFilters({ updateAvailable: !selectedFilters.updateAvailable, excludeUpdateAvailable: false })}
-                    className="accent-accent -webkit-app-region-no-drag"
-                  />
-                  <span>Show only games with updates available</span>
-                </label>
-              )}
+              <label className="flex items-center space-x-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={selectedFilters.updateAvailable || false}
+                  onChange={() => updateFilters({
+                    updateAvailable: !selectedFilters.updateAvailable,
+                    excludeUpdateAvailable: false,
+                    ...(isCatalogMode && !selectedFilters.updateAvailable && {
+                      installState: 'installed', includeUninstalled: false,
+                    }),
+                  })}
+                  className="accent-accent -webkit-app-region-no-drag"
+                />
+                <span>{isCatalogMode ? 'Installed titles with updates available' : 'Show only games with updates available'}</span>
+              </label>
               {!isCatalogMode && (
                 <label className="flex items-center space-x-2 text-sm">
                   <input

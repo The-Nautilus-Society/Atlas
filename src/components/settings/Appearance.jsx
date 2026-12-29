@@ -4,6 +4,7 @@ import { GRADIENT_ELIGIBLE_KEYS, resolveColorValue } from '../../theme/themes.js
 import { getBuiltInBannerLayoutOptions } from '../library/bannerLayout/defaultBannerLayouts.js'
 import { normalizeBannerLayoutId } from '../library/bannerLayout/bannerLayoutSchema.js'
 import BannerPresetGrid from './BannerPresetGrid.jsx'
+import { BANNER_VIEW_SCOPES } from '../../theme/bannerViewScopes.js'
 
 const SWATCH_KEYS = ['primary', 'tertiary', 'accent', 'text']
 
@@ -43,18 +44,28 @@ const Appearance = () => {
   const { theme, setTheme, availableThemes } = useTheme()
   const builtInBannerLayouts = getBuiltInBannerLayoutOptions()
   const [selectedBannerPreset, setSelectedBannerPreset] = useState('classic')
+  const [viewPresets, setViewPresets] = useState({})
+  const [hasCustomLayout, setHasCustomLayout] = useState(false)
   const [userPresets, setUserPresets] = useState([])
   const [statusText, setStatusText] = useState('')
 
   const loadBannerSummary = async () => {
     try {
-      const [selectedTemplate, presets] = await Promise.all([
+      const [selectedTemplate, presets, customLayout, ...overrides] = await Promise.all([
         window.electronAPI.getSelectedBannerTemplate(),
         window.electronAPI.getUserBannerLayouts?.(),
+        window.electronAPI.getCustomBannerLayout?.(),
+        ...BANNER_VIEW_SCOPES.map(scope => window.electronAPI.getSelectedBannerTemplate(scope)),
       ])
       const userBannerPresets = Array.isArray(presets) ? presets : []
       const selectedId = normalizeBannerLayoutId(selectedTemplate)
       const knownIds = new Set([...builtInBannerLayouts.map((layout) => layout.id), ...userBannerPresets.map((preset) => preset.id), 'custom'])
+      const validCustom = Array.isArray(customLayout?.fields)
+      setHasCustomLayout(validCustom)
+      setViewPresets(Object.fromEntries(BANNER_VIEW_SCOPES.map((scope, index) => {
+        const id = overrides[index] ? normalizeBannerLayoutId(overrides[index]) : ''
+        return [scope, knownIds.has(id) && (id !== 'custom' || validCustom) ? id : '']
+      })))
       setUserPresets(userBannerPresets)
       setSelectedBannerPreset(knownIds.has(selectedId) ? selectedId : 'classic')
     } catch (err) {
@@ -87,6 +98,18 @@ const Appearance = () => {
     } catch (err) {
       console.error('Failed to save selected banner preset:', err)
       setStatusText('Failed to apply banner preset')
+    }
+  }
+
+  const handleViewPreset = async (scope, id) => {
+    try {
+      const result = await window.electronAPI.setSelectedBannerTemplate(id || null, scope)
+      if (result?.success === false) throw new Error(result.error)
+      setViewPresets(prev => ({ ...prev, [scope]: id }))
+      setStatusText('Banner preset applied')
+    } catch (err) {
+      setStatusText('Failed to apply banner preset')
+      console.error(err)
     }
   }
 
@@ -130,7 +153,7 @@ const Appearance = () => {
 
       <section className="space-y-3">
         <div className="mb-2 flex items-center justify-between">
-          <label className="block mb-3 font-semibold">Banner preset</label>
+          <label className="block mb-3 font-semibold">Global banner preset</label>
           <div className="flex items-center gap-2">
             {statusText && <span className="text-xs opacity-70 mr-1">{statusText}</span>}
             <button
@@ -158,6 +181,27 @@ const Appearance = () => {
           selectedId={selectedBannerPreset}
           onSelect={handleSelectBannerPreset}
         />
+        <div className="border-t border-border pt-3 space-y-2">
+          <label className="font-semibold">Banner presets by view</label>
+          <p className="text-xs opacity-60">Each view can use its own preset or inherit the global banner preset.</p>
+          <div className="grid grid-cols-2 gap-3">
+            {BANNER_VIEW_SCOPES.map(scope => {
+              const label = scope[0].toUpperCase() + scope.slice(1)
+              return (
+                <label key={scope} className="flex flex-col gap-1 text-sm">
+                  <span>{label}</span>
+                  <select aria-label={label + ' banner preset'} className="bg-tertiary border border-border rounded p-2"
+                    value={viewPresets[scope] || ''} onChange={e => handleViewPreset(scope, e.target.value)}>
+                    <option value="">Inherit global preset</option>
+                    {builtInBannerLayouts.map(layout => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
+                    {userPresets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+                    {hasCustomLayout && <option value="custom">Custom layout</option>}
+                  </select>
+                </label>
+              )
+            })}
+          </div>
+        </div>
       </section>
       <div className="border-t border-text opacity-25 my-3"></div>
     </div>

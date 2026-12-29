@@ -116,7 +116,7 @@ const normalizeSavedFilterState = (filters = {}) => {
     : 'any'
   merged.dateFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(merged.dateFrom || '')) ? String(merged.dateFrom) : ''
   merged.dateTo = /^\d{4}-\d{2}-\d{2}$/.test(String(merged.dateTo || '')) ? String(merged.dateTo) : ''
-  merged.browseSource = ['all', 'f95', 'steam', 'atlas'].includes(merged.browseSource)
+  merged.browseSource = ['all', 'f95', 'lewdcorner', 'steam', 'atlas'].includes(merged.browseSource)
     ? merged.browseSource
     : 'all'
   merged.browseDateBasis = ['thread_updated', 'thread_publish_date'].includes(merged.browseDateBasis)
@@ -161,11 +161,11 @@ const normalizeSavedFilterState = (filters = {}) => {
   merged.minInstalledVersions = Number.isFinite(minInstalledVersions)
     ? Math.max(2, Math.min(99, minInstalledVersions))
     : 2
-  if (!['installed', 'uninstalled', 'all'].includes(merged.installState)) {
+  if (!['installed', 'uninstalled', 'all', 'discovery'].includes(merged.installState)) {
     merged.installState = merged.includeUninstalled ? 'all' : 'installed'
   }
   if (merged.installState === 'installed') merged.includeUninstalled = false
-  if (['all', 'uninstalled'].includes(merged.installState)) merged.includeUninstalled = true
+  if (['all', 'uninstalled', 'discovery'].includes(merged.installState)) merged.includeUninstalled = true
   return merged
 }
 

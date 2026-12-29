@@ -23,6 +23,8 @@ export function buildGameContextMenu({ game, collections = [], collectionIdsByRe
   if (!game) return []
   const recordId = game.record_id
   const isLocal = game.isCatalogEntry !== true && game.isMetadataOnly !== true && Boolean(recordId)
+  const acquired = isLocal || game.hasInstalledVersion === true ||
+    [game.localRecordId, game.local_record_id, game.installedRecordId].some((id) => Number(id) > 0)
 
   // Newest first. Uses the same comparator as the detail page's version list, so
   // the two orders cannot disagree — a menu ordered differently from the page it
@@ -151,8 +153,14 @@ export function buildGameContextMenu({ game, collections = [], collectionIdsByRe
   // offered: addWishlistEntry refuses a record that exists in the library
   // (it returns { success: false, inLibrary: true }), so the menu would present
   // an action that cannot succeed.
+  const canDownload = Boolean(game.f95_id || game.f95Id ||
+    (!game.lcWithheld && (game.lc_id || game.lcId || game.lewdCornerId)))
+  if (!isLocal && canDownload) {
+    items.push({ label: 'Download Version…', icon: 'fa-download', data: { action: 'downloadVersionRequested', game } })
+  }
+
   const isWishlisted = game.isWishlisted === true
-  if (!isLocal || isWishlisted) {
+  if (!acquired || isWishlisted) {
     items.push({
       label: isWishlisted ? 'Remove from Wishlist' : 'Add to Wishlist',
       icon: 'fa-bookmark',
@@ -166,8 +174,8 @@ export function buildGameContextMenu({ game, collections = [], collectionIdsByRe
     })
   }
 
-  // Not offered on local rows, nor on Browse rows for a title that is installed
-  // (hasInstalledVersion): the exclusion never hides an installed title, so the
+  // Not offered on local rows or acquired Browse rows, even when uninstalled:
+  // the exclusion never hides an acquired title, so the
   // entry would appear to do nothing. Wishlist-view rows do get it
   // -- they are the same catalog titles, and blacklisting one also takes it off
   // the wishlist (electron/db/blacklist.js), so the click has a visible effect.
@@ -175,7 +183,7 @@ export function buildGameContextMenu({ game, collections = [], collectionIdsByRe
   // The payload reuses the wishlist field contract so identity resolves the
   // same way on both lists, plus the gog id the wishlist has no use for but the
   // SQL exclusion needs to match a GOG-only tile. `action` again goes last.
-  if (!isLocal && game.hasInstalledVersion !== true) {
+  if (!acquired) {
     items.push({
       label: 'Blacklist',
       icon: 'fa-ban',
@@ -185,6 +193,15 @@ export function buildGameContextMenu({ game, collections = [], collectionIdsByRe
         ...(game.gog_id !== undefined ? { gog_id: game.gog_id } : {}),
         action: 'blacklistGame',
       },
+    })
+  }
+
+  const creator = typeof game.creator === 'string' ? game.creator.trim() : ''
+  if (game.isCatalogEntry === true && !isLocal && creator && creator.toLowerCase() !== 'unknown') {
+    items.push({
+      label: 'Hide creator from Browse',
+      icon: 'fa-ban',
+      data: { action: 'blacklistGame', kind: 'creator', creator },
     })
   }
 

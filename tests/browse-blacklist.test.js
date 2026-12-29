@@ -161,3 +161,78 @@ describe('Browse hides blacklisted titles on both query paths', () => {
     expect(result.total).toBe(3)
   })
 })
+
+describe('creator blacklist is reversible Browse-only exact grouping', () => {
+  const browse = (offset = 0, countOnly = false) => getCatalogGames(os.tmpdir(), false, {
+    offset, limit: 50, includeTotal: true, countOnly, filters: { browseSort: 'titleAsc' }, search: {},
+  })
+  beforeAll(async () => {
+    await openDatabase(freshDataDir())
+    for (let id = 6101; id <= 6160; id++) {
+      await run('INSERT INTO atlas_data (atlas_id, title, creator) VALUES (?, ?, ?)',
+        [id, 'Visible ' + id, 'Another creator'])
+    }
+    for (const [id, name] of [[6191, 'Dev'], [6192, '\u00a0DEV\t'], [6193, 'Dev Team'], [6194, 'dev'], [6195, 'DEV']]) {
+      await run('INSERT INTO atlas_data (atlas_id, title, creator) VALUES (?, ?, ?)', [id, 'Creator ' + id, name])
+    }
+    // An acquired title survives a creator hide; a separately blacklisted
+    // title stays hidden even when its creator is unhidden.
+    await run("INSERT INTO games (record_id, title, creator) VALUES (9194, 'Acquired', 'dev')")
+    await run('INSERT INTO atlas_mappings (record_id, atlas_id) VALUES (9194, 6194)')
+    await addBlacklistEntry({ atlas_id: 6195, title: 'Individually hidden' })
+    await run("INSERT INTO f95_zone_data (f95_id, atlas_id, tags) VALUES (8811, 6101, 'filtered-tag')")
+    await addWishlistEntry({ atlas_id: 6191, title: 'Wishlisted game', creator: 'Dev' })
+    await addBlacklistEntry({ kind: 'creator', creator: ' Dev ' })
+    await addBlacklistEntry({ kind: 'creator', creator: 'dEV' })
+  })
+
+  async function verifyHidden() {
+    const entries = (await getBlacklistEntries()).filter((entry) => entry.source === 'creator')
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ identity_key: 'creator:dev', title: 'Dev', atlas_id: null, f95_id: null })
+    expect(await isWishlistEntry({ atlas_id: 6191 })).toBe(true)
+    const first = await browse()
+    const second = await browse(50)
+    const ids = [...first.games, ...second.games].map((row) => Number(row.atlas_id))
+    expect(ids).toHaveLength(62)
+    expect(new Set(ids).size).toBe(62)
+    expect(ids).toContain(6193) // not a substring match
+    expect(ids).toContain(6194) // already acquired
+    expect(ids).not.toContain(6191)
+    expect(ids).not.toContain(6192)
+    expect(ids).not.toContain(6195)
+    expect(first.total).toBe(62)
+    expect(second.total).toBe(62)
+    expect((await browse(0, true)).total).toBe(62)
+    const combined = await getCatalogGames(os.tmpdir(), false, {
+      offset: 0, limit: 50, includeTotal: true, countOnly: true,
+      filters: { excludedTags: ['filtered-tag'] }, search: {},
+    })
+    expect(combined.total).toBe(61)
+  }
+
+  test('union path', async () => {
+    expect((await getCatalogIndexStatus()).ready).toBe(false)
+    await verifyHidden()
+  })
+
+  test('index path', async () => {
+    await rebuildCatalogIndex()
+    expect((await getCatalogIndexStatus()).ready).toBe(true)
+    await verifyHidden()
+  })
+
+  test('removing a creator leaves individual blacklist entries and wishlist intact', async () => {
+    const creator = (await getBlacklistEntries()).find((entry) => entry.source === 'creator')
+    await removeBlacklistEntry(creator)
+    const first = await browse()
+    const second = await browse(50)
+    const ids = [...first.games, ...second.games].map((row) => Number(row.atlas_id))
+    expect(ids).toContain(6191)
+    expect(ids).toContain(6192)
+    expect(ids).not.toContain(6195)
+    expect(first.total).toBe(64)
+    expect(await isWishlistEntry({ atlas_id: 6191 })).toBe(true)
+    await expect(addBlacklistEntry({ kind: 'creator', creator: 'Unknown' })).rejects.toThrow('known creator')
+  })
+})

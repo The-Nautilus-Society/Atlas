@@ -50,6 +50,7 @@ const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { buildTagsFilterValue, normalizeTagText, normalizeTagList } = require('./tagTokens')
 const { escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
+const { catalogScopePredicate, needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope } = require('./catalogLibraryScope')
 
 // A search payload may carry `fields` (current) or `type` (legacy). Neither
 // present means the caller wants the default set.
@@ -1134,7 +1135,7 @@ module.exports = {
 // projected into the index because they change on user action rather than on
 // catalog sync; they join in from games / game_personal_ratings /
 // wishlist_entries on local_record_id, which is indexed.
-const buildIndexWhere = (search = {}, filters = {}) => {
+const buildIndexWhere = (search = {}, filters = {}, scope = null) => {
   const parts = []
 
   // ── LewdCorner free-tier gate ─────────────────────────────────────────────
@@ -1258,13 +1259,16 @@ const buildIndexWhere = (search = {}, filters = {}) => {
     // "Steam" means any tile that HAS a Steam link, not only tiles whose
     // computed source is steam — has_steam_link captures both.
     parts.push(`(ci.source = 'steam' OR ci.has_steam_link = 1 OR ci.steam_id IS NOT NULL)`)
-  } else if (browseSource === 'lewdcorner' && !hasGamesPlusAccess()) {
-    // A Steam/GOG title with a Games+ LC thread is listed without access (gate
-    // above) and its source is still 'lewdcorner'. Under this filter only Free
-    // threads count. Read live through lct, so no index rebuild is needed.
-    parts.push(`ci.source = ? AND lct.tier = 'Free'`)
-    params.push(browseSource)
-  } else if (['f95', 'lewdcorner', 'atlas', 'gog'].includes(browseSource)) {
+  } else if (browseSource === 'f95') {
+    parts.push('ci.f95_id IS NOT NULL')
+  } else if (browseSource === 'lewdcorner') {
+    // Real LC listing, even when another source supplies the tile. Only show
+    // its membership here if the user can access that thread.
+    parts.push('ci.lc_id IS NOT NULL')
+    if (!hasGamesPlusAccess()) parts.push("lct.tier = 'Free'")
+  } else if (browseSource === 'atlas') {
+    parts.push('ci.atlas_id IS NOT NULL')
+  } else if (browseSource === 'gog') {
     parts.push('ci.source = ?')
     params.push(browseSource)
   }
@@ -1317,9 +1321,11 @@ const buildIndexWhere = (search = {}, filters = {}) => {
   addTags(normalizedIncludes, { logic: filters.tagLogic === 'OR' ? 'OR' : 'AND' })
   addTags(normalizedExcludes, { exclude: true })
 
-  if (filters.installState === 'installed') parts.push('ci.is_installed = 1')
-  else if (filters.installState === 'uninstalled') parts.push('ci.is_installed = 0')
-  if (filters.updateAvailable === true) parts.push('ci.is_installed = 1')
+  const scopeFilter = catalogScopePredicate('ci.catalog_key', filters, scope)
+  if (scopeFilter) {
+    parts.push(scopeFilter.sql)
+    params.push(...scopeFilter.params)
+  }
   if (filters.favoritesOnly === true) parts.push('COALESCE(lg.is_favorite, 0) = 1')
 
   // Effective playstate: an explicit per-title override wins, otherwise it is
@@ -1358,7 +1364,11 @@ const buildIndexWhere = (search = {}, filters = {}) => {
   // Unconditional, not a filter flag: a blacklisted title stays hidden no matter
   // which filters or saved filter is active. Mirrored in versions.js from the
   // same builder.
-  parts.push(buildBlacklistExclusionSql('ci', 'ci.is_installed = 1'))
+  // Blacklist exemption is about acquisition, not whether a path exists.
+  parts.push(buildBlacklistExclusionSql('ci', scope
+    ? 'ci.catalog_key IN (SELECT value FROM json_each(?))'
+    : 'ci.is_installed = 1'))
+  if (scope) params.push(JSON.stringify([...scope.recordsByKey.keys()]))
 
   // Generated from ratingCategories.js. This was a second hand-written copy of
   // the same average, and it drifted from the one in versions.js: both still
@@ -1478,9 +1488,19 @@ const CATALOG_INDEX_JOINS = `
 
 const queryCatalogIndex = async ({
   search = {}, filters = {}, offset = 0, limit = 250,
-  includeTotal = false, countOnly = false,
+  includeTotal = false, countOnly = false, scope = undefined,
 } = {}) => {
-  const { where, params } = buildIndexWhere(search, filters)
+  if (scope === undefined) {
+    if (needsCatalogScope(filters)) {
+      scope = await readCatalogLibraryScope(getDb(), {
+        validate: filters.installState !== 'discovery',
+        excludeWishlist: filters.installState === 'discovery',
+      })
+    } else if (await hasCatalogBlacklist(getDb())) {
+      scope = await readCatalogLibraryScope(getDb(), { validate: false, indexedAliases: true })
+    }
+  }
+  const { where, params } = buildIndexWhere(search, filters, scope)
   let total = null
   if (includeTotal || countOnly) {
     const row = await dbGet(
