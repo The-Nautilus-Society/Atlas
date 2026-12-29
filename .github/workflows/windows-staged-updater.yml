@@ -60,6 +60,16 @@ jobs:
             Remove-Item Env:ATLAS_WINDOWS_SIGNING_PRIVATE_KEY
             if ($LASTEXITCODE -ne 0) { throw 'Fixture signing failed' }
           }
+          # Deliberately sign a fixture tag that does not match the executable
+          # version. The real cold probe must reject and restore the previous
+          # runtime before the actual library is opened. Test key only.
+          $bad = Join-Path $root '0.9.21'
+          New-Item -ItemType Directory -Path $bad | Out-Null
+          Copy-Item -LiteralPath (Join-Path $root '0.9.20/Atlas-0.9.20-windows-x64.zip') -Destination (Join-Path $bad 'Atlas-0.9.21-windows-x64.zip')
+          $env:ATLAS_WINDOWS_SIGNING_PRIVATE_KEY = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'atlas-fixture-private.pem') -Raw
+          node scripts/sign-windows-update.js (Join-Path $root '0.9.20/win-unpacked') (Join-Path $bad 'Atlas-0.9.21-windows-x64.zip') '0.9.21' stable
+          Remove-Item Env:ATLAS_WINDOWS_SIGNING_PRIVATE_KEY
+          if ($LASTEXITCODE -ne 0) { throw 'Bad-version fixture signing failed' }
       - name: Real cold upgrade and isolated restart on Windows
         shell: pwsh
         run: node scripts/check-windows-staged-package.js (Join-Path $env:RUNNER_TEMP 'atlas-staged-fixtures')

@@ -68,6 +68,46 @@ async function fetchManifest(fetch, repo, version, key, signal) {
   return { manifest, entries, archive, base }
 }
 
+// A user can skip hundreds of releases even if the old release is pruned.
+// Keep the signed inventory associated with the installed version, not an
+// unsigned checksum or a public key received from the release itself.
+function manifestCacheFile(cacheDir, version, suffix) {
+  const resolved = fs.realpathSync.native(cacheDir)
+  if (fs.lstatSync(cacheDir).isSymbolicLink() || !fs.lstatSync(resolved).isDirectory() || !VERSION.test(version)) throw Error('Invalid update manifest cache')
+  return path.join(resolved, `.atlas-runtime-${version}.${suffix}`)
+}
+
+function cachedManifest(cacheDir, version, key) {
+  if (!cacheDir) return null
+  try {
+    const read = (suffix, limit) => {
+      const file = manifestCacheFile(cacheDir, version, suffix), stat = fs.lstatSync(file)
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > limit) throw Error('Invalid cached update manifest')
+      return fs.readFileSync(file)
+    }
+    const manifest = { bytes: read('json', MAX_MANIFEST), signature: read('sig', 64) }
+    signedManifest(manifest, key, version, releaseChannel(version))
+    return manifest
+  } catch { return null }
+}
+
+function persistManifest(cacheDir, version, manifest) {
+  if (!cacheDir) return
+  for (const [suffix, bytes] of [['json', manifest.bytes], ['sig', manifest.signature]]) {
+    const file = manifestCacheFile(cacheDir, version, suffix)
+    // An existing file is never overwritten by a download. Invalid cache
+    // entries are ignored and the exact signed GitHub release is re-fetched.
+    try { fs.writeFileSync(file, bytes, { flag: 'wx', flush: true }) } catch (error) { if (error.code !== 'EEXIST') throw error }
+  }
+}
+
+async function rememberInstalledManifest({ cacheDir, currentVersion, publicKey, repoUrl, fetch = globalThis.fetch, signal }) {
+  if (cachedManifest(cacheDir, currentVersion, publicKey)) return
+  if (!VERSION.test(currentVersion) || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoUrl)) throw Error('Invalid installed release metadata')
+  const current = await fetchManifest(fetch, repoUrl, currentVersion, publicKey, signal)
+  persistManifest(cacheDir, currentVersion, current.manifest)
+}
+
 // Never call the ZIP library's extractor. Only manually create regular files
 // from the authenticated inventory, with a streaming length/hash bound.
 async function extractVerifiedZip(archivePath, destination, entries, signal) {
@@ -121,16 +161,18 @@ async function extractVerifiedZip(archivePath, destination, entries, signal) {
 // inventory and refuses untracked collisions. Keep the signed metadata with
 // the staged payload for the future cold activation helper.
 async function stageWindowsRelease({ installExe, currentVersion, nextVersion, nextChannel, baseline,
-  publicKey, repoUrl, fetch = globalThis.fetch, scratchDir = os.tmpdir(), signal, onProgress, requireActivationProtocol = false }) {
+  publicKey, repoUrl, fetch = globalThis.fetch, scratchDir = os.tmpdir(), signal, onProgress, requireActivationProtocol = false, cacheDir }) {
   if (!VERSION.test(currentVersion) || !VERSION.test(nextVersion) || !semver.valid(baseline) ||
-      releaseChannel(nextVersion) !== nextChannel || !semver.gt(nextVersion, baseline) || currentVersion === nextVersion ||
+      releaseChannel(nextVersion) !== nextChannel || !semver.gte(nextVersion, baseline) || currentVersion === nextVersion ||
+      (releaseChannel(currentVersion) === nextChannel && !semver.gt(nextVersion, baseline)) ||
       (releaseChannel(currentVersion) === nextChannel && !semver.gt(nextVersion, currentVersion))) throw Error('Selected update must be newer than its channel baseline')
   if (!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoUrl)) throw Error('Update repository is not configured')
   const work = await fsp.mkdtemp(path.join(await fsp.realpath(scratchDir), 'atlas-download-'))
   let workspace
   try {
     onProgress?.({ phase: 'metadata' })
-    const current = await fetchManifest(fetch, repoUrl, currentVersion, publicKey, signal)
+    const cached = cachedManifest(cacheDir, currentVersion, publicKey)
+    const current = cached ? { manifest: cached } : await fetchManifest(fetch, repoUrl, currentVersion, publicKey, signal)
     const next = await fetchManifest(fetch, repoUrl, nextVersion, publicKey, signal)
     if (requireActivationProtocol && JSON.parse(next.manifest.bytes).activationProtocol !== 1) {
       throw Object.assign(Error('This release requires a one-time manual update bridge'), { code: 'UPDATE_WINDOWS_BRIDGE_REQUIRED' })
@@ -157,6 +199,8 @@ async function stageWindowsRelease({ installExe, currentVersion, nextVersion, ne
       fs.writeFileSync(path.join(workspace, name + '.json'), manifest.bytes, { flag: 'wx', flush: true })
       fs.writeFileSync(path.join(workspace, name + '.sig'), manifest.signature, { flag: 'wx', flush: true })
     }
+    persistManifest(cacheDir, currentVersion, current.manifest)
+    persistManifest(cacheDir, nextVersion, next.manifest)
     return { workspace, version: nextVersion, channel: nextChannel }
   } catch (error) {
     // Only the freshly prepared workspace, never a previous rollback directory.
@@ -165,4 +209,4 @@ async function stageWindowsRelease({ installExe, currentVersion, nextVersion, ne
   } finally { await fsp.rm(work, { recursive: true, force: true }) }
 }
 
-module.exports = { stageWindowsRelease }
+module.exports = { stageWindowsRelease, rememberInstalledManifest }

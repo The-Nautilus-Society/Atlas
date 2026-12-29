@@ -1,9 +1,11 @@
 # Windows staged update foundation (#561, #567)
 
-**Not an operational native updater yet.** Existing in-app NSIS updates are
-temporarily refused on Windows, including updates automatically installed
-at quit. Linux retains its existing updater. Checking for a new Windows
-release still works and explains the block.
+**Signed staged updates for writable Windows installations.** The legacy NSIS
+in-app update path remains refused, including auto-install-on-quit. Older
+clients need the one-time ZIP bridge in the README. A protected installation
+must migrate to a writable user-owned folder or continue manual updates.
+Linux retains its existing updater. Publication of the enabled candidate is
+conditional on the packaged native Windows gate.
 
 The existing NSIS `/D=` switch is **not** an isolation guarantee. Electron
 Builder resolves the previous uninstaller separately through HKLM/HKCU and
@@ -67,43 +69,24 @@ The caller must persist both signed manifests, exact installation identity
 and expected release metadata independently for restart recovery; these
 must not be trusted from a mutable renderer or workspace journal.
 
-## Remaining release gates (do not enable live activation before these)
+## Safety scope and remaining work
 
-- Nightly already pins the Atlas release public key and publishes signed manifests
-  and a verified Windows unpacked-runtime archive. Provision the separately
-  protected Stable signing environment before an approved Stable release, and
-  retain the signed manifest for each release used by the native updater. Do not rely on a
-  mutable manifest/hash served alongside an unsigned archive. Explicitly
-  preserve the existing stable/nightly installed-baseline policy even when
-  changing channels. Current older Windows clients need a manual safe bridge.
-- Verify the archive itself before extraction, with safe entry listing and
-  traversal/link/reparse-point, case collision, and extraction resource limits.
-  The transaction engine checks already-extracted files; it is **not** a safe
-  archive extractor or download routine.
-- Implement a separately trusted native/helper restart and resumable activation
-  protocol, bind it to the current install and revalidate Windows filesystem
-  identities/reparse points at operation time. The Node fixture checks do not
-  prove resistance to arbitrary same-user concurrent rename/link attacks or
-  power loss. Acquire a true exclusive maintenance/activation lock, stop work
-  admission, drain import/download/DB writers, and checkpoint/close DB handles
-  before calling the verified local backup engine (#319). If a protected
-  Program Files installation is not writable, use a separately trusted and
-  narrowly scoped elevated helper or fail safely; never run games elevated.
-- Stage without disrupting active work; show real verification/backup progress,
-  error/cancel state, and explicit restart. Confirm the new runtime and restore
-  a compatible database backup if rollback after DB migration is necessary.
-  A started/completed file is not a health acknowledgment; old runtime and
-  backup remain until successful launch/health check. Retry/cleanup after
-  interruption must not loop or remove unrelated files.
-- Native disposable Windows VM tests: legacy `--updated` installer refuses before
-  modifying registered A/B, no downloads or auto-install-on-quit escape,
-  correct normal same-path and portable activation, two separate installations,
-  moved path, explicit permissions, native reparse points, locked files,
-  disk-full, canceled/failed update and power-interruption/recovery. Compare
-  the untouched installation's files, launcher and registrations.
-- Preserve Linux package updates and test signed release metadata/download
-  channel selection on both platforms. This documentation alone is not an
-  instruction to release the incomplete updater.
+- Signed downloads verify the exact archive before bounded extraction, and
+  verify the complete runtime inventory, version, channel and installation.
+  Activation closes the running app, verifies a private cold library backup,
+  and uses a separate copy of the authenticated local runtime as the helper.
+- The packaged Windows gate tests both channels, separate installations,
+  actual restart/health acknowledgment, bad-version rollback and interrupted
+  rename recovery. It does not prove resilience to arbitrary concurrent
+  same-user filesystem attacks, every disk-full condition or sudden power loss.
+- Protected directories are explicitly excluded from automatic activation
+  until a separately trusted, narrowly scoped privileged helper is available.
+  Never run the whole application elevated or broaden directory ACLs.
+- A failed cold probe restores the previous signed runtime before normal
+  database startup. If normal startup fails after data migration, retry the
+  new runtime or restore the verified backup manually; do not blindly revert
+  runtime against changed data. Only older successfully acknowledged
+  workspaces may be pruned; leave interrupted/unknown workspaces intact.
 
 ## Atlas-only Windows release signing
 
@@ -163,18 +146,15 @@ Linux packages are unchanged. Existing published releases are immutable;
 enable signing for a new release, not a rerun that would replace old assets.
 
 No key is supplied by the same release that it authenticates. The source
-tree pins the separately provisioned public key; no private key is shipped. Even after
-provisioning, live activation remains disabled until the native helper,
-safe bounded extraction, rollback/health checks, and disposable Windows VM
-regressions listed above are completed. Schema 1 remains supported by the
+tree pins the separately provisioned public key; no private key is shipped. Production activation requires the packaged native gate to pass. Schema 1 remains supported by the
 local transaction fixtures, but is explicitly rejected for archive
 authentication. Native signing/ZIP verification and CI must be validated
 on a real Windows runner before relying on the new signed assets.
 
 ## Candidate implementation and package gate (#567)
 
-The candidate is intentionally not enabled for users until the native Windows
-package gate passes. Signed ZIP downloads use the exact current and selected
+The writable-installation candidate is enabled in source and must pass the native
+Windows package gate before publication. Signed ZIP downloads use the exact current and selected
 release, with an independent channel baseline; the archive and every extracted
 file are authenticated before staging. Activation uses an independent copy of
 the verified old runtime in Electron Node mode after a cold database backup;
@@ -185,7 +165,8 @@ starting database migrations. Old files and the verified database backup are
 retained. A protected installation still fails safely rather than elevating
 whole Atlas or changing its ACLs.
 
-The disposable Windows package workflow covers four channel paths and checks
-both installations. The separate remaining gates are native interruption and
-recovery, actual successful normal launch, protected-directory handling, and
-safe retention/cleanup. Do not claim these are proven by the local unit suite.
+The disposable Windows package workflow covers four channel paths, both
+installations, normal library startup, failed-probe rollback and interrupted
+rename recovery. Local tests additionally cover authenticated manifest caching,
+transition policy and conservative cleanup. Actual protected-directory
+activation remains deferred.

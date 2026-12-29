@@ -44,6 +44,18 @@
     "Keys starting with an underscore are ignored by the loader."
   ],
 
+  "0.9.20": {
+    "title": "Atlas — Signed Windows Updates",
+    "date": "2026-12-29",
+    "highlights": [
+      "Signed, isolated automatic updates for writable installations.",
+      "Switch between Stable and Nightly without running Setup.",
+      "Verified library backup and restart safeguards."
+    ],
+    "notes": "Older Windows releases need one final signed ZIP upgrade. Protected Program Files installations must migrate to a writable user-owned folder or keep updating manually. See the README for the one-time migration.",
+    "critical": true
+  },
+
   "0.0.1": {
     "title": "Atlas — Repo Change",
     "date": "2026-01-01",

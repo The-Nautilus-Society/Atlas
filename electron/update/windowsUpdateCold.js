@@ -6,8 +6,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
 const { createLibraryBackup } = require('../backup/libraryBackup')
-const { NAME, readRequest, clearRequest, readControl } = require('./windowsUpdateRequest')
-const { prepareHelper } = require('./windowsUpdateHelper')
+const { NAME, readRequest, clearRequest, readControl, acknowledgeHealthy } = require('./windowsUpdateRequest')
+const { prepareHelper, prepareRecovery } = require('./windowsUpdateHelper')
 const loadPin = () => fs.readFileSync(path.join(__dirname, '..', '..', 'build', 'atlas-windows-update-public.pem'))
 const pending = install => { try { fs.lstatSync(path.join(install, NAME)); return true } catch (error) { if (error.code === 'ENOENT') return false; throw error } }
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -49,7 +49,15 @@ async function runColdWindowsUpdate({ app, dialog, dataDir, hasSingleInstanceLoc
   try {
     if (!app.isPackaged || !hasSingleInstanceLock || !app.hasSingleInstanceLock()) throw Error('Update requires exclusive packaged Atlas startup')
     resolved = readRequest(install, loadPin())
-    if (!resolved || resolved.state.phase !== 'staged') throw Error('An Atlas update is already in progress or was interrupted. Close other copies and retain the update workspace.')
+    if (!resolved) throw Error('No verified pending Atlas update')
+    if (resolved.state.phase !== 'staged') {
+      // If the previous helper is alive, this refuses without any mutation.
+      // If it died before commit, the copied helper rolls back only signed files.
+      const helper = prepareRecovery(resolved)
+      await withBootProgress('Recovering interrupted Atlas update', report => { report('Rechecking signed rollback files…'); return spawnHelper(helper, resolved.workspace) })
+      app.exit(0)
+      return
+    }
     if (backupPending || restorePending) throw Error('Finish existing database maintenance before applying an update')
     if (app.getVersion() !== resolved.state.currentVersion || path.resolve(dataDir) !== path.join(install, 'data')) throw Error('Atlas installation changed before update')
     const assertExclusive = () => hasSingleInstanceLock && app.hasSingleInstanceLock()
@@ -77,4 +85,20 @@ async function runColdWindowsUpdate({ app, dialog, dataDir, hasSingleInstanceLoc
   }
 }
 
-module.exports = { pending, loadPin, runColdWindowsUpdate }
+// Only a signed target whose isolated probe succeeded can proceed into the
+// real library. An ordinary restart after failed startup asks before retrying.
+async function finishingWindowsUpdate({ app, dialog }) {
+  const install = path.dirname(process.execPath)
+  const resolved = readRequest(install, loadPin())
+  if (!resolved || resolved.state.phase !== 'launching') return null
+  if (app.getVersion() !== resolved.state.nextVersion || readControl(path.join(resolved.workspace, 'probe.ok'), 256).toString() !== app.getVersion()) throw Error('Updated runtime has not passed its cold probe')
+  if (!process.argv.includes('--atlas-update-finish')) {
+    const answer = await dialog.showMessageBox({ type: 'warning', title: 'Atlas update startup', message: 'The previous update did not confirm a healthy library startup.', detail: 'The signed runtime and original database backup are retained. Retry the new version, or exit without changing anything.', buttons: ['Retry updated Atlas', 'Exit'], defaultId: 1, cancelId: 1, noLink: true })
+    if (answer.response !== 0) { app.exit(0); return false }
+  }
+  return resolved
+}
+
+function finishWindowsUpdate(resolved) { acknowledgeHealthy(resolved, loadPin()) }
+
+module.exports = { pending, loadPin, runColdWindowsUpdate, finishingWindowsUpdate, finishWindowsUpdate }

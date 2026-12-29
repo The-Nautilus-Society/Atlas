@@ -68,3 +68,16 @@ test('rejects invalid signature before downloading the archive; tampered archive
   await expect(stageWindowsRelease({ ...f.options, baseline: f.version })).rejects.toThrow(/newer/i)
   expect(fs.readdirSync(f.install).some(n => n.startsWith('.atlas-update-'))).toBe(false)
 }))
+
+// A manual bridge can remain installed for hundreds of nightly releases. Once
+// its signed inventory is cached, deleting the old release cannot prevent a
+// direct update to a later signed version.
+test('uses the verified installed manifest when the original release disappeared', async () => fixture(async f => {
+  const options = { ...f.options, cacheDir: path.join(f.install, 'data') }
+  await stageWindowsRelease(options)
+  for (const key of [...f.assets.keys()]) if (key.includes(f.options.currentVersion)) f.assets.delete(key)
+  f.fetched.length = 0
+  const result = await stageWindowsRelease(options)
+  expect(result.version).toBe(f.version)
+  expect(f.fetched.some(url => url.includes(f.options.currentVersion))).toBe(false)
+}))

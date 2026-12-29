@@ -10,8 +10,10 @@ const { spawn, execFileSync } = require('node:child_process')
 const { Readable } = require('node:stream')
 const sqlite3 = require('sqlite3')
 const { stageWindowsRelease } = require('../electron/update/windowsUpdateDownload')
-const { scheduleRequest, digest } = require('../electron/update/windowsUpdateRequest')
+const { scheduleRequest, digest, transition } = require('../electron/update/windowsUpdateRequest')
 const { signedManifest } = require('../electron/update/stagedWindowsUpdate')
+const { createLibraryBackup } = require('../electron/backup/libraryBackup')
+const { prepareHelper } = require('../electron/update/windowsUpdateHelper')
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const channel = version => version.includes('-nightly.') ? 'nightly' : 'stable'
 
@@ -53,9 +55,10 @@ async function main() {
   const pin = fs.readFileSync(path.join(__dirname, '..', 'build', 'atlas-windows-update-public.pem'))
   const pairs = [
     ['0.9.19', '0.9.20', '0.9.19'], ['0.9.19-nightly.1', '0.9.20-nightly.900', '0.9.19-nightly.1'],
-    ['0.9.19', '0.9.20-nightly.900', '0.9.19-nightly.1'], ['0.9.20-nightly.900', '0.9.19', '0.9.18'],
+    ['0.9.19', '0.9.20-nightly.900', '0.9.20-nightly.900'], ['0.9.20-nightly.900', '0.9.19', '0.9.19'],
+    ['0.9.19', '0.9.21', '0.9.19', false],
   ]
-  for (const [old, next, baseline] of pairs) {
+  for (const [old, next, baseline, shouldSucceed = true] of pairs) {
     const testRoot = fs.mkdtempSync(path.join(root, 'test-'))
     const a = path.join(testRoot, 'Atlas A'), b = path.join(testRoot, 'Atlas B'), exe = path.join(a, 'Atlas.exe')
     const initial = path.join(root, old, 'win-unpacked')
@@ -80,9 +83,18 @@ async function main() {
       scheduleRequest({ install: a, workspace: staged.workspace, currentVersion: old, nextVersion: next, baseline, key: pin })
       const child = spawn(exe, [], { cwd: a, detached: true, stdio: 'ignore', windowsHide: true }); child.unref()
       const result = JSON.parse(await poll(path.join(staged.workspace, 'result.json')))
-      assert.equal(result.ok, true, JSON.stringify(result))
-      assert.equal(fs.readFileSync(path.join(staged.workspace, 'probe.ok'), 'utf8'), next)
-      const newFiles = signedManifest(manifest(root, next), pin, next, channel(next))
+      assert.equal(result.ok, shouldSucceed, JSON.stringify(result))
+      if (shouldSucceed) {
+        assert.equal(fs.readFileSync(path.join(staged.workspace, 'probe.ok'), 'utf8'), next)
+        assert.equal(await poll(path.join(staged.workspace, 'normal.ok')), next)
+      } else {
+        assert.match(result.error, /cold launch probe/)
+        assert.equal(fs.existsSync(path.join(staged.workspace, 'probe.ok')), false)
+      }
+      for (let i = 0; fs.existsSync(path.join(a, '.atlas-update-pending.json')) && i < 40; i++) await pause(100)
+      assert.equal(fs.existsSync(path.join(a, '.atlas-update-pending.json')), false)
+      const installed = shouldSucceed ? next : old
+      const newFiles = signedManifest(manifest(root, installed), pin, installed, channel(installed))
       for (const entry of newFiles.values()) assert.deepEqual(digest(path.join(a, entry.path)), { size: entry.size, sha256: entry.sha256 })
       for (const entry of bManifest.values()) assert.deepEqual(digest(path.join(b, entry.path)), { size: entry.size, sha256: entry.sha256 })
       for (const dir of [a, b]) {
@@ -91,7 +103,7 @@ async function main() {
         assert.equal((await sql(path.join(dir, 'data', 'data.db'), 'SELECT value FROM sentinel', true)).value, 'preserve me')
       }
       assert.ok(fs.readdirSync(path.join(a, 'data', 'backups')).some(n => n.endsWith('.7z')))
-      console.log('PASS packaged Windows cold backup, helper, probe, and isolated activation:', old, '→', next)
+      console.log(shouldSucceed ? 'PASS packaged Windows cold backup, helper, probe and healthy startup:' : 'PASS failed-probe rollback:', old, '→', next)
     } catch (error) {
       for (const name of fs.readdirSync(a).filter(n => n.startsWith('.atlas-update-'))) {
         const dir = path.join(a, name)
@@ -109,5 +121,44 @@ async function main() {
       await fsp.rm(testRoot, { recursive: true, force: true }).catch(console.warn)
     }
   }
+  // Simulate a power interruption after the first real runtime rename. The
+  // installed EXE is absent, so only the retained independent helper can
+  // recover it; invoke that actual packaged Windows helper, not a Node stub.
+  const root2 = fs.mkdtempSync(path.join(root, 'interrupt-'))
+  const a = path.join(root2, 'Atlas A'), b = path.join(root2, 'Atlas B'), exe = path.join(a, 'Atlas.exe')
+  const old = '0.9.19', next = '0.9.20'
+  fs.cpSync(path.join(root, old, 'win-unpacked'), a, { recursive: true }); fs.cpSync(path.join(root, old, 'win-unpacked'), b, { recursive: true })
+  fs.mkdirSync(path.join(a, 'data')); fs.mkdirSync(path.join(b, 'data'))
+  for (const dir of [a, b]) fs.writeFileSync(path.join(dir, 'data', 'config.ini'), '[Interface]\ncheckForAppUpdatesOnStartup=false\n[Extension]\nrpcEnabled=false\n')
+  await sql(path.join(a, 'data', 'data.db'), "CREATE TABLE sentinel(value TEXT); INSERT INTO sentinel VALUES('recover me');")
+  await sql(path.join(b, 'data', 'data.db'), "CREATE TABLE sentinel(value TEXT); INSERT INTO sentinel VALUES('other library');")
+  let helperExe
+  try {
+    const fetch = async url => {
+      const u = new URL(url), parts = u.pathname.split('/'), version = parts.at(-2).slice(1)
+      return new Response(Readable.toWeb(fs.createReadStream(path.join(root, version, parts.at(-1)))))
+    }
+    const staged = await stageWindowsRelease({ installExe: exe, currentVersion: old, nextVersion: next, nextChannel: 'stable', baseline: old, publicKey: pin,
+      repoUrl: 'https://github.com/fixture/Atlas', fetch, scratchDir: root2, requireActivationProtocol: true })
+    const request = scheduleRequest({ install: a, workspace: staged.workspace, currentVersion: old, nextVersion: next, baseline: old, key: pin })
+    const backup = await createLibraryBackup({ dataDir: path.join(a, 'data'), version: old, assertExclusive: () => true })
+    const helper = prepareHelper(request, pin, backup)
+    helperExe = path.join(helper, 'Atlas.exe')
+    const departed = spawn(process.execPath, ['-e', 'process.exit(0)'], { windowsHide: true, stdio: 'ignore' })
+    await new Promise((resolve, reject) => { departed.once('error', reject); departed.once('close', resolve) })
+    transition(request, { parentPid: departed.pid })
+    fs.writeFileSync(path.join(staged.workspace, 'activation.started'), '')
+    fs.renameSync(exe, path.join(staged.workspace, 'rollback', 'Atlas.exe'))
+    const child = spawn(helperExe, [path.join(helper, 'windowsUpdateHelper.js'), '--recover'], { cwd: helper, detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }); child.unref()
+    const recovery = JSON.parse(await poll(path.join(staged.workspace, 'recovery-result.json')))
+    assert.equal(recovery.recovered, old)
+    for (const entry of signedManifest(manifest(root, old), pin, old, 'stable').values()) {
+      assert.deepEqual(digest(path.join(a, entry.path)), { size: entry.size, sha256: entry.sha256 })
+      assert.deepEqual(digest(path.join(b, entry.path)), { size: entry.size, sha256: entry.sha256 })
+    }
+    assert.equal((await sql(path.join(a, 'data', 'data.db'), 'SELECT value FROM sentinel', true)).value, 'recover me')
+    assert.equal((await sql(path.join(b, 'data', 'data.db'), 'SELECT value FROM sentinel', true)).value, 'other library')
+    console.log('PASS native recovery with installed Atlas.exe temporarily absent')
+  } finally { stopFixture(exe); if (helperExe) stopFixture(helperExe); await pause(1000); await fsp.rm(root2, { recursive: true, force: true }).catch(console.warn) }
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })
