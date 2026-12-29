@@ -18,6 +18,12 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
   const { src: heroUrl } = useImageFallback(heroChain)
   const { src: logoUrl, failed: logoFailed } = useImageFallback(logoChain)
   const showLogo = logoUrl && !logoFailed
+  const originalName = String(game.original_name || '').trim()
+  // Use the existing metadata field for both text and image-logo titles; avoid
+  // repeating the same title when a provider differs only in case/spacing.
+  const originalTitle = originalName && originalName.toLowerCase().replace(/\s+/g, ' ') !== String(game.title || '').trim().toLowerCase().replace(/\s+/g, ' ')
+    ? <p className="text-sm text-muted break-words" style={{ marginTop: 4, maxWidth: '80%', textShadow: '0 1px 5px rgba(0,0,0,0.9)' }}>{originalName}</p>
+    : null
 
   return (
     <div ref={bannerRef} style={{ position: 'relative', height: 370, flexShrink: 0, overflow: 'hidden', backgroundColor: 'var(--color-primary)' }}>
@@ -92,7 +98,7 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
           return (
             <div style={{
               position: 'absolute', inset: 0, display: 'flex',
-              alignItems: vertical, justifyContent: horizontal,
+              flexDirection: 'column', alignItems: horizontal, justifyContent: vertical,
               padding: '48px 40px 80px', pointerEvents: 'none',
             }}>
               <SafeImage
@@ -107,6 +113,7 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
                   filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.8))',
                 }}
               />
+              {originalTitle}
             </div>
           )
         })()
@@ -118,6 +125,7 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
           <h1 style={{ fontSize: 32, fontWeight: 700, lineHeight: 1.2, textShadow: '0 2px 8px rgba(0,0,0,0.8)' }}>
             {game.title || 'Untitled Game'}
           </h1>
+          {originalTitle}
         </div>
       )}
     </div>
