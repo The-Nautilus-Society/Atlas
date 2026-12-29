@@ -270,6 +270,18 @@ async function handleContextAction(data, sender, ctx) {
       const { addBlacklistEntry } = require("../db/blacklist");
       let result;
       try {
+        if (data.kind === 'creator') {
+          const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(sender) || ctx.mainWindow, {
+            type: "question",
+            buttons: ["Hide creator", "Cancel"],
+            defaultId: 1,
+            cancelId: 1,
+            title: "Hide Creator from Browse",
+            message: `Hide games by "${data.creator}" from Browse?`,
+            detail: "Titles already in your library and your wishlist are kept. You can undo this in Settings > Blacklist.",
+          });
+          if (response !== 0) return { success: true, cancelled: true };
+        }
         result = await addBlacklistEntry(data);
       } catch (err) {
         console.error("blacklistGame failed", err);

@@ -228,16 +228,17 @@ test('without access the LewdCorner source filter keeps only Free threads (index
   const { buildIndexWhere } = require('../electron/db/catalogIndex.js')
   // Tests run with no account, so hasGamesPlusAccess() is false here.
   const { where, params } = buildIndexWhere({}, { browseSource: 'lewdcorner' })
-  expect(where).toContain("ci.source = ? AND lct.tier = 'Free'")
-  expect(params).toContain('lewdcorner')
-  expect(buildIndexWhere({}, { browseSource: 'f95' }).where).not.toContain("ci.source = ? AND lct.tier")
+  expect(where).toContain("ci.lc_id IS NOT NULL")
+  expect(where).toContain("lct.tier = 'Free'")
+  expect(params).not.toContain('lewdcorner')
+  expect(buildIndexWhere({}, { browseSource: 'f95' }).where).toContain("ci.f95_id IS NOT NULL")
 })
 
 test('without access the LewdCorner source filter keeps only Free threads (union path)', () => {
   const source = read('electron', 'db', 'versions.js')
-  const idx = source.indexOf("catalog.source = ? AND catalog.lewdcornerTier = 'Free'")
+  const idx = source.indexOf("catalog.lc_id IS NOT NULL")
   expect(idx).toBeGreaterThan(-1)
-  expect(source.slice(Math.max(0, idx - 400), idx)).toMatch(/!hasGamesPlusAccess\(\)/)
+  expect(source.slice(idx, idx + 200)).toContain(`if (!hasGamesPlusAccess()) filterWhereParts.push("catalog.lewdcornerTier = 'Free'")`)
 })
 
 test('the union gate is conditional on user tier', () => {

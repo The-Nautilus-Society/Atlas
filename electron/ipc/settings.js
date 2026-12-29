@@ -116,7 +116,7 @@ const normalizeSavedFilterState = (filters = {}) => {
     : 'any'
   merged.dateFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(merged.dateFrom || '')) ? String(merged.dateFrom) : ''
   merged.dateTo = /^\d{4}-\d{2}-\d{2}$/.test(String(merged.dateTo || '')) ? String(merged.dateTo) : ''
-  merged.browseSource = ['all', 'f95', 'steam', 'atlas'].includes(merged.browseSource)
+  merged.browseSource = ['all', 'f95', 'lewdcorner', 'steam', 'atlas'].includes(merged.browseSource)
     ? merged.browseSource
     : 'all'
   merged.browseDateBasis = ['thread_updated', 'thread_publish_date'].includes(merged.browseDateBasis)

@@ -554,3 +554,12 @@ test('the menu reuses the detail page comparator', () => {
   expect(src).toContain('sortVersionsDesc')
   expect(src).toContain('gameDetailUtils.js')
 })
+
+test('known creator can be hidden from Browse without sending a game identity', () => {
+  const items = buildGameContextMenu({
+    game: { title: 'A title', creator: ' Studio ', isCatalogEntry: true, f95_id: 12, versions: [] },
+  })
+  expect(find(items, 'Hide creator from Browse').data).toEqual({ action: 'blacklistGame', kind: 'creator', creator: 'Studio' })
+  expect(find(buildGameContextMenu({ game: localGame({ creator: 'Studio' }) }), 'Hide creator from Browse')).toBeUndefined()
+  expect(find(buildGameContextMenu({ game: { title: 'Unknown', creator: 'Unknown', isCatalogEntry: true } }), 'Hide creator from Browse')).toBeUndefined()
+})

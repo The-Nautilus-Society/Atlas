@@ -19,6 +19,7 @@ let toggleWishlistCalls = []
 let blacklistBroadcasts = []
 let blacklistResult
 let blacklistCalls = []
+let dialogResponse = 1
 
 beforeEach(() => {
   ipcHandlers.clear()
@@ -29,6 +30,7 @@ beforeEach(() => {
   toggleWishlistResult = async () => ({ success: true })
   blacklistBroadcasts = []
   blacklistCalls = []
+  dialogResponse = 1
   blacklistResult = async () => ({ success: true, isBlacklisted: true, removedFromWishlist: false })
 
   const electronStub = {
@@ -45,7 +47,7 @@ beforeEach(() => {
       }],
       fromWebContents: () => null,
     },
-    dialog: { showMessageBox: async () => ({ response: 1 }) },
+    dialog: { showMessageBox: async () => ({ response: dialogResponse }) },
     shell: { openPath: async () => '', openExternal: () => {} },
     app: { getVersion: () => '0.0.0' },
     Menu: { buildFromTemplate: () => ({ popup: () => {} }) },
@@ -258,6 +260,18 @@ describe('run-context-action', () => {
     expect(blacklistCalls[0]).toMatchObject({ f95_id: 321, title: 'Unwanted' })
     expect(result.success).toBe(true)
     expect(blacklistBroadcasts).toEqual([{ removedFromWishlist: true }])
+  })
+
+  test('hiding a creator is confirmed, cancellable, and does not remove wishlist rows', async () => {
+    const run = register()
+    const action = { action: 'blacklistGame', kind: 'creator', creator: 'Studio' }
+    expect(await run({ sender: null }, action)).toMatchObject({ success: true, cancelled: true })
+    expect(blacklistCalls).toHaveLength(0)
+    expect(blacklistBroadcasts).toHaveLength(0)
+    dialogResponse = 0
+    expect(await run({ sender: null }, action)).toMatchObject({ success: true })
+    expect(blacklistCalls).toEqual([action])
+    expect(blacklistBroadcasts).toEqual([{ removedFromWishlist: false }])
   })
 
   // No optimistic flip exists to reconcile, so a failure broadcasts nothing and
