@@ -1,6 +1,7 @@
 'use strict'
 
 const fs = require('node:fs/promises')
+const path = require('node:path')
 const { getIsUpdateAvailable, compareVersionStrings } = require('../utils/versionCompare')
 
 const all = (db, sql, params = []) => new Promise((resolve, reject) =>
@@ -46,6 +47,50 @@ const hasCatalogBlacklist = async (db) =>
 const exists = async (value) => {
   if (!value) return false
   try { await fs.access(value); return true } catch { return false }
+}
+
+// Keep only actual path-validation results in memory, not catalog rows. A
+// fresh local SQL snapshot on every request catches mapping/version edits;
+// a short lease bounds staleness for moves or deletions outside Atlas.
+const PATH_VALIDATION_TTL_MS = 30_000
+const pathValidationByDb = new WeakMap()
+const invalidateCatalogPathValidation = (db, recordId) =>
+  pathValidationByDb.get(db)?.delete(Number(recordId))
+
+// Reuse checks across page/count/filter requests and overlapping scans. An
+// app-driven edit invalidates its record; in-flight older results never
+// repopulate an invalidated record. Deduplicate shared paths within a scan.
+const validateCatalogVersion = (versions, row, paths) => {
+  if (!row.game_path) return Promise.resolve(null)
+  const previous = versions.get(row.version_id)
+  if (previous && previous.gamePath === row.game_path &&
+      previous.execPath === row.exec_path && previous.expires > Date.now()) {
+    return previous.result.then(installed => installed ? row : null)
+  }
+  const access = value => {
+    if (!paths.has(value)) paths.set(value, exists(value))
+    return paths.get(value)
+  }
+  // A literal executable descendant cannot exist without its parent
+  // directory. Do not assume this for external launchers or paths containing
+  // dot segments (which Windows can normalize away before looking them up).
+  const prefix = typeof row.game_path === 'string'
+    ? row.game_path.endsWith(path.sep) ? row.game_path : row.game_path + path.sep
+    : ''
+  const descendant = prefix && typeof row.exec_path === 'string' &&
+    path.isAbsolute(row.game_path) &&
+    row.exec_path.startsWith(prefix) && row.exec_path.length > prefix.length &&
+    !row.exec_path.split(/[\\/]/).some(part => part === '.' || part === '..')
+  const entry = {
+    gamePath: row.game_path, execPath: row.exec_path, expires: Infinity,
+    result: descendant ? access(row.exec_path) : (async () => await access(row.game_path) &&
+      (!row.exec_path || await access(row.exec_path)))(),
+  }
+  versions.set(row.version_id, entry)
+  return entry.result.then(installed => {
+    entry.expires = Date.now() + PATH_VALIDATION_TTL_MS
+    return installed ? row : null
+  })
 }
 
 // Read only the local records and referenced paths; never copy catalog data or
@@ -121,11 +166,32 @@ const readCatalogLibraryScope = async (db, { validate = true, keys = null, index
       if (!versionsByRecord.has(row.record_id)) versionsByRecord.set(row.record_id, [])
       versionsByRecord.get(row.record_id).push(row)
     }
+    let cache = pathValidationByDb.get(db)
+    if (!cache) pathValidationByDb.set(db, cache = new Map())
+    // Prune deleted versions on a complete snapshot; narrow page
+    // hydration must not evict unrelated records.
+    if (!wanted) {
+      for (const [recordId, versions] of cache) {
+        const liveIds = new Set((versionsByRecord.get(recordId) || []).map(row => row.version_id))
+        for (const versionId of versions.keys()) {
+          if (!liveIds.has(versionId)) versions.delete(versionId)
+        }
+        if (!versions.size) cache.delete(recordId)
+      }
+    }
+    // Capture each record's map before yielding. Invalidating it during a
+    // scan leaves the old map detached rather than resurrecting stale results.
+    const scanCaches = new Map()
+    for (const recordId of versionsByRecord.keys()) {
+      if (!cache.has(recordId)) cache.set(recordId, new Map())
+      scanCaches.set(recordId, cache.get(recordId))
+    }
+    const paths = new Map()
     // Bound concurrent filesystem probes; repeated requests never hold the
     // main process in thousands of synchronous network-drive stat calls.
     for (let i = 0; i < rows.length; i += 32) {
-      const checked = await Promise.all(rows.slice(i, i + 32).map(async (row) =>
-        await exists(row.game_path) && (!row.exec_path || await exists(row.exec_path)) ? row : null))
+      const checked = await Promise.all(rows.slice(i, i + 32).map(row =>
+        validateCatalogVersion(scanCaches.get(row.record_id), row, paths)))
       for (const row of checked.filter(Boolean)) {
         if (!installedVersionsByRecord.has(row.record_id)) installedVersionsByRecord.set(row.record_id, [])
         installedVersionsByRecord.get(row.record_id).push(row)
@@ -194,4 +260,4 @@ const applyCatalogLibraryScope = (game, scope) => {
   }
 }
 
-module.exports = { needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope, catalogScopePredicate, applyCatalogLibraryScope }
+module.exports = { needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope, catalogScopePredicate, applyCatalogLibraryScope, invalidateCatalogPathValidation }
