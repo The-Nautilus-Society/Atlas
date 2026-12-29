@@ -51,3 +51,24 @@ test('switching Steam versions changes the About poster and restores the primary
   rerender(<InfoPanel game={game} selectedVersion={primary} />)
   expect(poster()).toBe(game.steam_library_capsule)
 })
+
+
+// #580: the original name is useful in the actual detail hero, whether the
+// primary title is text or a provider's image logo.
+test('shows a distinct Original Name beneath the detail title', () => {
+  renderBanner({ game: { title: 'MOLODOST', creator: 'C', original_name: ' Our Bright Days ' } })
+  const heading = screen.getByRole('heading', { name: 'MOLODOST' })
+  const original = screen.getByText('Our Bright Days')
+  expect(heading.nextElementSibling).toBe(original)
+  expect(original.classList).toContain('text-muted')
+})
+
+test('shows the Original Name when there is a title logo', () => {
+  renderBanner({ game: { title: 'MOLODOST', original_name: 'Our Bright Days', logo_candidates: [S1_LOGO] } })
+  expect(screen.getByAltText('MOLODOST').nextElementSibling).toBe(screen.getByText('Our Bright Days'))
+})
+
+test.each([null, '', '   ', ' molodost '])('does not duplicate an absent or equivalent Original Name (%s)', (original_name) => {
+  renderBanner({ game: { title: 'MOLODOST', original_name } })
+  expect(screen.getByRole('heading', { name: 'MOLODOST' }).nextElementSibling).toBeNull()
+})

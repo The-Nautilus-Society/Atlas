@@ -27,6 +27,7 @@ export default function ActionBar({
   // Opens the mirror picker. Falls back to the old behaviour when the
   // caller has not wired it, so the button is never dead.
   onOpenUpdate = null,
+  navigation = null, navigationBlocked = false, discoveryActions = null,
 }) {
   // Routing lives in gameDetailUtils.resolveActionBarRoutes so it is asserted
   // rather than expressed as a chain of || inside JSX — see the note there on
@@ -268,7 +269,7 @@ export default function ActionBar({
 
         {/* Icon buttons */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 2, position: 'relative' }}>
-          {canManageWishlist && (
+          {canManageWishlist && !navigation?.discovery && (
             <button
               onClick={onToggleWishlist}
               disabled={wishlistBusy}
@@ -291,7 +292,7 @@ export default function ActionBar({
               </span>
             </button>
           )}
-          {canBlacklist && onBlacklist && (
+          {canBlacklist && onBlacklist && !navigation?.discovery && (
             // The existing danger token, not a new detail-* one: a theme that
             // predates this button has no value for a new variable, and an unset
             // one renders the button transparent.
@@ -396,6 +397,30 @@ export default function ActionBar({
           </button>
         </div>
       </div>
+      {navigation?.discovery ? (
+        <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-xs border-t border-border/50" aria-label="Discovery Queue actions">
+          <span className="mr-2 text-muted tabular-nums" aria-live="polite">Discovery {navigation.index + 1} / {navigation.total}</span>
+          {navigation.advancePending ? (
+            <button type="button" disabled={navigation.busy} onClick={navigation.onRetry} className="rounded px-3 py-1 bg-button hover:bg-buttonHover disabled:opacity-40 text-text">{navigation.busy ? 'Loading next…' : 'Retry Next'}</button>
+          ) : (
+            <>
+              <button type="button" disabled={navigationBlocked || navigation.busy || !discoveryActions?.canWishlist} onClick={discoveryActions?.wishlist} className="rounded px-3 py-1 bg-accent hover:bg-accentHover text-white disabled:opacity-40">Wishlist</button>
+              <button type="button" disabled={navigationBlocked || navigation.busy || !discoveryActions?.canDownload} onClick={discoveryActions?.download} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40" title={discoveryActions?.canDownload ? 'Choose a build and mirror' : 'No downloadable thread is linked'}>Download</button>
+              <button type="button" disabled={navigationBlocked || navigation.busy} onClick={navigation.onSkip} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">Skip</button>
+              <button type="button" disabled={navigationBlocked || navigation.busy || !discoveryActions?.canBlacklist} onClick={discoveryActions?.blacklist} className="rounded px-3 py-1 bg-danger text-white disabled:opacity-40" title="Hide title from Browse; undo in Settings > Blacklist">Blacklist</button>
+            </>
+          )}
+          <button type="button" onClick={navigation.onExit} className="rounded px-3 py-1 border border-border hover:bg-secondary text-text">Exit Queue</button>
+        </div>
+      ) : navigation && (
+        <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-1.5 text-xs text-muted border-t border-border/50" aria-label="Detail gallery navigation">
+          <button type="button" title="Previous title (Left arrow)" disabled={navigationBlocked || navigation.busy || navigation.index <= 0}
+            onClick={() => navigation.onMove(-1)} className="rounded px-2 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">← Previous</button>
+          <span className="tabular-nums" aria-live="polite">{navigation.index + 1} / {navigation.total}</span>
+          <button type="button" title="Next title (Right arrow)" disabled={navigationBlocked || navigation.busy || navigation.index >= navigation.total - 1}
+            onClick={() => navigation.onMove(1)} className="rounded px-2 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">Next →</button>
+        </div>
+      )}
     </div>
   )
 }
