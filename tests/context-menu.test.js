@@ -254,6 +254,9 @@ test('every action the menu emits has a case in handleContextAction', () => {
     path.join(__dirname, '..', 'electron', 'ipc', 'windows.js'), 'utf8')
   const handled = new Set(
     [...windows.matchAll(/case\s+["']([A-Za-z]+)["']\s*:/g)].map((m) => m[1]))
+  // The download chooser is a renderer-only action, not a native download.
+  const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'App.jsx'), 'utf8')
+  if (renderer.includes("data.action === 'downloadVersionRequested'")) handled.add('downloadVersionRequested')
 
   const collect = (items, out = new Set()) => {
     for (const item of items) {
@@ -562,4 +565,12 @@ test('known creator can be hidden from Browse without sending a game identity', 
   expect(find(items, 'Hide creator from Browse').data).toEqual({ action: 'blacklistGame', kind: 'creator', creator: 'Studio' })
   expect(find(buildGameContextMenu({ game: localGame({ creator: 'Studio' }) }), 'Hide creator from Browse')).toBeUndefined()
   expect(find(buildGameContextMenu({ game: { title: 'Unknown', creator: 'Unknown', isCatalogEntry: true } }), 'Hide creator from Browse')).toBeUndefined()
+})
+
+test('acquired but uninstalled Browse rows have no ineffective Add or Blacklist action', () => {
+  const game = { title: 'Owned', isCatalogEntry: true, localRecordId: 7, hasInstalledVersion: false, f95_id: 9, versions: [] }
+  const items = buildGameContextMenu({ game })
+  expect(labels(items)).not.toContain('Add to Wishlist')
+  expect(labels(items)).not.toContain('Blacklist')
+  expect(labels(buildGameContextMenu({ game: { ...game, isWishlisted: true } }))).toContain('Remove from Wishlist')
 })

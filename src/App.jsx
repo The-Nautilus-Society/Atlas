@@ -49,6 +49,7 @@ import { useAppUpdate } from './hooks/useAppUpdate.js'
 import { useWindowState } from './hooks/useWindowState.js'
 import { useTheme } from './theme/ThemeProvider.jsx'
 import { useBannerTemplate } from './theme/BannerTemplateProvider.jsx'
+import { bannerViewFor } from './theme/bannerViewScopes.js'
 import { normalizeGameForRenderer } from './utils/gameDisplay.js'
 import { getWishlistIdentityKey, withWishlistStates } from './utils/wishlistIdentity.js'
 import {
@@ -172,7 +173,8 @@ const App = () => {
   // Legacy (pre-layout-schema) templates don't carry width/height, so they
   // fall back to the classic default — same behavior as before this was
   // centralized.
-  const selectedBannerTemplate = useBannerTemplate()
+  const templateScope = bannerViewFor(libraryMode, activeSavedFilterId)
+  const selectedBannerTemplate = useBannerTemplate(templateScope)
   const bannerSize = useMemo(() => {
     const layout = selectedBannerTemplate?.type === 'layout' ? selectedBannerTemplate.value : null
     const total = getBannerTotalSize(layout || {})
@@ -976,6 +978,10 @@ const App = () => {
   // menus share handleContextAction — confirmations and delete safeguards
   // included.
   const runGameContextAction = useCallback((data) => {
+    if (data.action === 'downloadVersionRequested') {
+      openUpdateModal(data.game)
+      return
+    }
     if (data.action === 'toggleWishlist') {
       // Optimistic UI: flip the identity key and detail-panel flag before the
       // DB round-trip. The grid row updates in place through the existing
@@ -1022,7 +1028,7 @@ const App = () => {
       return
     }
     window.electronAPI.runContextAction?.(data)
-  }, [toast])
+  }, [toast, openUpdateModal])
 
   const selectGame = useCallback((game) => {
     const selected = withWishlistStates([game], wishlistIdentityKeys)[0] || game
@@ -1211,6 +1217,7 @@ const App = () => {
       >
         <GameBanner
           game={game}
+          templateScope={templateScope}
           onSelect={() => selectGame(game)}
           onContextMenu={openGameContextMenu}
           onOpenUpdate={openUpdateModal}

@@ -1057,7 +1057,13 @@ const getGames = (
   offset = 0,
   limit = null,
   options = {},
+  recordIds = null,
 ) => {
+  // Internal Browse hydration only: keep both queries constrained to returned page IDs.
+  const scopedIds = recordIds == null ? null : [...new Set((Array.isArray(recordIds) ? recordIds : [])
+    .filter(id => Number.isSafeInteger(id) && id > 0))];
+  if (scopedIds && !scopedIds.length) return Promise.resolve([]);
+  const placeholders = scopedIds?.map(() => "?").join(", ");
   return new Promise((resolve, reject) => {
     const baseImagePath = getAssetBasePath(appPath, isDev);
     const bannerSelectFields = buildBannerSelectFields(
@@ -1160,9 +1166,10 @@ ${bannerJoinClauses}
         OR (gog_mappings.gog_id IS NULL AND atlas_mappings.atlas_id IS NOT NULL AND gog_data.atlas_id = atlas_mappings.atlas_id)
       LEFT JOIN tag_mappings ON games.record_id = tag_mappings.record_id
       LEFT JOIN tags ON tag_mappings.tag_id = tags.tag_id
+      ${scopedIds ? `WHERE games.record_id IN (${placeholders})` : ""}
       GROUP BY games.record_id
     `;
-    const params = [];
+    const params = scopedIds ? [...scopedIds] : [];
     if (limit !== null) {
       mainQuery += ` LIMIT ?`;
       params.push(limit);
@@ -1177,6 +1184,7 @@ ${bannerJoinClauses}
       SELECT versions.rowid AS version_id, record_id, version, game_path, exec_path, in_place, last_played, version_playtime, folder_size, date_added, playstate, source, source_app_id, steam_data.library_capsule AS steam_library_capsule
       FROM versions
       LEFT JOIN steam_data ON versions.source = 'steam' AND steam_data.steam_id = versions.source_app_id
+      ${scopedIds ? `WHERE versions.record_id IN (${placeholders})` : ''}
     `;
 
     // Execute main query
@@ -1188,7 +1196,7 @@ ${bannerJoinClauses}
       }
 
       // Execute versions query
-      getDb().all(versionsQuery, [], async (err, versionRows) => {
+      getDb().all(versionsQuery, scopedIds || [], async (err, versionRows) => {
         if (err) {
           console.error("Error fetching versions:", err);
           reject(err);

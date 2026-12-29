@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback } from 'react'
+import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react'
 import {
   CLASSIC_BANNER_LAYOUT_ID,
   CUSTOM_BANNER_LAYOUT_ID,
@@ -7,6 +7,7 @@ import {
   normalizeBannerPreset,
   normalizeBannerLayoutId,
 } from '../components/library/bannerLayout/bannerLayoutSchema.js'
+import { BANNER_VIEW_SCOPES } from './bannerViewScopes.js'
 import { defaultBannerLayouts } from '../components/library/bannerLayout/defaultBannerLayouts.js'
 
 const builtInLayoutIds = new Set(defaultBannerLayouts.map((layout) => layout.id))
@@ -33,66 +34,60 @@ const BannerTemplateContext = createContext(null)
  * useBannerTemplate() instead of resolving its own copy.
  */
 export function BannerTemplateProvider({ children }) {
-  const [selectedTemplate, setSelectedTemplate] = useState(classicTemplate)
-
+  const [selectedTemplates, setSelectedTemplates] = useState({ global: classicTemplate })
+  const generation = useRef(0)
   const loadSelectedTemplate = useCallback(async () => {
+    const epoch = ++generation.current
     try {
-      const selected = await window.electronAPI.getSelectedBannerTemplate()
-      const normalized = normalizeBannerLayoutId(selected)
-
-      if (normalized === CUSTOM_BANNER_LAYOUT_ID) {
-        const customLayout = await window.electronAPI.getCustomBannerLayout?.()
-        const classicLayout = getBannerLayoutById(defaultBannerLayouts, CLASSIC_BANNER_LAYOUT_ID)
-        const normalizedLayout = normalizeBannerLayout(customLayout, classicLayout)
-        setSelectedTemplate({
-          type: 'layout',
-          value: normalizedLayout || classicLayout,
-        })
-        return
-      }
-
-      if (builtInLayoutIds.has(normalized)) {
-        setSelectedTemplate({
-          type: 'layout',
-          value: getBannerLayoutById(defaultBannerLayouts, normalized),
-        })
-        return
-      }
-
-      const userPresets = await window.electronAPI.getUserBannerLayouts?.()
-      const selectedUserPreset = (Array.isArray(userPresets) ? userPresets : [])
-        .find((preset) => preset?.id === normalized)
-      if (selectedUserPreset) {
-        const classicLayout = getBannerLayoutById(defaultBannerLayouts, CLASSIC_BANNER_LAYOUT_ID)
-        const normalizedPreset = normalizeBannerPreset(selectedUserPreset, classicLayout)
-        setSelectedTemplate({
-          type: 'layout',
-          value: normalizedPreset?.layout || classicLayout,
-        })
-        return
-      }
-
-      try {
-        const templates = import.meta.glob('../assets/templates/banner/*.js', {
-          eager: false,
-        })
-        const key = `../assets/templates/banner/${selected}.js`
-        if (templates[key]) {
-          const templateModule = await templates[key]()
-          setSelectedTemplate({ type: 'legacy', value: templateModule.default })
+      const api = window.electronAPI
+      const [globalId, ...viewIds] = await Promise.all([
+        api.getSelectedBannerTemplate(),
+        ...BANNER_VIEW_SCOPES.map(scope => api.getSelectedBannerTemplate(scope)),
+      ])
+      const ids = [globalId, ...viewIds]
+      const normalizedIds = ids.filter(Boolean).map(normalizeBannerLayoutId)
+      const custom = normalizedIds.includes(CUSTOM_BANNER_LAYOUT_ID)
+        ? await api.getCustomBannerLayout?.() : null
+      const userPresets = normalizedIds.some(id => !builtInLayoutIds.has(id) && id !== CUSTOM_BANNER_LAYOUT_ID)
+        ? await api.getUserBannerLayouts?.() : []
+      const classicLayout = classicTemplate.value
+      const cache = new Map()
+      const validLayout = value => value && typeof value === 'object' && Array.isArray(value.fields)
+      const resolve = async selected => {
+        if (!selected) return null
+        const id = normalizeBannerLayoutId(selected)
+        if (cache.has(id)) return cache.get(id)
+        let result = null
+        if (id === CUSTOM_BANNER_LAYOUT_ID) {
+          if (validLayout(custom)) result = { type: 'layout', value: normalizeBannerLayout(custom, classicLayout) }
+        } else if (builtInLayoutIds.has(id)) {
+          result = { type: 'layout', value: getBannerLayoutById(defaultBannerLayouts, id) }
         } else {
-          console.warn(`Template not found: ${selected}`)
-          setSelectedTemplate(classicTemplate)
+          const preset = (Array.isArray(userPresets) ? userPresets : []).find(p => p?.id === id)
+          if (validLayout(preset?.layout)) {
+            const normalized = normalizeBannerPreset(preset, classicLayout)
+            if (normalized?.layout) result = { type: 'layout', value: normalized.layout }
+          } else {
+            const templates = import.meta.glob('../assets/templates/banner/*.js', { eager: false })
+            const load = templates[`../assets/templates/banner/${selected}.js`]
+            if (load) {
+              try { result = { type: 'legacy', value: (await load()).default } }
+              catch (err) { console.warn('Could not load legacy banner template:', err) }
+            }
+          }
         }
-      } catch (importErr) {
-        console.error(`Failed to import template ${selected}:`, importErr)
-        window.electronAPI.log?.(`Failed to import template ${selected}: ${importErr.message}`)
-        setSelectedTemplate(classicTemplate)
+        cache.set(id, result)
+        return result
       }
+      const global = await resolve(globalId) || classicTemplate
+      const next = { global }
+      for (const [index, scope] of BANNER_VIEW_SCOPES.entries()) {
+        next[scope] = await resolve(viewIds[index]) || global
+      }
+      if (epoch === generation.current) setSelectedTemplates(next)
     } catch (err) {
       console.error('Error loading banner template:', err)
-      window.electronAPI.log?.(`Error loading banner template: ${err.message}`)
-      setSelectedTemplate(classicTemplate)
+      if (epoch === generation.current) setSelectedTemplates({ global: classicTemplate })
     }
   }, [])
 
@@ -109,6 +104,7 @@ export function BannerTemplateProvider({ children }) {
     document.addEventListener('visibilitychange', handleVisibilityChange)
     const removeBannerLayoutListener = window.electronAPI.onBannerLayoutUpdated?.(loadSelectedTemplate)
     return () => {
+      generation.current++
       window.removeEventListener('focus', loadSelectedTemplate)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       if (typeof removeBannerLayoutListener === 'function') removeBannerLayoutListener()
@@ -116,7 +112,7 @@ export function BannerTemplateProvider({ children }) {
   }, [loadSelectedTemplate])
 
   return (
-    <BannerTemplateContext.Provider value={selectedTemplate}>
+    <BannerTemplateContext.Provider value={selectedTemplates}>
       {children}
     </BannerTemplateContext.Provider>
   )
@@ -131,7 +127,7 @@ export function BannerTemplateProvider({ children }) {
  * consumers don't crash; in practice every window that renders
  * <GameBanner> should be wrapped in the provider.
  */
-export function useBannerTemplate() {
+export function useBannerTemplate(scope = 'global') {
   const ctx = useContext(BannerTemplateContext)
-  return ctx || classicTemplate
+  return ctx?.[scope] || ctx?.global || classicTemplate
 }
