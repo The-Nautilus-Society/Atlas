@@ -3,7 +3,11 @@
 // Offline transaction foundation for #567. Not connected to Electron's live
 // updater: release signing, archive download/extraction, process/DB draining,
 // and a separately trusted Windows helper must be implemented and tested first.
-const fs = require('node:fs')
+// Electron treats app.asar as a virtual directory, even in Node mode.
+// The signed inventory authenticates its physical archive bytes, not the
+// virtual filesystem. Use Electron's unpatched filesystem when available.
+let fs
+try { fs = require('original-fs') } catch { fs = require('node:fs') }
 const path = require('node:path')
 const crypto = require('node:crypto')
 
@@ -378,5 +382,5 @@ async function recoverStagedUpdate(options) {
 }
 
 module.exports = {
-  signedManifest, verifySignedArchive, checkedName, prepareStagedUpdate, activateStagedUpdate, recoverStagedUpdate,
+  signedManifest, verifySignedArchive, checkedName, prepareStagedUpdate, activateStagedUpdate, recoverStagedUpdate, runtimeFs: fs,
 }

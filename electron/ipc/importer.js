@@ -4886,6 +4886,7 @@ ipcMain.handle(
 // Install, so the honest answer to a second click is "one at a time", not a
 // silent backlog that starts minutes later with no indication it is waiting.
 let installInProgress = null;
+ctx.isInstallInProgress = () => installInProgress !== null;
 
 ipcMain.handle("downloads-install", async (event, { id, version, onComplete, keepArchive = false, replaceVersionId = null } = {}) => {
   const downloadsDb = require("../db/downloads");
