@@ -43,9 +43,9 @@ describe('view history wired into App', () => {
   it('steps back through history when leaving a detail page', () => {
     const src = readApp()
     const detailBack = bodyOf(src, 'const handleDetailBack = useCallback(')
-    // The page's own Back lands on the view under the detail stack, not the
-    // previous title; mouse Back and Ctrl+Left keep using handleGoBack.
-    has(detailBack, 'stepBackTo(backToView(viewHistory))')
+    // Ordinary detail Back returns to the originating view; related-card
+    // openings return to their parent title. Mouse Back remains step-by-step.
+    has(detailBack, 'stepBackTo(backFromDetail(viewHistory))')
     lacks(detailBack, 'handleGoBack()')
     has(detailBack, 'goBackToLibrary()')
     has(src, 'onBack={handleDetailBack}')
@@ -62,7 +62,7 @@ describe('view history wired into App', () => {
       ['const openCollections = useCallback(', "recordNavigation('collections', null, { savedFilterId: '', collectionId: null })"],
       ['const openCollection = useCallback(', "recordNavigation('collections', null, { savedFilterId: '', collectionId: String(collection.id) })"],
       ['const openDownloads = useCallback(', "recordNavigation('downloads', null, { savedFilterId: '', collectionId: null })"],
-      ['const selectGame = useCallback(', "recordNavigation('detail', selected)"],
+      ['const selectGame = useCallback(', "recordNavigation('detail', selected, {relatedOrigin})"],
     ]
     for (const [declaration, call] of visits) {
       has(bodyOf(src, declaration), call)
@@ -79,6 +79,7 @@ describe('view history wired into App', () => {
     )
     has(body, 'savedFilterId: identity.savedFilterId ?? activeSavedFilterId')
     has(body, 'collectionId: identity.collectionId ?? activeFilters.collectionIds?.[0] ?? null')
+    has(body, 'relatedOrigin: identity.relatedOrigin === true')
   })
 
   it('rehydrates a detail snapshot using the local record id for catalog rows', () => {
@@ -94,6 +95,7 @@ describe('view history wired into App', () => {
     const body = bodyOf(readApp(), 'const applySnapshot = useCallback(')
     has(body, 'const restored = snapshot.game ?? null')
     has(body, 'setSelectedGame(restored)')
+    has(body, 'if (origin && detailGalleryKey(restored) === detailGalleryKey(origin.game)) setDetailGallery(origin)')
     has(body, 'setSelectedGame(null)')
     has(body, "setLibraryMode('catalog')")
     has(body, "setLibraryView('collections')")
