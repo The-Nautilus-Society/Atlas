@@ -8,7 +8,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
-- Browse Quick Filters distinguish actual installed titles, uninstalled titles and Discovery (not in your library); filter installed titles with updates available, using live local versions and matching counts (#354).
+- Browse Quick Filters distinguish actual installed titles, uninstalled titles and Discovery (not in your library or wishlist); filter installed titles with updates available, using live local versions and matching counts (#354).
 - Browse reuses recent install-path checks while scrolling and filtering large libraries, and avoids checking an executable's existing parent folder again (#354).
 
 - Fix a white Settings window caused by production minification of the update action label. Test the actual compiled Settings renderer before publishing each package (#567).
