@@ -65,7 +65,7 @@ import {
 } from './lib/navigationHistory.js'
 import {
   comboFromEvent, comboFromMouseEvent, readBindings, buildShortcutIndex, settingsPageActionId,
-  shouldClearFiltersOnKey,
+  shouldClearFiltersOnKey, closeOpenPreview,
 } from './lib/keyboardShortcuts.js'
 import { settingsIcons } from './components/settings/settingsIcons.js'
 
@@ -2470,11 +2470,11 @@ const App = () => {
 
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (!selectedGame || event.key !== 'Backspace' || isTextInputTarget(event.target)) return
+      if (!selectedGame || event.key !== 'Backspace' || event.defaultPrevented || event.repeat ||
+        event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || isTextInputTarget(event.target)) return
       event.preventDefault()
-      // Same exit as the page's Back button and Esc, so all three land on the
-      // view under the page and keep history in step.
-      handleDetailBack()
+      // The first Back belongs to an open viewer; otherwise leave the title.
+      if (!closeOpenPreview()) handleDetailBack()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
@@ -2514,7 +2514,7 @@ const App = () => {
       case 'openViewWishlist': openWishlist(); break
       case 'openViewCollections': openCollections(); break
       case 'openViewDownloads': openDownloads(); break
-      case 'navigateBack': handleGoBack(); break
+      case 'navigateBack': if (!closeOpenPreview()) handleGoBack(); break
       case 'navigateForward': handleGoForward(); break
       case 'focusSearch':
         setSearchFocusSignal((value) => value + 1)
@@ -2582,9 +2582,14 @@ const App = () => {
       if (!combo) return
       const actionId = shortcutIndex[combo]
       if (!actionId) return
-      // Interactive controls own middle-click (including opening release notes).
-      if (event.defaultPrevented || (actionId === 'navigateBack' && viewHistory.index <= 0)) return
-      if (event.button === 1 && event.target?.closest?.('a, button, input, textarea, select, [role="button"], [contenteditable="true"]')) return
+      if (event.defaultPrevented) return
+      // Interactive controls own middle-click (including opening release
+      // notes), except that an open preview gets first refusal on Back.
+      if ((actionId === 'navigateBack' && viewHistory.index <= 0) ||
+        (event.button === 1 && event.target?.closest?.('a, button, input, textarea, select, [role="button"], [contenteditable="true"]'))) {
+        if (actionId === 'navigateBack' && closeOpenPreview()) event.preventDefault()
+        return
+      }
       event.preventDefault()
       runShortcut(actionId)
     }

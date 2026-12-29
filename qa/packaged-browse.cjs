@@ -200,6 +200,33 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
       await main.getByRole('button',{name:'Back',exact:true}).first().click()
       await visible('QA Installed Current')
     })
+    await check('Actual preview Back closes one layer at a time',async()=>{
+      const heading=main.getByRole('heading',{name:'QA Installed Current',exact:true})
+      const close=main.getByTitle('Close (Esc)')
+      const preview=main.getByAltText('Preview 1').last()
+      const inputs=[
+        ['middle mouse',()=>preview.click({button:'middle'}),()=>heading.click({button:'middle'})],
+        ['middle on viewer button',()=>close.click({button:'middle'}),()=>heading.click({button:'middle'})],
+        ['mouse side button',()=>preview.dispatchEvent('mousedown',{button:3,bubbles:true,cancelable:true}),()=>heading.dispatchEvent('mousedown',{button:3,bubbles:true,cancelable:true})],
+        ['keyboard mapping',()=>main.keyboard.press('Control+ArrowLeft'),()=>main.keyboard.press('Control+ArrowLeft')],
+        ['Backspace',()=>main.keyboard.press('Backspace'),()=>main.keyboard.press('Backspace')],
+        ['Escape',()=>main.keyboard.press('Escape'),()=>main.keyboard.press('Escape')],
+      ]
+      for(const [name,first,second] of inputs){
+        await card('QA Installed Current').first().click()
+        await heading.waitFor()
+        await main.getByTitle('Click to view').first().click()
+        await close.waitFor()
+        await eventually(()=>preview.evaluate(img=>img.complete && img.naturalWidth>0),'Expected decoded local image')
+        await first()
+        await close.waitFor({state:'detached'})
+        assert(await heading.isVisible(),name+' also left the title')
+        await second()
+        await heading.waitFor({state:'detached'})
+        await visible('QA Installed Current')
+      }
+      await shot(main,'13-preview-back')
+    })
     await check('Actual Discovery Queue explicit actions, cancellation and exhaustion',async()=>{
       await nav('Browse').click()
       await visible('QA Discovery Shared')
