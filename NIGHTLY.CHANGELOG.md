@@ -8,9 +8,13 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Move ordinary detail-gallery position into a compact counter beside Back, keeping Left/Right keyboard navigation and leaving Discovery Queue actions intact (#587).
+
+- Fix Navigate Back so a mapped middle mouse click, side button or keyboard shortcut closes the preview viewer before a second action leaves the title (#583).
+
 - Review unseen titles in a Discovery Queue using the existing Detail page with explicit Wishlist, Download, Skip and Blacklist decisions (#579).
 
-- Navigate adjacent titles from the original filtered Library, Browse, Wishlist or Favorites result in detail view with visible Previous/Next controls and arrow keys (#569).
+- Navigate adjacent titles from the original filtered Library, Browse, Wishlist or Favorites result in detail view with Left/Right arrow keys (#569).
 
 - Show a distinct Original Name beneath the title or logo on game detail pages (#580).
 

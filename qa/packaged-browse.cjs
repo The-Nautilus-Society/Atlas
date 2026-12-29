@@ -188,17 +188,51 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
     await check('Actual detail navigation preserves gallery ordering',async()=>{
       await card('QA Installed Current').first().click()
       await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
-      const next=main.getByTitle('Next title (Right arrow)')
-      const previous=main.getByTitle('Previous title (Left arrow)')
-      const direction=await next.isEnabled() ? 'ArrowRight' : 'ArrowLeft'
-      assert(await next.isEnabled() || await previous.isEnabled())
+      const counter=main.getByRole('status',{name:'Gallery position'})
+      await counter.waitFor()
+      assert(await counter.evaluate(node=>node.parentElement.querySelector('button')?.textContent.includes('Back')))
+      assert.equal(await main.getByLabel('Detail gallery navigation').count(),0)
+      const [index,total]=(await counter.innerText()).split('/').map(Number)
+      assert(total>1)
+      const direction=index<total?'ArrowRight':'ArrowLeft'
       await main.keyboard.press(direction)
       await main.getByRole('heading',{name:'QA Installed Update',exact:true}).waitFor()
+      assert.equal(await counter.innerText(),`${index+(direction==='ArrowRight'?1:-1)} / ${total}`)
       await main.keyboard.press(direction==='ArrowRight'?'ArrowLeft':'ArrowRight')
       await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
+      assert.equal(await counter.innerText(),`${index} / ${total}`)
       await shot(main,'10-detail-navigation')
       await main.getByRole('button',{name:'Back',exact:true}).first().click()
       await visible('QA Installed Current')
+    })
+    await check('Actual preview Back closes one layer at a time',async()=>{
+      const heading=main.getByRole('heading',{name:'QA Installed Current',exact:true})
+      const close=main.getByTitle('Close (Esc)')
+      const nextPreview=main.getByTitle('Next (→)')
+      const preview=main.getByAltText('Preview 1').last()
+      const inputs=[
+        ['middle mouse',()=>preview.click({button:'middle'}),()=>heading.click({button:'middle'})],
+        ['middle on viewer button',()=>nextPreview.click({button:'middle'}),()=>heading.click({button:'middle'})],
+        ['mouse side button',()=>preview.dispatchEvent('mousedown',{button:3,bubbles:true,cancelable:true}),()=>heading.dispatchEvent('mousedown',{button:3,bubbles:true,cancelable:true})],
+        ['keyboard mapping',()=>main.keyboard.press('Control+ArrowLeft'),()=>main.keyboard.press('Control+ArrowLeft')],
+        ['Backspace',()=>main.keyboard.press('Backspace'),()=>main.keyboard.press('Backspace')],
+        ['Escape',()=>main.keyboard.press('Escape'),()=>main.keyboard.press('Escape')],
+      ]
+      for(const [name,first,second] of inputs){
+        await card('QA Installed Current').first().click()
+        await heading.waitFor()
+        await main.getByTitle('Click to view').first().click()
+        await close.waitFor()
+        await eventually(()=>preview.evaluate(img=>img.complete && img.naturalWidth>0),'Expected decoded local image')
+        await first()
+        await close.waitFor({state:'detached'})
+        assert(await heading.isVisible(),name+' also left the title')
+        await second()
+        await heading.waitFor({state:'detached'})
+        await visible('QA Installed Current')
+        console.log('PASS one-layer preview Back:',name)
+      }
+      await shot(main,'13-preview-back')
     })
     await check('Actual Discovery Queue explicit actions, cancellation and exhaustion',async()=>{
       await nav('Browse').click()
