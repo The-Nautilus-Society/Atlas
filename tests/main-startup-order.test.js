@@ -99,5 +99,6 @@ test('offline library backup boot branches before starting ordinary services', (
   expect(body).toContain('await runColdLibraryBackup(')
   expect(body).toContain('return')
   expect(maintenance).toBeLessThan(ready.indexOf('initializeDatabase(dataDir)'))
-  expect(src.slice(at("app.on('activate', () => {")).split('\n').slice(0, 3).join('\n')).toContain('if (libraryBackupMode || libraryRestoreMode) return')
+  const activate = src.slice(at("app.on('activate', () => {")).split('\n').slice(0, 3).join('\n')
+  expect(activate).toMatch(/if \(libraryBackupMode \|\| libraryRestoreMode \|\| .*hasPendingAppUpdate\(.*\)\) return/)
 })
