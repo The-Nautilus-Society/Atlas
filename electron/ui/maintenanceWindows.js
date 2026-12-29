@@ -3,6 +3,7 @@
 // The cold splash is self-contained with no preload or renderer IPC. Render
 // only validated theme CSS and escaped text from the saved theme.
 const fs = require('node:fs')
+const path = require('node:path')
 const { readAvailableThemes } = require('../config/themeStore')
 
 function readMaintenanceConfig(configPath, fallback) {
@@ -42,7 +43,7 @@ const vars = theme => Object.entries(theme.colors).map(([key, value]) => '--' + 
 
 function page(theme, title, style, content) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
 <title>${escapeHtml(title)}</title><style>
 :root { ${vars(theme)}; }
 * { box-sizing: border-box; }
@@ -52,10 +53,18 @@ ${style}</style></head><body>${content}</body></html>`
 }
 
 function bootProgressHtml(theme, heading) {
+  // The same fixed, already-packaged Atlas app icon used by the native shell.
+  // Do not load arbitrary file paths or any remote/user-supplied image.
+  let logo = ''
+  try {
+    const bytes = fs.readFileSync(path.join(__dirname, '../../src/assets/ui/appicon.png'))
+    logo = `<img class="logo" alt="Atlas" src="data:image/png;base64,${bytes.toString('base64')}">`
+  } catch { /* no logo must not prevent maintenance */ }
   return page(theme, heading, `
 body { display: flex; align-items: center; }
 .wrap { width: 100%; padding: 20px 22px; }
-.heading { font-size: 15px; font-weight: 650; margin-bottom: 7px; overflow-wrap: anywhere; }
+.logo { display: block; width: 46px; height: 46px; object-fit: contain; margin: 0 auto 10px; }
+.heading { font-size: 15px; font-weight: 650; text-align: center; margin-bottom: 10px; overflow-wrap: anywhere; }
 .status { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 12px; color: var(--muted); }
 .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pct { color: var(--text); font-variant-numeric: tabular-nums; }
@@ -68,6 +77,7 @@ body { display: flex; align-items: center; }
   .bar.indeterminate { animation: none; width: 100%; opacity: .5; }
 }
 `, `<div class="wrap">
+${logo}
 <div class="heading">${escapeHtml(heading)}</div>
 <div class="status"><div class="msg" id="msg" role="status">Working&hellip;</div><span id="pct" class="pct"></span></div>
 <div class="track" id="track" role="progressbar" aria-label="Maintenance progress" aria-valuemin="0" aria-valuemax="100"><div class="bar indeterminate" id="bar"></div></div>

@@ -1555,8 +1555,8 @@ let bootProgressWindow = null
 function createBootProgressWindow(heading, config, theme) {
   const win = new BrowserWindow({
     width: 400,
-    height: 140,
-    ...getBootProgressPosition(config, 400, 140),
+    height: 190,
+    ...getBootProgressPosition(config, 400, 190),
     frame: false,
     resizable: false,
     minimizable: false,
