@@ -1299,6 +1299,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         onLoad={recomputeFeather}
         onBack={onBack}
         showBack={!barStuck}
+        navigation={navigation}
       />
 
       {Number(game?.atlas_removed_from_server) > 0 && (
