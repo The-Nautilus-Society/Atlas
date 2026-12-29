@@ -203,10 +203,11 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
     await check('Actual preview Back closes one layer at a time',async()=>{
       const heading=main.getByRole('heading',{name:'QA Installed Current',exact:true})
       const close=main.getByTitle('Close (Esc)')
+      const nextPreview=main.getByTitle('Next (→)')
       const preview=main.getByAltText('Preview 1').last()
       const inputs=[
         ['middle mouse',()=>preview.click({button:'middle'}),()=>heading.click({button:'middle'})],
-        ['middle on viewer button',()=>close.click({button:'middle'}),()=>heading.click({button:'middle'})],
+        ['middle on viewer button',()=>nextPreview.click({button:'middle'}),()=>heading.click({button:'middle'})],
         ['mouse side button',()=>preview.dispatchEvent('mousedown',{button:3,bubbles:true,cancelable:true}),()=>heading.dispatchEvent('mousedown',{button:3,bubbles:true,cancelable:true})],
         ['keyboard mapping',()=>main.keyboard.press('Control+ArrowLeft'),()=>main.keyboard.press('Control+ArrowLeft')],
         ['Backspace',()=>main.keyboard.press('Backspace'),()=>main.keyboard.press('Backspace')],
@@ -224,6 +225,7 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
         await second()
         await heading.waitFor({state:'detached'})
         await visible('QA Installed Current')
+        console.log('PASS one-layer preview Back:',name)
       }
       await shot(main,'13-preview-back')
     })
