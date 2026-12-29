@@ -30,6 +30,10 @@ describe('theme-aware maintenance windows', () => {
     expect(backupHtml).toContain('--progressForeground:#a1bc32')
     expect(backupHtml).toContain('--progressBackground:#304416')
     expect(backupHtml).toContain('role="progressbar"')
+    const logo = await fs.readFile(path.join(__dirname, '../src/assets/ui/appicon.png'))
+    expect(backupHtml).toContain('data:image/png;base64,' + logo.toString('base64'))
+    expect(backupHtml.indexOf('class="logo"')).toBeLessThan(backupHtml.indexOf('class="heading"'))
+
     expect((await fs.readFile(themeFile, 'utf8'))).toBe(JSON.stringify(theme))
   })
 
@@ -61,6 +65,8 @@ describe('theme-aware maintenance windows', () => {
     expect(html).not.toContain('https://example.invalid')
     expect(html).toContain('&lt;script&gt;danger()&lt;/script&gt;')
     expect(html).toContain("default-src 'none'; style-src 'unsafe-inline'")
+    expect(html).toContain('img-src data:')
     expect(require('../package.json').build.files).toContain('src/theme/themes.js')
+    expect(require('../package.json').build.files).toContain('src/assets/ui/**/*')
   })
 })
