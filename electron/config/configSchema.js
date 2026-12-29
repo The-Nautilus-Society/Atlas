@@ -228,6 +228,7 @@ const buildDefaultConfig = (dataDir = '') => ({
     themeId: 'default',
     layout: 'sidebar',
     detailLayout: '{"rows":[{"type":"columns","columns":[{"mode":"flex"},{"mode":"fixed","px":360}],"cells":[["previews"],["versions","rating","details","links","tags"]]}]}',
+    detailRelatedSplit: false,
     navDisplayMode: 'icons',
     accentBarEnabled: true,
     filterSidebarSide: 'right',

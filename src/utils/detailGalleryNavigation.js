@@ -44,13 +44,14 @@ export function detailKeyDirection(event, { blocked = false } = {}) {
 // blacklist immediately shrinks the live result set. Keep only reviewed keys,
 // ask the original Discovery query for the first remaining row, and let the
 // existing live eligibility/filter/ordering pipeline do the work.
-export function createDiscoverySession(query) {
-  return { kind: 'discovery', query, seen: new Set(), game: null, index: 0, total: 0 }
+export function createDiscoverySession(query, recommendedOrder = false) {
+  return { recommendedOrder, kind: 'discovery', query, seen: new Set(), game: null, index: 0, total: 0 }
 }
 
 export async function loadDiscoveryStep(session, fetchPage) {
   const result = await fetchPage({ ...session.query, offset: 0, limit: 50, includeTotal: true,
-    options: { discoveryExcludedKeys: [...session.seen] } })
+    options: { discoveryExcludedKeys: [...session.seen],
+      recommendedOrder: session.recommendedOrder, refreshAffinity: session.seen.size === 0 } })
   const rows = Array.isArray(result) ? result : result?.games || []
   const row = rows.find(game => game?.catalogKey && !session.seen.has(game.catalogKey))
   const game = row ? { ...normalizeGameForRenderer(row), isCatalogEntry: true, isMetadataOnly: true } : null

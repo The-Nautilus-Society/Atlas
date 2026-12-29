@@ -23,6 +23,17 @@ test('Discovery walks live filtered results without offset skips or repeated dec
  expect(fetchPage.mock.calls.every(([args])=>args.offset===0 && args.filters===query.filters && args.search===query.search)).toBe(true)
 })
 
+test('recommendation order is opt-in and refreshes at queue start, not each Skip',async()=>{
+  const query={filters:{installState:'discovery'}}
+  const fetchPage=vi.fn().mockResolvedValue({games:[row(1),row(2)],total:2})
+  const first=await loadDiscoveryStep(createDiscoverySession(query,true),fetchPage)
+  await loadDiscoveryStep({...first,seen:new Set(['atlas:1'])},fetchPage)
+  expect(fetchPage.mock.calls[0][0].options).toMatchObject({recommendedOrder:true,refreshAffinity:true})
+  expect(fetchPage.mock.calls[1][0].options).toMatchObject({recommendedOrder:true,refreshAffinity:false})
+  await loadDiscoveryStep(createDiscoverySession(query),fetchPage)
+  expect(fetchPage.mock.calls[2][0].options.recommendedOrder).toBe(false)
+})
+
 test('rechecks exact live eligibility before acting, and propagates a failed read',async()=>{
  const session={...createDiscoverySession({search:{},filters:{installState:'discovery'}}),game:row(2)}
  const fetch=vi.fn().mockResolvedValue({games:[row(2)]})

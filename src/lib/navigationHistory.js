@@ -60,6 +60,14 @@ export function backToView(history) {
   return null
 }
 
+// A related-card opening is a child of the current detail page rather than
+// another gallery result. Its Back button returns to the parent title.
+export function backFromDetail(history) {
+  return currentSnapshot(history)?.relatedOrigin === true && history.entries[history.index - 1]?.view === 'detail'
+    ? goBack(history)
+    : backToView(history)
+}
+
 export function goForward(history) {
   if (history.index >= history.entries.length - 1) return null
   const index = history.index + 1

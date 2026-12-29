@@ -16,6 +16,7 @@ import PreviewLightbox from './page/PreviewLightbox.jsx'
 import HoverVideo from './page/HoverVideo.jsx'
 import DetailPanelGrid, { DEFAULT_DETAIL_LAYOUT } from './page/DetailPanelGrid.jsx'
 import DetailTagsPanel from './page/DetailTagsPanel.jsx'
+import RelatedTitles from './page/RelatedTitles.jsx'
 import SearchableDetailValue from './page/SearchableDetailValue.jsx'
 import { isSecondaryModeClick, detailFieldForLabel, escClosesDetail } from '../../utils/metadataSearch.js'
 import SafeImage from '../ui/SafeImage.jsx'
@@ -150,7 +151,7 @@ const isTextInputTarget = (target) => {
 }
 
 const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRatingFor = null,
-  onRatingOpened,
+  onRatingOpened, onOpenRelated = null,
   // Called after a successful blacklist so App can close this page; the title
   // it shows is about to disappear from Browse.
   onBlacklisted = null,
@@ -238,6 +239,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // Customizable 3-column panel layout (shared across all games, saved to config
   // under Appearance.detailLayout). editingLayout toggles drag-and-drop.
   const [detailLayout, setDetailLayout] = useState(DEFAULT_DETAIL_LAYOUT)
+  const [relatedSplit, setRelatedSplit] = useState(false)
   const [editingLayout, setEditingLayout] = useState(false)
   // The About/description panel is hidden by default; toggled by the info
   // button in the action bar. Its Read More expansion is internal to the panel.
@@ -464,6 +466,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         // user removed them all.
         if (!canceled) setMetadataSourceOrder(config?.Metadata?.sourceOrder ?? null)
         // Load the shared detail-panel layout.
+        if (!canceled) setRelatedSplit(config?.Appearance?.detailRelatedSplit === true || config?.Appearance?.detailRelatedSplit === 'true')
         try {
           const raw = config?.Appearance?.detailLayout
           if (raw && !canceled) {
@@ -1261,18 +1264,35 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   }
 
   // Persist the shared detail-panel layout to config (Appearance.detailLayout).
-  const handleLayoutChange = async (nextLayout) => {
+  const handleLayoutChange = async (nextLayout, resetRelated = false) => {
     setDetailLayout(nextLayout)
+    if (resetRelated) setRelatedSplit(false)
     try {
       const config = await window.electronAPI.getConfig()
       const newConfig = {
         ...config,
-        Appearance: { ...config.Appearance, detailLayout: JSON.stringify(nextLayout) },
+        Appearance: { ...config.Appearance, detailLayout: JSON.stringify(nextLayout), ...(resetRelated ? {detailRelatedSplit:false} : {}) },
       }
       const result = await window.electronAPI.saveSettings(newConfig)
       if (result?.success === false) console.error('Failed to save detail layout:', result.error)
     } catch (err) {
       console.error('Failed to save detail layout:', err)
+    }
+  }
+
+  // Keep this separate from the drag layout JSON, so saving a column or
+  // opening an older layout never drops the user's split-row preference.
+  const changeRelatedSplit = async (enabled) => {
+    setRelatedSplit(enabled)
+    try {
+      const config = await window.electronAPI.getConfig()
+      const result = await window.electronAPI.saveSettings({
+        ...config, Appearance: {...config.Appearance, detailRelatedSplit: enabled},
+      })
+      if (result?.success === false) throw new Error(result.error)
+    } catch (err) {
+      setRelatedSplit(!enabled)
+      console.error('Failed to save related titles layout:', err)
     }
   }
 
@@ -1583,7 +1603,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           <div className="mb-4 flex items-center gap-2 rounded border border-accent/50 bg-accent/10 px-3 py-2 text-sm">
             <i className="fas fa-up-down-left-right text-accent" aria-hidden="true"></i>
             <span className="flex-1">Editing layout — drag panels between columns, add/remove columns and set each column's width, or drop a panel into a full-width row. Changes save automatically.</span>
-            <button onClick={() => handleLayoutChange(DEFAULT_DETAIL_LAYOUT)} className="px-3 py-1 rounded border border-border bg-secondary hover:bg-selected">Reset to defaults</button>
+            {onOpenRelated && <label className="flex items-center gap-2"><input type="checkbox" checked={relatedSplit} onChange={event => changeRelatedSplit(event.target.checked)} /> Split related title rows</label>}
+            <button onClick={() => handleLayoutChange(DEFAULT_DETAIL_LAYOUT, true)} className="px-3 py-1 rounded border border-border bg-secondary hover:bg-selected">Reset to defaults</button>
             <button onClick={() => setEditingLayout(false)} className="px-3 py-1 rounded bg-accent text-white hover:bg-accentHover">Done</button>
           </div>
         )}
@@ -1834,6 +1855,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             ) : null,
           }}
         />
+        {onOpenRelated && !navigation?.discovery && <RelatedTitles game={game} split={relatedSplit} onSelect={onOpenRelated} />}
       </div>
 
       <PreviewLightbox
