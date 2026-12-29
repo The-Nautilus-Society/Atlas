@@ -27,6 +27,7 @@ export default function ActionBar({
   // Opens the mirror picker. Falls back to the old behaviour when the
   // caller has not wired it, so the button is never dead.
   onOpenUpdate = null,
+  navigation = null, navigationBlocked = false,
 }) {
   // Routing lives in gameDetailUtils.resolveActionBarRoutes so it is asserted
   // rather than expressed as a chain of || inside JSX — see the note there on
@@ -396,6 +397,15 @@ export default function ActionBar({
           </button>
         </div>
       </div>
+      {navigation && (
+        <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-1.5 text-xs text-muted border-t border-border/50" aria-label="Detail gallery navigation">
+          <button type="button" title="Previous title (Left arrow)" disabled={navigationBlocked || navigation.busy || navigation.index <= 0}
+            onClick={() => navigation.onMove(-1)} className="rounded px-2 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">← Previous</button>
+          <span className="tabular-nums" aria-live="polite">{navigation.index + 1} / {navigation.total}</span>
+          <button type="button" title="Next title (Right arrow)" disabled={navigationBlocked || navigation.busy || navigation.index >= navigation.total - 1}
+            onClick={() => navigation.onMove(1)} className="rounded px-2 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">Next →</button>
+        </div>
+      )}
     </div>
   )
 }

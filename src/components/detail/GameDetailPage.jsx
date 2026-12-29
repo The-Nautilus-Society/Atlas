@@ -8,6 +8,7 @@ import {
 import { canEditTags as canEditTagsFor } from '../../utils/tagEditing.js'
 import { useTagState } from '../../hooks/useTagState.js'
 import HeroBanner from './page/HeroBanner.jsx'
+import { detailKeyDirection } from '../../utils/detailGalleryNavigation.js'
 import ActionBar from './page/ActionBar.jsx'
 import LatestVersionToggle from './page/LatestVersionToggle.jsx'
 import InfoPanel from './page/InfoPanel.jsx'
@@ -162,6 +163,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   onMetadataSearch = null,
   // Falls back to Browse when App passes no click-to-search mode.
   defaultSearchMode = 'browse',
+  navigation = null, navigationBlocked = false,
 }) => {
   const [previews, setPreviews] = useState([])
   const [movieThumbs, setMovieThumbs] = useState({}) // video url -> steam thumbnail url
@@ -559,8 +561,16 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // Escape closes the page, but only when nothing else owns the key: the
   // lightbox closes itself and open modals keep focus.
   useEffect(() => {
-    const modalOpen = ratingModalOpen || refreshModalOpen || installSourceModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
+    const modalOpen = ratingModalOpen || refreshModalOpen || installSourceModalOpen || externalLinksModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
     const onKey = (event) => {
+      if (navigation && !navigation.busy) {
+        const direction = detailKeyDirection(event, { blocked: navigationBlocked || modalOpen || lightboxIndex !== null || editingLayout || wishlistBusy || blacklistBusy })
+        if (direction) {
+          event.preventDefault()
+          if (navigation.index + direction >= 0 && navigation.index + direction < navigation.total) navigation.onMove(direction)
+          return
+        }
+      }
       if (event.key !== 'Escape') return
       if (!escClosesDetail({
         consumed: event.defaultPrevented === true,
@@ -572,7 +582,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [lightboxIndex, ratingModalOpen, refreshModalOpen, installSourceModalOpen, linuxLaunchOpen, folderError, onBack])
+  }, [lightboxIndex, ratingModalOpen, refreshModalOpen, installSourceModalOpen, externalLinksModalOpen, linuxLaunchOpen, folderError, dialog, onBack, navigation, navigationBlocked, editingLayout, wishlistBusy, blacklistBusy])
 
   // Authoritative launch state, driven by the main process: RUNNING is held for
   // the lifetime of the game process (tracked launches) and released on exit.
@@ -1285,6 +1295,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       <div ref={stickySentinelRef} style={{ height: 0 }} aria-hidden="true" />
 
       <ActionBar
+        navigation={navigation}
+        navigationBlocked={navigationBlocked || wishlistBusy || blacklistBusy || editingLayout}
         game={game}
         actionVersion={actionVersion}
         latestVersion={latestVersion}

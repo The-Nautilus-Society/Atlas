@@ -56,6 +56,7 @@ import {
   buildWishlistPayload, canToggleWishlist, isGameInstalled,
 } from './utils/wishlistPayload.js'
 import { shouldRefetchCatalog } from './utils/wishlistRefresh.js'
+import { createDetailGallery, detailGalleryKey, loadDetailNeighbor } from './utils/detailGalleryNavigation.js'
 import { formatPercent, formatProgressNumber, sanitizePercentText } from './utils/formatPercent.js'
 import { BROWSE_MODE_ENABLED } from './features.js'
 import {
@@ -147,6 +148,19 @@ export class AppErrorBoundary extends Component {
 
 const App = () => {
   const [selectedGame, setSelectedGame] = useState(null)
+  const [detailGallery, setDetailGalleryState] = useState(null)
+  const detailGalleryRef = useRef(null)
+  const detailScrollRef = useRef(null)
+  const selectionEpochRef = useRef(0)
+  // A ref lets an asynchronous neighbor response verify that Back or another
+  // title selection has not already replaced its originating session.
+  const setDetailGallery = useCallback((session) => {
+    detailGalleryRef.current = session
+    setDetailGalleryState(session)
+  }, [])
+  useEffect(() => {
+    if (!selectedGame) setDetailGallery(null)
+  }, [selectedGame, setDetailGallery])
   const [startupViewRestored, setStartupViewRestored] = useState(false)
   const [sidebarMode, setSidebarMode] = useState(SIDE_PANEL_MODES.GAMES)
   const [libraryMode, setLibraryMode] = useState('local')
@@ -379,6 +393,7 @@ const App = () => {
 
   const applySnapshot = useCallback((snapshot, canBrowse = browseAvailableRef.current) => {
     if (!snapshot) return
+    setDetailGallery(null)
     if (snapshot.view === 'detail') {
       const restored = snapshot.game ?? null
       setSelectedGame(restored)
@@ -451,7 +466,7 @@ const App = () => {
         handleFilterChange(defaults)
       }
     }
-  }, [handleFilterChange, wishlistIdentityKeys, filtersForView])
+  }, [handleFilterChange, wishlistIdentityKeys, filtersForView, setDetailGallery])
 
   // Shared by the step-by-step Back (goBack) and the detail page's Back
   // (backToView), which differ only in how far back they land.
@@ -779,9 +794,10 @@ const App = () => {
   // first. Closing without a history entry would leave Forward with nothing
   // to return to.
   const handleDetailBack = useCallback(() => {
+    setDetailGallery(null)
     if (stepBackTo(backToView(viewHistory))) return
     goBackToLibrary()
-  }, [stepBackTo, viewHistory, goBackToLibrary])
+  }, [stepBackTo, viewHistory, goBackToLibrary, setDetailGallery])
 
   const goHome = useCallback(() => {
     recordNavigation('library', null, { savedFilterId: '', collectionId: null })
@@ -1030,9 +1046,12 @@ const App = () => {
     window.electronAPI.runContextAction?.(data)
   }, [toast, openUpdateModal])
 
-  const selectGame = useCallback((game) => {
+  const selectGame = useCallback((game, keepGallery = false) => {
+    if (!keepGallery) setDetailGallery(null)
+    const epoch = ++selectionEpochRef.current
     const selected = withWishlistStates([game], wishlistIdentityKeys)[0] || game
     setSelectedGame(selected)
+    if (detailScrollRef.current) detailScrollRef.current.scrollTop = 0
     if (selected) recordNavigation('detail', selected)
     const localRecordId = game?.isMetadataOnly ? getLocalRecordIdForCatalogRow(selected) : null
     const recordIdToLoad = localRecordId || game?.record_id
@@ -1047,8 +1066,11 @@ const App = () => {
       .then((updatedGame) => {
         const normalizedGame = normalizeGameForRenderer(updatedGame)
         if (normalizedGame) {
-          setSelectedGame(localRecordId
-            ? {
+          // A second arrow/click or Back can happen while IPC hydrates a
+          // local game. Only the still-current opening may replace the tile.
+          setSelectedGame(current => epoch === selectionEpochRef.current && current &&
+            detailGalleryKey(current) === detailGalleryKey(selected)
+            ? (localRecordId ? {
                 ...normalizedGame,
                 isWishlisted: selected.isWishlisted === true,
                 atlas_id: normalizedGame.atlas_id ?? selected.atlas_id,
@@ -1057,12 +1079,45 @@ const App = () => {
                 steam_id: normalizedGame.steam_id ?? selected.steam_id,
               }
             : (withWishlistStates([normalizedGame], wishlistIdentityKeys)[0] || normalizedGame))
+            : current)
         }
       })
       .catch((error) =>
         console.error(`Failed to refresh selected game ${recordIdToLoad}:`, error)
       )
-  }, [wishlistIdentityKeys, recordNavigation])
+  }, [wishlistIdentityKeys, recordNavigation, setDetailGallery])
+
+  // Grid and list selections share the exact filtered order; external links
+  // and downloads use selectGame alone because they did not open this grid.
+  const selectGalleryGame = useCallback((game) => {
+    setDetailGallery(createDetailGallery(filteredGames, game, libraryMode === 'catalog'
+      ? { search: catalogSearch, filters: catalogQueryFilters } : null))
+    selectGame(game, true)
+  }, [filteredGames, libraryMode, catalogSearch, catalogQueryFilters, selectGame, setDetailGallery])
+
+  const moveDetail = useCallback(async (direction) => {
+    const session = detailGalleryRef.current
+    if (!session || session.busy) return
+    const pending = { ...session, busy: true }
+    setDetailGallery(pending)
+    try {
+      const next = await loadDetailNeighbor(session, direction, args => window.electronAPI.getCatalogGames(args))
+      if (detailGalleryRef.current !== pending) return
+      if (!next) {
+        setDetailGallery(session)
+        if (session.index + direction >= 0 && session.index + direction < session.total) {
+          toast.info('Browse results changed', { message: 'Return to the gallery to reopen the current results.' })
+        }
+        return
+      }
+      setDetailGallery(next)
+      selectGame(next.game, true)
+    } catch (error) {
+      if (detailGalleryRef.current !== pending) return
+      setDetailGallery(session)
+      toast.error('Could not open adjacent title', { message: error.message })
+    }
+  }, [selectGame, setDetailGallery, toast])
 
   // Opens the rating modal for a title chosen from a context menu in the grid or
   // tree. Real dependencies, so it sees the current games list rather than the
@@ -1218,7 +1273,7 @@ const App = () => {
         <GameBanner
           game={game}
           templateScope={templateScope}
-          onSelect={() => selectGame(game)}
+          onSelect={() => selectGalleryGame(game)}
           onContextMenu={openGameContextMenu}
           onOpenUpdate={openUpdateModal}
         />
@@ -2671,7 +2726,7 @@ const App = () => {
               expandedIds={expandedCollectionIds}
               onToggleExpanded={toggleCollectionExpanded}
               selectedRecordId={selectedGame?.record_id}
-              onSelectGame={selectGame}
+              onSelectGame={selectGalleryGame}
               onGameContextMenu={openGameContextMenu}
               emptyMessage={
                 libraryMode === 'catalog'
@@ -2824,12 +2879,15 @@ const App = () => {
               scrollbar-gutter keeps the detail pane's width constant whether
               or not its content currently overflows. */}
           <div
+            ref={detailScrollRef}
             className={`flex-1 min-h-0 ${selectedGame ? 'overflow-y-auto library-scroll-pane' : 'overflow-hidden'}`}
           >
           {selectedGame ? (
             <GameDetailPage
               key={selectedGame.record_id}
               game={selectedGame}
+              navigation={detailGallery ? { index: detailGallery.index, total: detailGallery.total, busy: detailGallery.busy, onMove: moveDetail } : null}
+              navigationBlocked={Boolean(updateModalGame) || updateAllOpen || refreshLibraryModalOpen || libraryUpdateModalOpen || aboutOpen || releaseNotesOpen}
               onOpenUpdate={openUpdateModal}
               onBack={handleDetailBack}
               onRefresh={refreshDetailGame}
