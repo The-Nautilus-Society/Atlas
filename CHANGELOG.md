@@ -6,6 +6,10 @@ Stable release history. Nightly builds are tracked in
 0.9.14 is explained in [legacy-tag-history.md](./legacy-tag-history.md).
 
 
+## 0.9.21
+
+- Signed updater verification release. No runtime changes from 0.9.20; provides a real published target for direct Windows upgrades and channel-switch testing (#567).
+
 ## 0.9.20
 
 ### Windows updater
