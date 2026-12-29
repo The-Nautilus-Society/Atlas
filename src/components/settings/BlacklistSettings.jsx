@@ -6,6 +6,7 @@ const SOURCE_LABELS = {
   steam: 'Steam',
   gog: 'GOG',
   atlas: 'Atlas',
+  creator: 'Hidden creator',
 }
 
 // blacklisted_at is stored in seconds, like the wishlist's flagged_at.
@@ -15,8 +16,7 @@ const formatBlacklistedAt = (seconds) => {
   return new Date(value * 1000).toLocaleDateString()
 }
 
-// The only place a blacklisted title can be seen again, so it is also the only
-// way to undo one: Browse no longer shows the title to un-blacklist it from.
+// Unhide titles or creators here, even when none of their tiles appear in Browse.
 const BlacklistSettings = () => {
   const [entries, setEntries] = useState([])
   const [loaded, setLoaded] = useState(false)
@@ -40,8 +40,7 @@ const BlacklistSettings = () => {
     return () => { if (typeof off === 'function') off() }
   }, [])
 
-  // The row goes straight back to the main process: removeBlacklistEntry keys
-  // on the stored identity_key, which the row already carries.
+  // Both titles and creators use the same exact stored identity_key.
   const handleRemove = async (entry) => {
     setRemovingKey(entry.identity_key)
     try {
@@ -49,7 +48,7 @@ const BlacklistSettings = () => {
       await reload()
     } catch (err) {
       console.error('Error removing blacklist entry:', err)
-      alert('Failed to remove this game from the blacklist.')
+      alert('Failed to remove this entry from the blacklist.')
     } finally {
       setRemovingKey('')
     }
@@ -59,10 +58,10 @@ const BlacklistSettings = () => {
     <div className="p-5 text-text">
       <h2 className="text-xl font-bold mb-2 text-aliceblue">Blacklist</h2>
       <p className="text-sm text-text mb-4">
-        Games you blacklisted are hidden from Browse. Remove one to show it in Browse again.
+        Blacklisted games and creators are hidden from Browse, except titles already in your library. Remove an entry to show it again.
       </p>
       {loaded && entries.length === 0 ? (
-        <p className="text-text">No blacklisted games.</p>
+        <p className="text-text">No blacklisted games or creators.</p>
       ) : (
         <ul className="space-y-2">
           {entries.map((entry) => {

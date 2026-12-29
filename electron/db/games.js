@@ -865,7 +865,10 @@ const deleteVersion = (recordId, version) =>
       `DELETE FROM versions WHERE record_id = ? AND version = ?`,
       [recordId, version],
       function (err) {
-        err ? reject(err) : resolve({ changes: this.changes });
+        if (err) return reject(err);
+        const { invalidateCatalogPathValidation } = require('./catalogLibraryScope');
+        invalidateCatalogPathValidation(getDb(), recordId);
+        resolve({ changes: this.changes });
       },
     );
   });

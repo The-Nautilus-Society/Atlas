@@ -1,0 +1,73 @@
+name: Browse discovery disposable packaged QA
+on:
+  push:
+    branches: [dot/atlas-browse-discovery-test]
+permissions:
+  contents: read
+jobs:
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: win
+          - os: ubuntu-latest
+            target: linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install build dependencies
+        run: npm ci
+      - name: Build unsigned unpacked application (never publish)
+        shell: bash
+        run: |
+          npm run build:extension
+          npx vite build
+          node scripts/check-built-settings.js
+          npx electron-builder --${{ matrix.target }} --x64 --dir -p never
+      - name: Archive untouched portable build and prepare disposable QA copy
+        run: python qa/setup_browse_package.py
+      - name: Upload unsigned portable test build
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-browse-test-${{ matrix.target }}-${{ github.sha }}
+          path: atlas-browse-test-artifact/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Install isolated Playwright controller
+        shell: bash
+        run: npm install --no-save --prefix "$RUNNER_TEMP/atlas-qa-driver" playwright@1.62.1
+      - name: Exercise packaged Windows client
+        if: runner.os == 'Windows'
+        run: node qa/packaged-browse.cjs
+      - name: Ensure Linux Xvfb dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth
+          fi
+      - name: Exercise packaged Linux client under Xvfb
+        if: runner.os == 'Linux'
+        run: xvfb-run -a --server-args="-screen 0 1600x1200x24" node qa/packaged-browse.cjs
+      - name: Screenshots and assertion evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-browse-qa-${{ matrix.target }}-${{ github.sha }}
+          path: atlas-browse-qa-evidence/
+          if-no-files-found: warn
+          retention-days: 7

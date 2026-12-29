@@ -49,6 +49,7 @@ import { useAppUpdate } from './hooks/useAppUpdate.js'
 import { useWindowState } from './hooks/useWindowState.js'
 import { useTheme } from './theme/ThemeProvider.jsx'
 import { useBannerTemplate } from './theme/BannerTemplateProvider.jsx'
+import { bannerViewFor } from './theme/bannerViewScopes.js'
 import { normalizeGameForRenderer } from './utils/gameDisplay.js'
 import { getWishlistIdentityKey, withWishlistStates } from './utils/wishlistIdentity.js'
 import {
@@ -172,7 +173,8 @@ const App = () => {
   // Legacy (pre-layout-schema) templates don't carry width/height, so they
   // fall back to the classic default — same behavior as before this was
   // centralized.
-  const selectedBannerTemplate = useBannerTemplate()
+  const templateScope = bannerViewFor(libraryMode, activeSavedFilterId)
+  const selectedBannerTemplate = useBannerTemplate(templateScope)
   const bannerSize = useMemo(() => {
     const layout = selectedBannerTemplate?.type === 'layout' ? selectedBannerTemplate.value : null
     const total = getBannerTotalSize(layout || {})
@@ -976,6 +978,10 @@ const App = () => {
   // menus share handleContextAction — confirmations and delete safeguards
   // included.
   const runGameContextAction = useCallback((data) => {
+    if (data.action === 'downloadVersionRequested') {
+      openUpdateModal(data.game)
+      return
+    }
     if (data.action === 'toggleWishlist') {
       // Optimistic UI: flip the identity key and detail-panel flag before the
       // DB round-trip. The grid row updates in place through the existing
@@ -1006,7 +1012,7 @@ const App = () => {
       // otherwise just stay put with no explanation.
       window.electronAPI.runContextAction?.(data).then((result) => {
         if (result?.success === false) {
-          toast.error('Could not blacklist this game', { message: result.error || 'Unknown error' })
+          toast.error(data.kind === 'creator' ? 'Could not hide this creator' : 'Could not blacklist this game', { message: result.error || 'Unknown error' })
         }
       })
       return
@@ -1022,7 +1028,7 @@ const App = () => {
       return
     }
     window.electronAPI.runContextAction?.(data)
-  }, [toast])
+  }, [toast, openUpdateModal])
 
   const selectGame = useCallback((game) => {
     const selected = withWishlistStates([game], wishlistIdentityKeys)[0] || game
@@ -1211,6 +1217,7 @@ const App = () => {
       >
         <GameBanner
           game={game}
+          templateScope={templateScope}
           onSelect={() => selectGame(game)}
           onContextMenu={openGameContextMenu}
           onOpenUpdate={openUpdateModal}
@@ -1348,6 +1355,11 @@ const App = () => {
       return next
     })
     await fetchWishlistGames()
+    // The detail page writes directly, unlike context menus which broadcast.
+    // Refresh the server-filtered row set before returning to Discovery.
+    if (shouldRefetchCatalog(undefined, catalogQueryFiltersRef.current, browseAvailableRef.current)) {
+      fetchCatalogGames({ search: catalogSearchRef.current, filters: catalogQueryFiltersRef.current })
+    }
     if (libraryMode === 'wishlist' && result.isWishlisted === false) {
       setSelectedGame((current) => {
         if (!current) return current
@@ -1359,7 +1371,7 @@ const App = () => {
         return { ...current, isWishlisted: result.isWishlisted !== false }
       })
     }
-  }, [fetchWishlistGames, libraryMode])
+  }, [fetchWishlistGames, libraryMode, fetchCatalogGames])
 
   // The detail page for a title that was just blacklisted has nothing left to
   // show, so it closes back to the grid. Refreshing Browse is left to the
@@ -1972,6 +1984,19 @@ const App = () => {
       }
     }
 
+    let scopedBrowseRefreshTimer
+    const refreshScopedBrowse = () => {
+      const filters = catalogQueryFiltersRef.current
+      if (!browseAvailableRef.current || libraryModeRef.current !== 'catalog' ||
+          (!['installed', 'uninstalled', 'discovery'].includes(filters.installState) && !filters.updateAvailable)) return
+      clearTimeout(scopedBrowseRefreshTimer)
+      scopedBrowseRefreshTimer = setTimeout(() => {
+        if (browseAvailableRef.current && libraryModeRef.current === 'catalog') {
+          fetchCatalogGames({ search: catalogSearchRef.current, filters: catalogQueryFiltersRef.current })
+        }
+      }, 250)
+    }
+
     const handleGameImported = (event, recordId) => {
       console.log(`Game imported: recordId ${recordId}`)
       window.electronAPI.getGame(recordId)
@@ -1980,6 +2005,7 @@ const App = () => {
     }
 
     const handleGameUpdated = (event, payload) => {
+      refreshScopedBrowse()
       if (payload && typeof payload === 'object') {
         replaceGameInState(payload)
         return
@@ -1988,6 +2014,7 @@ const App = () => {
     }
 
     const handleGameDeleted = (recordId) => {
+      refreshScopedBrowse()
       removeGameFromState(recordId)
       setSelectedGame((current) => (current?.record_id === recordId ? null : current))
       if (gridRef.current) {
@@ -2043,9 +2070,9 @@ const App = () => {
     // optimistically in runGameContextAction, so catalogWithWishlist recomputes
     // without replacing the array -- no flash, no fetchCatalogGames needed.
     // shouldRefetchCatalog owns the exception cases (see wishlistRefresh.js):
-    // the extension has no optimistic path, and a wishlistOnly Browse filter
+    // the extension has no optimistic path, and a Wishlist-only or Discovery Browse filter
     // decides its row set server-side so the optimistic flip cannot remove a
-    // row from it. loadWishlistIdentities() above has already re-read the DB,
+    // row from it. loadWishlistIdentities() re-reads the DB,
     // so this also reverts an optimistic flip whose write failed.
     const handleWishlistUpdated = async (payload) => {
       if (payload?.source === 'asset-processing') {
@@ -2053,14 +2080,21 @@ const App = () => {
         setSelectedGame(current => entries.find(entry => entry.record_id === current?.record_id) || current)
         return
       }
+      // Discovery's row set changes at the moment the wishlist write lands.
+      // Do not wait for a potentially large local library re-read before
+      // starting the filtered catalog query.
+      const catalogRefresh = shouldRefetchCatalog(payload, catalogQueryFiltersRef.current, browseAvailableRef.current)
+        ? fetchCatalogGames({ search: catalogSearchRef.current, filters: catalogQueryFiltersRef.current })
+        : null
+      // The Library fetch still validates paths synchronously. Let Discovery
+      // return its new page before that potentially expensive work starts.
+      if (catalogQueryFiltersRef.current.installState === 'discovery') await catalogRefresh
       await Promise.all([
         fetchWishlistGames(),
         loadWishlistIdentities(),
         fetchGames(),
+        catalogRefresh,
       ])
-      if (shouldRefetchCatalog(payload, catalogQueryFiltersRef.current, browseAvailableRef.current)) {
-        fetchCatalogGames({ search: catalogSearchRef.current, filters: catalogQueryFiltersRef.current })
-      }
       setSelectedGame((current) => {
         if (!current) return current
         window.electronAPI.isWishlistEntry?.(current).then((isWish) => {
@@ -2187,6 +2221,7 @@ const App = () => {
     debounceResize()
 
     return () => {
+      clearTimeout(scopedBrowseRefreshTimer)
       window.electronAPI.removeUpdateStatusListener?.()
       if (typeof removeMetadataListener === 'function') removeMetadataListener()
       if (typeof removeClickModeListener === 'function') removeClickModeListener()

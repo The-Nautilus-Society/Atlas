@@ -164,7 +164,7 @@ const fieldPassesConditions = (field, game) => {
   const isCatalog = isCatalogGame(game)
   const isWishlist = game.isWishlisted === true
   const isInstalled = game.hasInstalledVersion !== false || game.isInstalled === true
-  if (conditions.localOnly && isCatalog) return false
+  if (conditions.localOnly && isCatalog && game?.hasLocalBannerData !== true) return false
   if (conditions.browseOnly && !isCatalog) return false
   if (conditions.wishlistOnly && !isWishlist) return false
   if (conditions.installedOnly && !isInstalled) return false
