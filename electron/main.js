@@ -68,6 +68,7 @@ const { PlatformUpdateProvider } = require('./update/platformUpdateProvider')
 const { pending: hasPendingAppUpdate, loadPin: loadWindowsUpdatePin, runColdWindowsUpdate, finishingWindowsUpdate, finishWindowsUpdate } = require('./update/windowsUpdateCold')
 const { scheduleRequest: scheduleWindowsUpdate } = require('./update/windowsUpdateRequest')
 const { stageWindowsRelease, rememberInstalledManifest } = require('./update/windowsUpdateDownload')
+const { readMaintenanceConfig, maintenanceTheme, bootProgressHtml, dialogUrl } = require('./ui/maintenanceWindows')
 // Native packaged helper tests must pass before enabling the real path.
 const WINDOWS_STAGED_ENABLED = true
 const ini = require('ini')
@@ -961,11 +962,11 @@ async function installWindowsUpdate(ctx) {
   if (!staged || staged.version !== updateInfo?.version || staged.channel !== activeAppUpdateBranch) return { success: false, error: 'Download and verify the selected update first.' }
   const busy = () => activeImportSession || activeScanSession || activeLibraryValidation || ctx.isInstallInProgress?.()
   if (busy() || hasPendingBackup(dataDir) || getRestoreRequest(dataDir) || getRestoreJournal(dataDir)) return { success: false, error: 'Finish active imports, inspections or database maintenance before restarting.' }
-  const confirmation = await dialog.showMessageBox({ type: 'question', title: 'Atlas update', message: `Install Atlas ${staged.version} and restart?`,
-    detail: 'Finish any active downloads and imports first. Atlas will back up and verify the library, apply only the signed runtime files in this installation, then restart.', buttons: ['Back up and restart', 'Not now'], defaultId: 0, cancelId: 1, noLink: true })
-  if (confirmation.response !== 0) return { success: true, canceled: true }
+  // Only the explicit install and download-and-install IPC actions reach
+  // here. Their buttons already announce backup and restart; do not require
+  // a second confirmation. The download-only action never activates.
   const manager = require('./downloads/downloadManager')
-  if (busy() || windowsStage !== staged || activeAppUpdateBranch !== staged.channel || !manager.beginUpdateMaintenance()) return { success: false, error: 'Atlas has active work or the selected update changed. Wait for it to finish and try again.' }
+  if (busy() || hasPendingBackup(dataDir) || getRestoreRequest(dataDir) || getRestoreJournal(dataDir) || windowsStage !== staged || activeAppUpdateBranch !== staged.channel || !manager.beginUpdateMaintenance()) return { success: false, error: 'Atlas has active work or the selected update changed. Wait for it to finish and try again.' }
   try {
     scheduleWindowsUpdate({ install: path.dirname(process.execPath), workspace: staged.workspace, currentVersion: app.getVersion(), nextVersion: staged.version,
       baseline: getInstalledVersionForBranch(staged.channel), key: loadWindowsUpdatePin() })
@@ -1321,8 +1322,8 @@ function toBoundsBoolean(value) {
   return value === true || value === 'true' || value === 1 || value === '1'
 }
 
-function getSavedWindowBounds(name) {
-  const section = appConfig?.WindowBounds || {}
+function getSavedWindowBounds(name, config = appConfig) {
+  const section = config?.WindowBounds || {}
   const key = getWindowStateKey(name)
   const x = Number(section[`${key}X`])
   const y = Number(section[`${key}Y`])
@@ -1385,23 +1386,11 @@ function clampBoundsToDisplay({ x, y, width, height }) {
   }
 }
 
-function getCenteredBoundsOnMain(width, height) {
+function getCenteredBounds(width, height, parentBounds) {
   const w = Math.max(1, Math.round(width))
   const h = Math.max(1, Math.round(height))
   try {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      const mainBounds = mainWindow.getBounds()
-      const x = Math.round(mainBounds.x + (mainBounds.width - w) / 2)
-      const y = Math.round(mainBounds.y + (mainBounds.height - h) / 2)
-      return clampBoundsToDisplay({ x, y, width: w, height: h })
-    }
-    // No main window to center on (shouldn't normally happen — every one
-    // of these is only ever opened from within the running app) — fall
-    // back to centering on whichever display currently has the cursor,
-    // same as Electron's own default placement for a window with no x/y
-    // at all.
-    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-    const area = display.workArea
+    const area = parentBounds || screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
     return clampBoundsToDisplay({
       x: Math.round(area.x + (area.width - w) / 2),
       y: Math.round(area.y + (area.height - h) / 2),
@@ -1409,14 +1398,27 @@ function getCenteredBoundsOnMain(width, height) {
       height: h,
     })
   } catch (err) {
-    // Centering is a nice-to-have, not something that should ever be able
-    // to take down window creation — if anything here throws (an
-    // unexpected display/bounds API failure), fall back to no explicit
-    // position at all, which lets Electron place the window using its own
-    // built-in default instead.
-    console.error('getCenteredBoundsOnMain: failed to compute a centered position:', err)
+    console.error('Failed to compute a centered position:', err)
     return { x: undefined, y: undefined }
   }
+}
+
+function getCenteredBoundsOnMain(width, height) {
+  let bounds
+  try { if (mainWindow && !mainWindow.isDestroyed()) bounds = mainWindow.getBounds() } catch { /* window was closed */ }
+  return getCenteredBounds(width, height, bounds)
+}
+
+function getBootProgressPosition(config, width, height) {
+  // No main window exists during a cold backup; reuse its saved screen rather
+  // than suddenly moving a maintenance operation to the primary monitor.
+  try {
+    const saved = getSavedWindowBounds('main', config)
+    if (saved && isBoundsVisibleOnAnyDisplay(saved)) {
+      return getCenteredBounds(width, height, saved.maximized ? screen.getDisplayMatching(saved).workArea : saved)
+    }
+  } catch { /* display disappeared; use existing fallback */ }
+  return getCenteredBoundsOnMain(width, height)
 }
 
 function applySavedWindowBounds(name, defaultOptions, { centerOnMain = false } = {}) {
@@ -1550,59 +1552,11 @@ let isBooting = true
 let startupRepairSummary = null
 let bootProgressWindow = null
 
-function bootProgressHtml(heading) {
-  const safeHeading = String(heading).replace(/[&<>]/g, (c) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]
-  ))
-  return `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  body {
-    display: flex; align-items: center; justify-content: center;
-    background: #16181d; color: #e6e8ec;
-    font: 13px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    border: 1px solid #2c3038; border-radius: 6px;
-    -webkit-user-select: none; user-select: none;
-  }
-  .wrap { width: 100%; padding: 20px 22px; }
-  .heading { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
-  .msg {
-    color: #9aa0aa; font-size: 12px; margin-bottom: 14px;
-    min-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  .track { height: 4px; background: #262a31; border-radius: 2px; overflow: hidden; }
-  .bar { height: 100%; width: 0%; background: #4b8ef7; border-radius: 2px; transition: width .18s linear; }
-  /* Indeterminate state, used until the task reports a real fraction. */
-  .bar.indeterminate { width: 35%; animation: slide 1.1s ease-in-out infinite; }
-  @keyframes slide {
-    0%   { transform: translateX(-100%); }
-    100% { transform: translateX(320%); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .bar { transition: none; }
-    .bar.indeterminate { animation: none; width: 100%; opacity: .5; }
-  }
-</style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="heading">${safeHeading}</div>
-    <div class="msg" id="msg">Working&hellip;</div>
-    <div class="track"><div class="bar indeterminate" id="bar"></div></div>
-  </div>
-</body>
-</html>`
-}
-
-function createBootProgressWindow(heading) {
+function createBootProgressWindow(heading, config, theme) {
   const win = new BrowserWindow({
-    width: 380,
-    height: 130,
+    width: 400,
+    height: 190,
+    ...getBootProgressPosition(config, 400, 190),
     frame: false,
     resizable: false,
     minimizable: false,
@@ -1610,13 +1564,12 @@ function createBootProgressWindow(heading) {
     fullscreenable: false,
     skipTaskbar: false,
     alwaysOnTop: true,
-    center: true,
     show: false,
-    backgroundColor: '#16181d',
+    backgroundColor: theme.colors.primary,
     title: heading,
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
   })
-  win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(bootProgressHtml(heading))}`)
+  win.loadURL(dialogUrl(bootProgressHtml(theme, heading))).catch(error => console.warn('Could not load boot progress:', error.message))
   win.once('ready-to-show', () => { if (!win.isDestroyed()) win.showInactive() })
   win.on('closed', () => { if (bootProgressWindow === win) bootProgressWindow = null })
   return win
@@ -1642,11 +1595,18 @@ async function withBootProgress(heading, task) {
     win.webContents.executeJavaScript(`(() => {
       const m = document.getElementById('msg');
       const b = document.getElementById('bar');
+      const label = document.getElementById('pct');
+      const track = document.getElementById('track');
       if (m) m.textContent = ${message};
       if (b) {
         const pct = ${pct};
-        if (pct === null) { b.classList.add('indeterminate'); }
+        if (pct === null) { b.classList.add('indeterminate'); b.style.width = ''; }
         else { b.classList.remove('indeterminate'); b.style.width = pct + '%'; }
+        if (label) label.textContent = pct === null ? '' : pct + '%';
+        if (track) {
+          if (pct === null) track.removeAttribute('aria-valuenow');
+          else track.setAttribute('aria-valuenow', String(pct));
+        }
       }
     })()`, true).catch(() => {})
   }
@@ -1656,10 +1616,13 @@ async function withBootProgress(heading, task) {
     push()
   }
 
-  timer = setTimeout(() => {
+  timer = setTimeout(async () => {
     if (settled) return
     try {
-      bootProgressWindow = createBootProgressWindow(heading)
+      const config = readMaintenanceConfig(configPath, appConfig)
+      const theme = await maintenanceTheme(config, themeTemplatesDir)
+      if (settled) return
+      bootProgressWindow = createBootProgressWindow(heading, config, theme)
       bootProgressWindow.webContents.once('did-finish-load', push)
     } catch (err) {
       console.warn('Could not show boot progress window:', err.message)

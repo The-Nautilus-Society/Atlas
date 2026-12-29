@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
+import { appUpdateInstallLabel } from '../utils/appUpdateAction.js'
 import { formatPercent, sanitizePercentText } from '../utils/formatPercent.js'
 
 const PACKAGE_NOT_READY_CODE = 'UPDATE_PACKAGE_NOT_READY'
@@ -31,13 +32,13 @@ export function useAppUpdate(setDbUpdateStatus) {
   const getFooterActionState = useCallback((status) => {
     if (status === 'manual_required') return { label: 'Release page', canInstallUpdate: false }
     if (status === 'installing') return { label: 'Installing update...', canInstallUpdate: true }
-    if (status === 'downloaded') return { label: 'Install and restart', canInstallUpdate: true }
+    if (status === 'downloaded') return { label: appUpdateInstallLabel(status), canInstallUpdate: true }
     if (status === 'downloading') return { label: 'Downloading...', canInstallUpdate: false }
     if (status === 'checking') return { label: 'Checking...', canInstallUpdate: false }
     if (['error', 'package_not_ready', 'not-available'].includes(status)) {
       return { label: 'Check for updates', canInstallUpdate: false }
     }
-    return { label: 'Download and install', canInstallUpdate: false }
+    return { label: appUpdateInstallLabel(status), canInstallUpdate: false }
   }, [])
 
   const logFooterTransition = useCallback((previousStatus, nextStatus, source) => {
@@ -201,11 +202,15 @@ export function useAppUpdate(setDbUpdateStatus) {
     }
   }, [appUpdateNotice.status, handleUpdateStatus, reconcileAppUpdateState])
 
-  const handleAppUpdateAction = useCallback(async () => {
+  const handleAppUpdateAction = useCallback(async (clickedVersion) => {
     if (appUpdateActionBusy || checkingRef.current) return
+    if (!['available', 'downloaded'].includes(appUpdateNotice.status) || !clickedVersion) return checkAppUpdate()
     try {
       setAppUpdateActionBusy(true)
       const latestStatus = await reconcileAppUpdateState()
+      // A newer offer appeared while this action was being reconciled. Do
+      // not install a different release from the one the user clicked.
+      if (latestStatus?.version && latestStatus.version !== clickedVersion) return
       const effectiveStatus = latestStatus?.status || appUpdateNotice.status
       if (effectiveStatus === 'installing' || effectiveStatus === 'downloading' || effectiveStatus === 'checking') {
         return

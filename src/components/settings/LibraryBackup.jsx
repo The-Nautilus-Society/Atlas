@@ -6,7 +6,7 @@ const date = value => new Date(value).toLocaleString()
 
 export default function LibraryBackup() {
   const [state, setState] = useState(null)
-  const [keep, setKeep] = useState('0')
+  const [keep, setKeep] = useState('5')
   const [instructions, setInstructions] = useState(false)
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState('')
@@ -17,7 +17,7 @@ export default function LibraryBackup() {
       if (!result) return
       if (!result.success) throw Error(result.error || 'Could not list backups')
       setState(result)
-      setKeep(String(result.keep ?? 0))
+      setKeep(String(result.keep ?? 5))
     } catch (err) { setError(err.message) }
   }, [])
   useEffect(() => { refresh() }, [refresh])
@@ -35,7 +35,7 @@ export default function LibraryBackup() {
   return (
     <section className="border border-border rounded p-4 space-y-3">
       <h2 className="text-base font-semibold">Library database backup</h2>
-      <p className="text-sm text-muted max-w-2xl">Private 7z backup of the database and configuration. Games, saves, artwork, separate account credentials and theme templates are not included. By default, all backups are retained.</p>
+      <p className="text-sm text-muted max-w-2xl">Private 7z backup of the database and configuration. Games, saves, artwork, separate account credentials and theme templates are not included. By default, the five latest managed backups are retained.</p>
       <div className="text-sm space-y-1">
         <div>Backup folder: <span className="text-muted break-all">{state?.folder || 'Loading…'}</span></div>
         <div>Latest completed backup file: <span className="text-muted">{state?.archives?.length ? date(state.archives[0].createdAt) : 'None found'}</span></div>

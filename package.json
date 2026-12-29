@@ -133,6 +133,7 @@
       "dist/renderer/**/*",
       "workers/**/*",
       "src/assets/ui/**/*",
+      "src/theme/themes.js",
       "extension/**/*",
       "package.json"
     ],
