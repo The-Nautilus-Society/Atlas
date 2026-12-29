@@ -1,0 +1,62 @@
+name: Windows staged updater package gate
+on:
+  push:
+    branches: [dot/atlas-safe-update-567]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'electron/update/**'
+      - 'electron/ipc/updater.js'
+      - 'electron/main.js'
+      - 'scripts/check-windows-staged-package.js'
+      - '.github/workflows/windows-staged-updater.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Dependencies
+        run: npm ci
+      - name: Unit regression gate on Windows
+        run: npx vitest run tests/windows-update-download.test.js tests/windows-update-helper.test.js tests/staged-windows-update.test.js tests/windows-update-signing.test.js tests/updater-install-mode.test.js
+      - name: Generate disposable signing key and build renderer
+        shell: pwsh
+        run: |
+          node -e "const c=require('crypto'),f=require('fs'),p=require('path'),k=c.generateKeyPairSync('ed25519'); f.writeFileSync('build/atlas-windows-update-public.pem',k.publicKey.export({format:'pem',type:'spki'})); f.writeFileSync(p.join(process.env.RUNNER_TEMP,'atlas-fixture-private.pem'),k.privateKey.export({format:'pem',type:'pkcs8'}));"
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture key generation failed' }
+          npm run build:extension
+          if ($LASTEXITCODE -ne 0) { throw 'Extension build failed' }
+          npx vite build
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer build failed' }
+      - name: Package and sign four disposable release versions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'atlas-staged-fixtures'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($version in @('0.9.19','0.9.19-nightly.1','0.9.20','0.9.20-nightly.900')) {
+            npm version $version --no-git-tag-version --allow-same-version
+            if ($LASTEXITCODE -ne 0) { throw 'Version preparation failed' }
+            $out = Join-Path $root $version
+            npx electron-builder --win --x64 --dir -p never "--config.directories.output=$out"
+            if ($LASTEXITCODE -ne 0) { throw 'Package build failed' }
+            $runtime = Join-Path $out 'win-unpacked'
+            $zip = Join-Path $out "Atlas-$version-windows-x64.zip"
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($runtime, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+            $channel = if ($version.Contains('-nightly.')) { 'nightly' } else { 'stable' }
+            $env:ATLAS_WINDOWS_SIGNING_PRIVATE_KEY = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'atlas-fixture-private.pem') -Raw
+            node scripts/sign-windows-update.js $runtime $zip $version $channel
+            Remove-Item Env:ATLAS_WINDOWS_SIGNING_PRIVATE_KEY
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture signing failed' }
+          }
+      - name: Real cold upgrade and isolated restart on Windows
+        shell: pwsh
+        run: node scripts/check-windows-staged-package.js (Join-Path $env:RUNNER_TEMP 'atlas-staged-fixtures')

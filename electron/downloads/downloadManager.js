@@ -96,6 +96,7 @@ const cancelRetry = (id) => {
 // Live transfers, keyed by download id, so pause/cancel can reach into them.
 const active = new Map();
 let runnerScheduled = false;
+let updateMaintenance = false;
 let rerunRequested = false;
 let emitter = null;
 let watcher = null;
@@ -668,6 +669,7 @@ const handleFailure = async (id, kind, message) => {
 };
 
 const scheduleRunner = () => {
+  if (updateMaintenance) return;
   // Keep the runner exclusive across the SELECT and UPDATE. A request
   // arriving during an empty lookup still needs a pass after it returns.
   if (runnerScheduled) {
@@ -978,4 +980,11 @@ module.exports = {
   adoptFile,
   scoreFileAgainstItem,
   MAX_CONCURRENT,
+  // An update restart may only freeze admission when there is no transfer
+  // or asynchronous claim in flight. Never stop an active transfer here.
+  beginUpdateMaintenance: () => {
+    if (active.size || runnerScheduled || updateMaintenance) return false;
+    updateMaintenance = true; return true;
+  },
+  endUpdateMaintenance: () => { updateMaintenance = false; scheduleRunner(); },
 };

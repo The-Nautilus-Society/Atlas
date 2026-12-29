@@ -60,6 +60,7 @@ module.exports = function registerUpdaterHandlers(ctx) {
   })
 
   ipcMain.handle('download-app-update', async () => {
+    if (process.platform === 'win32' && ctx.windowsStagedDownload) return ctx.windowsStagedDownload()
     const blocked = stopLegacyWindowsUpdate()
     if (blocked) return blocked
     try {
@@ -76,6 +77,10 @@ module.exports = function registerUpdaterHandlers(ctx) {
   })
 
   ipcMain.handle('download-and-install-app-update', async () => {
+    if (process.platform === 'win32' && ctx.windowsStagedDownload && ctx.windowsStagedInstall) {
+      const staged = await ctx.windowsStagedDownload()
+      return staged.success ? ctx.windowsStagedInstall(ctx) : staged
+    }
     const blocked = stopLegacyWindowsUpdate()
     if (blocked) return blocked
     try {
@@ -101,6 +106,7 @@ module.exports = function registerUpdaterHandlers(ctx) {
   })
 
   ipcMain.handle('install-app-update', async () => {
+    if (process.platform === 'win32' && ctx.windowsStagedInstall) return ctx.windowsStagedInstall(ctx)
     const blocked = stopLegacyWindowsUpdate()
     if (blocked) return blocked
     try {

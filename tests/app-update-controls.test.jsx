@@ -69,3 +69,19 @@ it('compares the bundled installed changelog with the offered tag and shows only
     'https://raw.githubusercontent.com/The-Nautilus-Society/Atlas/v0.9.18-nightly.541/NIGHTLY.CHANGELOG.md',
   ])
 })
+
+// #567: finding a newer release is not the same as being able to install it.
+it('shows the available manual bridge as a release link rather than a failed check', () => {
+  const openExternalUrl = vi.fn(), onCheck = vi.fn(), onUpdate = vi.fn()
+  window.electronAPI = { openExternalUrl }
+  const { result } = renderHook(() => useAppUpdate(vi.fn()))
+  act(() => result.current.handleUpdateStatus({ status: 'manual_required', version: '0.9.19-nightly.585', error: 'Use the signed ZIP.' }))
+  expect(result.current.appUpdateNotice).toMatchObject({ visible: true, status: 'manual_required', version: '0.9.19-nightly.585' })
+  render(<AppUpdateControls version="0.9.19" notice={result.current.appUpdateNotice} onCheck={onCheck} onUpdate={onUpdate} />)
+  expect(screen.getByRole('status').textContent).toContain('manual update')
+  expect(screen.queryByText('Update check failed')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Release page' }))
+  expect(openExternalUrl).toHaveBeenCalledWith('https://github.com/The-Nautilus-Society/Atlas/releases/tag/v0.9.19-nightly.585')
+  expect(onCheck).not.toHaveBeenCalled()
+  expect(onUpdate).not.toHaveBeenCalled()
+})

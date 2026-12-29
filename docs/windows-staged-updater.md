@@ -170,3 +170,22 @@ regressions listed above are completed. Schema 1 remains supported by the
 local transaction fixtures, but is explicitly rejected for archive
 authentication. Native signing/ZIP verification and CI must be validated
 on a real Windows runner before relying on the new signed assets.
+
+## Candidate implementation and package gate (#567)
+
+The candidate is intentionally not enabled for users until the native Windows
+package gate passes. Signed ZIP downloads use the exact current and selected
+release, with an independent channel baseline; the archive and every extracted
+file are authenticated before staging. Activation uses an independent copy of
+the verified old runtime in Electron Node mode after a cold database backup;
+its target must advertise signed `activationProtocol: 1`. A cold, hidden
+Electron/SQLite/Chromium probe validates the new executable before any normal
+library boot. On probe failure the signed previous runtime is restored without
+starting database migrations. Old files and the verified database backup are
+retained. A protected installation still fails safely rather than elevating
+whole Atlas or changing its ACLs.
+
+The disposable Windows package workflow covers four channel paths and checks
+both installations. The separate remaining gates are native interruption and
+recovery, actual successful normal launch, protected-directory handling, and
+safe retention/cleanup. Do not claim these are proven by the local unit suite.
