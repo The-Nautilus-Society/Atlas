@@ -12,7 +12,7 @@ const sha = content => crypto.createHash('sha256').update(content).digest('hex')
 const channel = version => version.includes('-nightly.') ? 'nightly' : 'stable'
 
 async function fixture(currentVersion, nextVersion, baseline, run, protocol = 1) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-helper-test-')))
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-helper-test-')))
   try {
     const install = path.join(root, 'Atlas A'), other = path.join(root, 'Atlas B'), payloadDir = path.join(root, 'new')
     const old = { 'Atlas.exe': 'old runtime', 'resources/app.asar': 'old app' }, next = { 'Atlas.exe': 'new runtime', 'resources/app.asar': 'new app' }

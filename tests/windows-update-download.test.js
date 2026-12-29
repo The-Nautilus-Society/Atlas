@@ -10,7 +10,7 @@ const { stageWindowsRelease } = require('../electron/update/windowsUpdateDownloa
 
 // Signed disposable packages, no production private keys or user installations.
 async function fixture(run) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-download-test-')))
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-download-test-')))
   try {
     const install = path.join(root, 'Atlas A'), other = path.join(root, 'Atlas B'), next = path.join(root, 'next')
     const oldFiles = { 'Atlas.exe': 'old', 'resources/app.asar': 'old asar' }

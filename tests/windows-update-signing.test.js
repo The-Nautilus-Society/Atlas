@@ -10,7 +10,7 @@ const { verifySignedArchive, signedManifest } = require('../electron/update/stag
 
 const version = '0.9.18-nightly.582'
 function fixture() {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-sign-')))
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-sign-')))
   const runtimeDir = path.join(root, 'runtime')
   fs.mkdirSync(path.join(runtimeDir, 'resources'), { recursive: true })
   fs.mkdirSync(path.join(runtimeDir, 'locales'))
