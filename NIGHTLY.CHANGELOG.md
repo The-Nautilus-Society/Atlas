@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Navigate adjacent titles from the original filtered Library, Browse, Wishlist or Favorites result in detail view with visible Previous/Next controls and arrow keys (#569).
+
 - Show a distinct Original Name beneath the title or logo on game detail pages (#580).
 
 - Browse Quick Filters distinguish actual installed titles, uninstalled titles and Discovery (not in your library or wishlist); filter installed titles with updates available, using live local versions and matching counts (#354).
