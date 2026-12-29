@@ -29,12 +29,12 @@ it('routes left, right and middle click to different version actions', () => {
   fireEvent.contextMenu(version)
   fireEvent(version, new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))
   fireEvent.click(screen.getByRole('button', { name: 'What’s New' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Download and restart' }))
   expect(onChangelog).toHaveBeenCalledTimes(1)
   expect(onCheck).toHaveBeenCalledTimes(1)
   expect(openExternalUrl).toHaveBeenCalledWith('https://github.com/The-Nautilus-Society/Atlas/releases/tag/v0.9.18-nightly.540')
   expect(onWhatsNew).toHaveBeenCalledWith('0.9.18-nightly.541')
-  expect(onUpdate).toHaveBeenCalledTimes(1)
+  expect(onUpdate).toHaveBeenCalledExactlyOnceWith('0.9.18-nightly.541')
 })
 
 it('keeps an offered update visible and an explicit check never installs it', async () => {
@@ -84,4 +84,29 @@ it('shows the available manual bridge as a release link rather than a failed che
   expect(openExternalUrl).toHaveBeenCalledWith('https://github.com/The-Nautilus-Society/Atlas/releases/tag/v0.9.19-nightly.585')
   expect(onCheck).not.toHaveBeenCalled()
   expect(onUpdate).not.toHaveBeenCalled()
+})
+
+it('Windows install labels announce the backup and restart before a single action', () => {
+  const onUpdate = vi.fn()
+  window.electronAPI = { isWindows: () => true }
+  const version = '0.9.21'
+  const { rerender } = render(<AppUpdateControls version="0.9.20" notice={{ visible: true, status: 'available', version }} onUpdate={onUpdate} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Download, back up & restart' }))
+  expect(onUpdate).toHaveBeenCalledExactlyOnceWith(version)
+  rerender(<AppUpdateControls version="0.9.20" notice={{ visible: true, status: 'downloaded', version }} onUpdate={onUpdate} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Back up & restart' }))
+  expect(onUpdate).toHaveBeenCalledTimes(2)
+})
+
+it('a stale update action never installs a newly offered version', async () => {
+  window.electronAPI = {
+    checkAppUpdate: vi.fn(), downloadAndInstallAppUpdate: vi.fn(),
+    installAppUpdate: vi.fn(), getAppUpdateState: async () => ({ status: 'available', version: '0.9.22' }),
+  }
+  const { result } = renderHook(() => useAppUpdate(vi.fn()))
+  act(() => result.current.handleUpdateStatus({ status: 'available', version: '0.9.21' }))
+  await act(async () => result.current.handleAppUpdateAction('0.9.21'))
+  expect(window.electronAPI.installAppUpdate).not.toHaveBeenCalled()
+  expect(window.electronAPI.downloadAndInstallAppUpdate).not.toHaveBeenCalled()
+  expect(result.current.appUpdateNotice.version).toBe('0.9.22')
 })
