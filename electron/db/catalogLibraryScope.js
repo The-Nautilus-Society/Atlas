@@ -96,7 +96,7 @@ const validateCatalogVersion = (versions, row, paths) => {
 // Read only the local records and referenced paths; never copy catalog data or
 // persist path state. Check actual paths (including the executable, if set)
 // rather than the presence of a saved path or a Steam/GOG ownership row.
-const readCatalogLibraryScope = async (db, { validate = true, keys = null, indexedAliases = false } = {}) => {
+const readCatalogLibraryScope = async (db, { validate = true, keys = null, indexedAliases = false, excludeWishlist = false } = {}) => {
   const recordsByKey = new Map()
   const wanted = keys ? new Set(keys) : null
   const add = (key, recordId) => {
@@ -107,9 +107,24 @@ const readCatalogLibraryScope = async (db, { validate = true, keys = null, index
   const links = await all(db, LOCAL_CATALOG_KEYS)
   for (const row of links) add(row.catalog_key, row.record_id)
 
+  // Discovery treats a wishlisted title as seen, not acquired. Resolve the
+  // saved provider IDs through live mappings so an older wishlist entry still
+  // excludes its current catalog tile after provider sync. Keep this separate
+  // from local records so wishlist never affects ownership/blacklist exemption.
+  const wishlistKeys = new Set()
+  if (excludeWishlist) {
+    const rows = await all(db, `SELECT 'atlas:' || atlas_id AS catalog_key FROM wishlist_entries
+      UNION SELECT 'atlas:' || fd.atlas_id FROM wishlist_entries w JOIN f95_zone_data fd ON fd.f95_id = w.f95_id
+      UNION SELECT 'atlas:' || ld.atlas_id FROM wishlist_entries w JOIN lewdcorner_data ld ON ld.lc_id = w.lc_id
+      UNION SELECT 'atlas:' || sd.atlas_id FROM wishlist_entries w JOIN steam_data sd ON sd.steam_id = w.steam_id
+      UNION SELECT 'lewdcorner:' || lc_id FROM wishlist_entries
+      UNION SELECT 'steam:' || steam_id FROM wishlist_entries`)
+    for (const row of rows) if (row.catalog_key) wishlistKeys.add(row.catalog_key)
+  }
+
   // External-only links can precede catalog-index rebuilding or provider data
   // imports. Use exact IDs from live metadata, not substring matching ("12"
-  // must not match "123"). Only locally linked provider IDs count.
+  // must not match "123"). Only linked or explicitly wishlisted IDs count.
   const providerRecords = new Map()
   for (const row of links) {
     if (!/^(steam|gog):/.test(row.catalog_key)) continue
@@ -117,7 +132,13 @@ const readCatalogLibraryScope = async (db, { validate = true, keys = null, index
     providerRecords.get(row.catalog_key).add(row.record_id)
   }
   const atlasIds = wanted ? [...wanted].filter((key) => key.startsWith('atlas:')).map((key) => Number(key.slice(6))) : null
-  const steamIds = [...providerRecords.keys()].filter((key) => key.startsWith('steam:')).map((key) => Number(key.slice(6)))
+  const steamIds = [...new Set([...providerRecords.keys(), ...wishlistKeys]
+    .filter((key) => key.startsWith('steam:')).map((key) => Number(key.slice(6))))]
+  const addProviderAlias = (key, atlasId) => {
+    const atlasKey = 'atlas:' + atlasId
+    for (const recordId of providerRecords.get(key) || []) add(atlasKey, recordId)
+    if (wishlistKeys.has(key)) wishlistKeys.add(atlasKey)
+  }
   const hasGogIds = [...providerRecords.keys()].some((key) => key.startsWith('gog:'))
   // For an already-ready catalog index, the exact Steam link projection is
   // available without scanning catalog metadata. Acquisition is still read
@@ -126,7 +147,7 @@ const readCatalogLibraryScope = async (db, { validate = true, keys = null, index
     const matches = await all(db, `SELECT atlas_id, steam_appid FROM atlas_external_steam
       WHERE is_dlc = 0 AND steam_appid IN (SELECT value FROM json_each(?))`, [JSON.stringify(steamIds)])
     for (const row of matches) {
-      for (const recordId of providerRecords.get('steam:' + row.steam_appid) || []) add('atlas:' + row.atlas_id, recordId)
+      addProviderAlias('steam:' + row.steam_appid, row.atlas_id)
     }
   }
   if ((hasGogIds || (!indexedAliases && steamIds.length)) && (!atlasIds || atlasIds.length)) {
@@ -148,7 +169,7 @@ const readCatalogLibraryScope = async (db, { validate = true, keys = null, index
         ...[ids.gog_id, ids.gog_appid].filter((id) => /^\d+$/.test(String(id))).map((id) => 'gog:' + id),
       ]
       for (const key of providerKeys) {
-        for (const recordId of providerRecords.get(key) || []) add('atlas:' + row.atlas_id, recordId)
+        addProviderAlias(key, row.atlas_id)
       }
     }
   }
@@ -213,7 +234,7 @@ const readCatalogLibraryScope = async (db, { validate = true, keys = null, index
     if (installed.length) installedByKey.set(key, installed)
     totalVersionsByKey.set(key, total)
   }
-  return { recordsByKey, installedByKey, totalVersionsByKey, validated: validate }
+  return { recordsByKey, installedByKey, totalVersionsByKey, wishlistKeys, validated: validate }
 }
 
 // Both the index and fallback apply the same bound list BEFORE COUNT/LIMIT.
@@ -223,7 +244,7 @@ const catalogScopePredicate = (keyExpression, filters, scope) => {
   let keys = scope.installedByKey.keys()
   let negate = false
   if (filters.installState === 'discovery') {
-    keys = scope.recordsByKey.keys()
+    keys = new Set([...scope.recordsByKey.keys(), ...(scope.wishlistKeys || [])])
     negate = true
   } else if (filters.installState === 'uninstalled') {
     negate = true

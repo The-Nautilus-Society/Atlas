@@ -1492,7 +1492,10 @@ const queryCatalogIndex = async ({
 } = {}) => {
   if (scope === undefined) {
     if (needsCatalogScope(filters)) {
-      scope = await readCatalogLibraryScope(getDb(), { validate: filters.installState !== 'discovery' })
+      scope = await readCatalogLibraryScope(getDb(), {
+        validate: filters.installState !== 'discovery',
+        excludeWishlist: filters.installState === 'discovery',
+      })
     } else if (await hasCatalogBlacklist(getDb())) {
       scope = await readCatalogLibraryScope(getDb(), { validate: false, indexedAliases: true })
     }

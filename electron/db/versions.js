@@ -1348,6 +1348,7 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   const blacklistActive = !scopeRequired && await hasCatalogBlacklist(getDb())
   const loadScope = (indexedAliases = false) => readCatalogLibraryScope(getDb(), {
     validate: scopeRequired && resolved.filters?.installState !== 'discovery', indexedAliases,
+    excludeWishlist: resolved.filters?.installState === 'discovery',
   })
   let scope = null
   if (resolved.filters?.updateAvailable !== true && !resolved.hydrateKeys) {

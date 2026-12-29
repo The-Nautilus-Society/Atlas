@@ -4,10 +4,10 @@
 //
 //   1. source === 'extension' -- the extension has no optimistic UI, so the
 //      renderer never flipped anything locally and needs the server's answer.
-//   2. the active Browse filter is wishlistOnly -- the row SET is decided
+//   2. the active Browse filter is Wishlist-only or Discovery -- the row SET is decided
 //      server-side by the wishlist EXISTS clauses, so flipping an identity key
 //      updates the badge on a row but cannot remove the row. Without this the
-//      grid keeps showing titles that are no longer wishlisted.
+//      grid keeps showing rows whose wishlist status no longer matches.
 //
 // A context-menu toggle on any other view needs no refetch: the optimistic flip
 // of wishlistIdentityKeys already re-derived the badge through
@@ -15,5 +15,5 @@
 // virtualized grid for no visible gain.
 export const shouldRefetchCatalog = (payload, filters, browseAvailable) => {
   if (!browseAvailable) return false
-  return payload?.source === 'extension' || filters?.wishlistOnly === true
+  return payload?.source === 'extension' || filters?.wishlistOnly === true || filters?.installState === 'discovery'
 }

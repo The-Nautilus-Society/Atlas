@@ -9,6 +9,7 @@ const dbIndex = require_('../electron/db/index')
 const { getCatalogGames, getGames, updateVersion } = require_('../electron/db/versions')
 const { rebuildCatalogIndex, getCatalogIndexStatus, markCatalogIndexStale } = require_('../electron/db/catalogIndex')
 const { addBlacklistEntry } = require_('../electron/db/blacklist')
+const { addWishlistEntry, removeWishlistEntry, getWishlistEntries } = require_('../electron/db/wishlist')
 
 let dir, installedPath, exePath
 const all = (sql, params = []) => new Promise((resolve, reject) =>
@@ -80,7 +81,8 @@ beforeAll(async () => {
 
   // More than one page tests count/offset before paging (rather than JS
   // filtering an already paged result). No media or external requests.
-  for (let n = 20; n < 80; n++) await atlas(n, 'Z Discovery ' + n)
+  for (let n = 20; n < 80; n++) await atlas(n, 'Z Discovery ' + n,
+    n === 22 ? { steam_appids: [880, 881] } : n === 24 ? { steam_appid: 8811 } : null)
 })
 
 afterAll(async () => {
@@ -135,6 +137,47 @@ describe.each(['fallback', 'index'])('Browse local scope: %s', (kind) => {
     expect(result.total).toBe(2)
     expect((await browse(filters, { countOnly: true })).total).toBe(2)
     expect(keys(await browse(filters, { offset: 1 }))).toEqual(['atlas:11'])
+  })
+
+  it('Discovery excludes live wishlist identities before pagination without redefining ownership', async () => {
+    const wishlist = [
+      { atlas_id: 20, title: 'Direct wishlist' },
+      { f95_id: 991, title: 'F95 wishlist' },
+      { lc_id: 992, title: 'LC wishlist' },
+      { steam_id: 881, title: 'Secondary Steam wishlist' },
+      { atlas_id: 8, title: 'Blacklisted wishlist' },
+    ]
+    const added = []
+    try {
+      for (const entry of wishlist) {
+        const result = await addWishlistEntry(entry)
+        expect(result.success).toBe(true)
+        added.push(result.identityKey)
+      }
+      // Written before provider sync; must still hide the exact current tile
+      // even when the wishlisted entry didn't originally carry an atlas_id.
+      await all('INSERT INTO f95_zone_data (f95_id, atlas_id) VALUES (991, 21)')
+      await all('INSERT INTO lewdcorner_data (lc_id, atlas_id, tier) VALUES (992, 23, ?)', ['Free'])
+      const filters = { installState: 'discovery' }
+      const first = await browse(filters)
+      const second = await browse(filters, { offset: 50 })
+      const allKeys = [...keys(first), ...keys(second)]
+      expect(first.total).toBe(58)
+      expect((await browse(filters, { countOnly: true })).total).toBe(58)
+      expect(new Set(allKeys).size).toBe(58)
+      for (const id of [20, 21, 22, 23]) expect(allKeys).not.toContain('atlas:' + id)
+      expect(allKeys).toContain('atlas:24') // 881 is not 8811
+      expect((await browse({ installState: 'all' })).total).toBe(70)
+      expect((await browse({ installState: 'uninstalled' })).total).toBe(67)
+      expect((await browse({ installState: 'installed' })).total).toBe(3)
+      expect(keys(await browse({ installState: 'all', wishlistOnly: true }))).toContain('atlas:20')
+      expect((await getWishlistEntries()).length).toBe(5)
+    } finally {
+      for (const identity of added) await removeWishlistEntry(identity)
+      await all('DELETE FROM f95_zone_data WHERE f95_id = 991')
+      await all('DELETE FROM lewdcorner_data WHERE lc_id = 992')
+    }
+    expect((await browse({ installState: 'discovery' })).total).toBe(62)
   })
 
   it('responds to local acquisition, version updates and deletion without rebuilding metadata', async () => {

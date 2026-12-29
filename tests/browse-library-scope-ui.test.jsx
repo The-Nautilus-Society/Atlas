@@ -20,7 +20,7 @@ test('Browse scope selector, update filter, and saved discovery default use real
     view = render(<SearchSidebar {...props} activeFilters={normalizeFilterState({})} />)
   })
   fireEvent.click(screen.getByRole('button', { name: 'Quick Filters' }))
-  const select = screen.getByRole('option', { name: 'Discovery (not in my library)' }).parentElement
+  const select = screen.getByRole('option', { name: 'Discovery (not in library or wishlist)' }).parentElement
   fireEvent.change(select, { target: { value: 'discovery' } })
   const discovery = onFilterChange.mock.lastCall[0]
   expect(discovery).toMatchObject({ installState: 'discovery', includeUninstalled: true, updateAvailable: false })

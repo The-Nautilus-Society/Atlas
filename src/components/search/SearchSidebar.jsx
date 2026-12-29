@@ -1020,12 +1020,12 @@ const SearchSidebar = ({
                     <option value="all">Installed and uninstalled</option>
                     <option value="uninstalled">Uninstalled only</option>
                     {(isCatalogMode || selectedFilters.installState === 'discovery') && (
-                      <option value="discovery">Discovery (not in my library)</option>
+                      <option value="discovery">Discovery (not in library or wishlist)</option>
                     )}
                   </select>
                   {isCatalogMode && (
                     <p className="text-[11px] text-muted mt-1">
-                      Uninstalled includes owned or linked titles without an actual install. Discovery excludes all titles already in your library.
+                      Uninstalled includes owned or linked titles without an actual install. Discovery excludes titles already in your library or wishlist.
                     </p>
                   )}
                 </div>
