@@ -1488,7 +1488,7 @@ const CATALOG_INDEX_JOINS = `
 
 const queryCatalogIndex = async ({
   search = {}, filters = {}, offset = 0, limit = 250,
-  includeTotal = false, countOnly = false, scope = undefined,
+  includeTotal = false, countOnly = false, scope = undefined, ranking = null,
 } = {}) => {
   if (scope === undefined) {
     if (needsCatalogScope(filters)) {
@@ -1508,10 +1508,12 @@ const queryCatalogIndex = async ({
     total = Number(row?.total || 0)
   }
   if (countOnly) return { keys: [], total }
+  const rank = require('./catalogRecommendations').rankingSql(ranking)
+  const order = buildIndexOrderBy(filters).replace('ORDER BY ', 'ORDER BY ' + rank.order)
   const rows = await dbAll(
-    `SELECT ci.catalog_key FROM catalog_index ci ${CATALOG_INDEX_JOINS} ${where}
-     ${buildIndexOrderBy(filters)} LIMIT ? OFFSET ?`,
-    [...params, limit, offset])
+    `${rank.withSql} SELECT ci.catalog_key FROM catalog_index ci ${CATALOG_INDEX_JOINS} ${rank.joins}
+     ${where} ${rank.condition} ${order} LIMIT ? OFFSET ?`,
+    [...rank.params, ...params, ...rank.whereParams, limit, offset])
   return { keys: rows.map((r) => r.catalog_key), total }
 }
 

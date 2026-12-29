@@ -1,0 +1,178 @@
+'use strict'
+
+const { readCatalogLibraryScope } = require('./catalogLibraryScope')
+const { splitTagSources } = require('./tagTokens')
+const { buildRatingAverageSql } = require('./ratingCategories')
+
+const all = (db, sql, params = []) => new Promise((resolve, reject) =>
+  db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || [])))
+
+// Match the existing creator-blacklist identity: trim JS whitespace and fold
+// ASCII only, so visually similar but distinct developer names never merge.
+const normalizeCreator = value => {
+  const key = String(value ?? '').trim().replace(/[A-Z]/g, char => char.toLowerCase())
+  return !key || ['unknown', 'n/a', 'none', '-'].includes(key) ? '' : key
+}
+const creatorExpr = 'LOWER(TRIM(ci.creator, CHAR(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)))'
+const isCatalogKey = value => typeof value === 'string' && /^(atlas|steam|gog|lewdcorner):[0-9]+$/.test(value)
+
+// Zero means unrated in Atlas. Explicit low ratings still contribute less
+// than an unrated acquisition; a favorite or a high rating can matter more
+// than owning several ordinary titles.
+const affinityWeight = (favorite, rating) => {
+  const value = Number(rating)
+  const base = value > 0 ? (value < 5 ? 0.2 : value >= 8 ? 1 + (value - 7) * 1.5 : 1) : 1
+  return base + (favorite ? 4 : 0)
+}
+
+const localFeatures = (db, ids = null) => all(db, `SELECT g.record_id, g.creator, g.is_favorite,
+  ${buildRatingAverageSql('r')} AS personal_rating, o.tags AS override_tags,
+  (SELECT GROUP_CONCAT(t.tag) FROM tag_mappings m JOIN tags t ON t.tag_id=m.tag_id
+    WHERE m.record_id=g.record_id) AS local_tags
+  FROM games g LEFT JOIN game_personal_ratings r ON r.record_id=g.record_id
+  LEFT JOIN game_metadata_overrides o ON o.record_id=g.record_id
+  ${ids ? 'WHERE g.record_id IN (SELECT value FROM json_each(?))' : ''}`, ids ? [JSON.stringify([...ids])] : [])
+
+const projectedFeatures = (db, keys) => all(db, `SELECT catalog_key, creator, tags_filter
+  FROM catalog_index WHERE catalog_key IN (SELECT value FROM json_each(?))
+  ORDER BY CASE WHEN catalog_key LIKE 'atlas:%' THEN 0 ELSE 1 END, catalog_key`,
+  [JSON.stringify([...keys])])
+
+const features = (row, local) => ({
+  creator: normalizeCreator(row?.creator) || normalizeCreator(local?.creator),
+  tags: splitTagSources(row?.tags_filter, local?.local_tags, local?.override_tags),
+})
+
+// A local title votes once, even when it is installed through multiple stores
+// or also in the wishlist. Prefer the canonical Atlas tile when linked aliases
+// exist; imported local titles may supply their own tags and creator.
+const readAffinity = async db => {
+  const scope = await readCatalogLibraryScope(db, {
+    validate: true, indexedAliases: true, excludeWishlist: true, includeUnmapped: true,
+  })
+  const local = new Map((await localFeatures(db)).map(row => [row.record_id, row]))
+  const rows = await projectedFeatures(db, new Set([...scope.recordsByKey.keys(), ...scope.wishlistKeys]))
+  const seen = new Set()
+  const weights = { tags: new Map(), creators: new Map() }
+  const add = (item, weight) => {
+    if (item.creator) weights.creators.set(item.creator, (weights.creators.get(item.creator) || 0) + weight)
+    for (const tag of item.tags) weights.tags.set(tag, (weights.tags.get(tag) || 0) + weight)
+  }
+  const explicit = row => row?.is_favorite || Number(row?.personal_rating) > 0
+  for (const row of rows) {
+    const records = [...(scope.recordsByKey.get(row.catalog_key) || [])]
+    const installed = new Set((scope.installedByKey.get(row.catalog_key) || []).map(v => v.record_id))
+    const eligible = records.filter(id => installed.has(id) || explicit(local.get(id)))
+    if (eligible.some(id => seen.has(id))) {
+      eligible.forEach(id => seen.add(id))
+      continue
+    }
+    if (!eligible.length && !scope.wishlistKeys.has(row.catalog_key)) continue
+    const strongest = eligible.map(id => local.get(id)).filter(Boolean).sort((a, b) =>
+      affinityWeight(b.is_favorite, b.personal_rating) - affinityWeight(a.is_favorite, a.personal_rating))[0]
+    eligible.forEach(id => seen.add(id))
+    const item = features(row, strongest)
+    for (const id of eligible) {
+      item.tags = [...new Set([...item.tags, ...features(null, local.get(id)).tags])]
+    }
+    add(item, strongest ? affinityWeight(strongest.is_favorite, strongest.personal_rating) : 1)
+  }
+  for (const [id, row] of local) {
+    if (!seen.has(id) && (scope.installedRecordIds.has(id) || explicit(row))) {
+      add(features(null, row), affinityWeight(row.is_favorite, row.personal_rating))
+    }
+  }
+  return weightProfile(db, weights)
+}
+
+// Rarity is derived from the existing inverted index. The logarithm dampens
+// generic tags and prolific creators without a learned model or score table.
+const weightProfile = async (db, {tags, creators}) => {
+  const [{total}] = await all(db, 'SELECT COUNT(*) AS total FROM catalog_index')
+  const counts = await all(db, `SELECT cit.tag, COUNT(*) AS frequency FROM json_each(?) w
+    JOIN catalog_index_tags cit ON cit.tag=w.value GROUP BY cit.tag`, [JSON.stringify([...tags.keys()])])
+  const tagWeights = Object.fromEntries(counts.map(({tag, frequency}) => [
+    tag, Math.log1p(tags.get(tag)) * Math.log1p(total / (1 + frequency)),
+  ]))
+  const creatorWeights = Object.fromEntries([...creators].map(([creator, weight]) => [
+    creator, 3 * Math.log1p(weight),
+  ]))
+  return {tagWeights, creatorWeights}
+}
+
+// Keep only the compact feature weights in this process. Rebuild at each
+// new queue and after a short lease if review continues for a long time.
+const profiles = new WeakMap()
+const getAffinityProfile = async (db, refresh = false) => {
+  const old = profiles.get(db)
+  if (!refresh && old && old.expires > Date.now()) return old.promise
+  const entry = {expires: Infinity, promise: readAffinity(db)}
+  profiles.set(db, entry)
+  try {
+    return await entry.promise
+  } catch (err) {
+    if (profiles.get(db) === entry) profiles.delete(db)
+    throw err
+  } finally {
+    entry.expires = Date.now() + 30_000
+  }
+}
+
+// Accept only an exact catalog key or a real local record id from the UI;
+// never trust renderer-provided creator, scores, tags or SQL.
+const readRelatedProfile = async (db, scope, identity, mode) => {
+  const requestedKey = isCatalogKey(identity?.catalogKey) ? identity.catalogKey : null
+  const recordId = Number(identity?.recordId)
+  const keys = new Set(requestedKey ? [requestedKey] : [])
+  const linkedRecords = new Set(scope.recordsByKey.get(requestedKey) || [])
+  if (Number.isSafeInteger(recordId) && recordId > 0) linkedRecords.add(recordId)
+  for (const [key, ids] of scope.recordsByKey) {
+    if ([...ids].some(id => linkedRecords.has(id))) keys.add(key)
+  }
+  const rows = await projectedFeatures(db, keys)
+  const local = linkedRecords.size ? (await localFeatures(db, linkedRecords))[0] : null
+  const source = rows[0]
+  if (!source && !local) return null
+  const item = features(source, local)
+  // The exact shared creator is excluded from similarity, including in
+  // split-row mode. Unknown is absence, not a shared creator identity.
+  if (mode === 'creator' && !item.creator) return null
+  if (mode === 'similar' && !item.tags.length) return null
+  const profile = await weightProfile(db, {tags: new Map(item.tags.map(tag => [tag, 1])), creators: new Map()})
+  return {...profile, mode, creator: item.creator, excludeKeys: [...keys]}
+}
+
+// Use the existing indexed catalog and sparse tag postings to score before
+// LIMIT, not a sorting pass over an arbitrary first page. Counts and eligibility
+// remain on the original catalog WHERE path. The temporary CTE is query-local.
+const rankingSql = ranking => {
+  if (!ranking) return {withSql: '', joins: '', condition: '', params: [], whereParams: [], order: ''}
+  const {mode, creator, excludeKeys, tagWeights = {}, creatorWeights = {}} = ranking
+  const conditions = []
+  const whereParams = []
+  if (mode === 'creator' || mode === 'similar') {
+    conditions.push('ci.catalog_key NOT IN (SELECT value FROM json_each(?))')
+    whereParams.push(JSON.stringify(excludeKeys))
+    if (creator) {
+      conditions.push(mode === 'creator' ? `${creatorExpr} = ?` : `COALESCE(${creatorExpr}, '') <> ?`)
+      whereParams.push(creator)
+    }
+  }
+  if (mode === 'creator') {
+    return {withSql: '', joins: '', condition: conditions.map(c => ' AND '+c).join(''), params: [], whereParams, order: ''}
+  }
+  const score = "(COALESCE(ts.score,0) / (1.0 + 0.12 * (LENGTH(COALESCE(ci.tags_filter,'')) - LENGTH(REPLACE(COALESCE(ci.tags_filter,''), ',', '')))) + COALESCE(cw.weight,0))"
+  if (mode === 'similar') conditions.push('COALESCE(ts.score,0) > 0')
+  return {
+    withSql: `WITH tw AS MATERIALIZED (SELECT key AS tag, CAST(value AS REAL) AS weight FROM json_each(?)),
+      ts AS MATERIALIZED (SELECT cit.catalog_key, SUM(tw.weight) AS score
+        FROM tw JOIN catalog_index_tags cit ON cit.tag=tw.tag GROUP BY cit.catalog_key),
+      cw AS MATERIALIZED (SELECT key AS creator, CAST(value AS REAL) AS weight FROM json_each(?))`,
+    joins: ` LEFT JOIN ts ON ts.catalog_key=ci.catalog_key LEFT JOIN cw ON cw.creator=${creatorExpr}`,
+    condition: conditions.map(c => ' AND '+c).join(''),
+    params: [JSON.stringify(tagWeights), JSON.stringify(creatorWeights)],
+    whereParams, order: score + ' DESC, ',
+  }
+}
+
+module.exports = {normalizeCreator, affinityWeight, getAffinityProfile, readRelatedProfile, rankingSql}

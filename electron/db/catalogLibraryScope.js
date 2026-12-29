@@ -96,7 +96,7 @@ const validateCatalogVersion = (versions, row, paths) => {
 // Read only the local records and referenced paths; never copy catalog data or
 // persist path state. Check actual paths (including the executable, if set)
 // rather than the presence of a saved path or a Steam/GOG ownership row.
-const readCatalogLibraryScope = async (db, { validate = true, keys = null, indexedAliases = false, excludeWishlist = false } = {}) => {
+const readCatalogLibraryScope = async (db, { validate = true, keys = null, indexedAliases = false, excludeWishlist = false, includeUnmapped = false } = {}) => {
   const recordsByKey = new Map()
   const wanted = keys ? new Set(keys) : null
   const add = (key, recordId) => {
@@ -176,7 +176,9 @@ const readCatalogLibraryScope = async (db, { validate = true, keys = null, index
 
   const versionsByRecord = new Map()
   const installedVersionsByRecord = new Map()
-  const recordIds = [...new Set([...recordsByKey.values()].flatMap((ids) => [...ids]))]
+  const recordIds = includeUnmapped
+    ? (await all(db, 'SELECT record_id FROM games')).map(row => row.record_id)
+    : [...new Set([...recordsByKey.values()].flatMap((ids) => [...ids]))]
   if (validate && recordIds.length) {
     const rows = await all(db, `SELECT v.record_id, v.rowid AS version_id, v.version,
       v.game_path, v.exec_path, v.source, v.source_app_id, g.selected_version_id
@@ -234,7 +236,7 @@ const readCatalogLibraryScope = async (db, { validate = true, keys = null, index
     if (installed.length) installedByKey.set(key, installed)
     totalVersionsByKey.set(key, total)
   }
-  return { recordsByKey, installedByKey, totalVersionsByKey, wishlistKeys, validated: validate }
+  return { recordsByKey, installedByKey, totalVersionsByKey, wishlistKeys, installedRecordIds: new Set(installedVersionsByRecord.keys()), validated: validate }
 }
 
 // Both the index and fallback apply the same bound list BEFORE COUNT/LIMIT.
