@@ -32,3 +32,32 @@ test('real detail controls and bare arrows navigate without leaving the page',as
   fireEvent.keyDown(window,{key:'ArrowLeft'})
   expect(onMove).toHaveBeenCalledTimes(2)
 })
+
+test('Discovery detail actions recheck eligibility, report only successful writes, and open chooser explicitly', async()=>{
+ const catalog={record_id:'catalog:2',catalogKey:'atlas:2',title:'Discovery fixture',versions:[],isCatalogEntry:true,isMetadataOnly:true,f95_id:9002}
+ const onWishlistChanged=vi.fn(), onBlacklisted=vi.fn(), onOpenUpdate=vi.fn(), validate=vi.fn().mockResolvedValue(true)
+ const toggleWishlistEntry=vi.fn().mockResolvedValueOnce({success:false,error:'Refused fixture'}).mockResolvedValueOnce({success:true,isWishlisted:true})
+ const addBlacklistEntry=vi.fn().mockResolvedValue({success:true})
+ window.electronAPI={getBrowsePreviewUrls:async()=>[],onGameUpdated:()=>()=>{},getConfig:async()=>({}),isWishlistEntry:async()=>false,toggleWishlistEntry,addBlacklistEntry}
+ const nav={discovery:true,sessionId:{filters:{}},index:0,total:2,onSkip:vi.fn(),onExit:vi.fn(),validate}
+ await act(async()=>render(<GameDetailPage game={catalog} navigation={nav} onWishlistChanged={onWishlistChanged} onBlacklisted={onBlacklisted} onOpenUpdate={onOpenUpdate}/>))
+ expect(onOpenUpdate).not.toHaveBeenCalled()
+ await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Download',exact:true})))
+ expect(onOpenUpdate).toHaveBeenCalledWith(catalog)
+ expect(onWishlistChanged).not.toHaveBeenCalled()
+ await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Wishlist',exact:true})))
+ expect(screen.getByText(/Refused fixture/)).toBeTruthy()
+ expect(onWishlistChanged).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button',{name:'OK'}))
+ await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Wishlist',exact:true})))
+ expect(onWishlistChanged).toHaveBeenCalledWith({success:true,isWishlisted:true},catalog,nav.sessionId)
+ validate.mockResolvedValueOnce(false)
+ await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Blacklist',exact:true})))
+ expect(addBlacklistEntry).not.toHaveBeenCalled()
+ await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Blacklist',exact:true})))
+ expect(onBlacklisted).toHaveBeenCalledWith({success:true},catalog,nav.sessionId)
+ fireEvent.click(screen.getByRole('button',{name:'Skip',exact:true}))
+ expect(nav.onSkip).toHaveBeenCalledTimes(1)
+ fireEvent.keyDown(window,{key:'ArrowRight'})
+ expect(nav.onSkip).toHaveBeenCalledTimes(1)
+})

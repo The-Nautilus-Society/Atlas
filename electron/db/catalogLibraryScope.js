@@ -244,7 +244,7 @@ const catalogScopePredicate = (keyExpression, filters, scope) => {
   let keys = scope.installedByKey.keys()
   let negate = false
   if (filters.installState === 'discovery') {
-    keys = new Set([...scope.recordsByKey.keys(), ...(scope.wishlistKeys || [])])
+    keys = new Set([...scope.recordsByKey.keys(), ...(scope.wishlistKeys || []), ...(scope.discoveryExcludedKeys || [])])
     negate = true
   } else if (filters.installState === 'uninstalled') {
     negate = true
