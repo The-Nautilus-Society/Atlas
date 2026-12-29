@@ -1,7 +1,7 @@
 name: Browse discovery disposable packaged QA
 on:
   push:
-    branches: [dot/atlas-browse-discovery-test]
+    branches: [dot/atlas-browse-discovery-test, dot/atlas-detail-discovery-queue]
 permissions:
   contents: read
 jobs:
