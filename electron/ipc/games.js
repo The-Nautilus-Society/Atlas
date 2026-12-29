@@ -32,6 +32,7 @@ const { broadcastCollectionsChanged } = require('./collections')
 // Required directly for the same curated-ctx reason as tagOverrides above.
 const { addBlacklistEntry, removeBlacklistEntry, getBlacklistEntries } = require('../db/blacklist')
 const { parseCatalogRef } = require('../library/catalogRef')
+const { linkedBrowseRecordIds, mergeBrowsePresentation } = require('../db/catalogPresentation')
 
 // Every window, not just the sender: both delete paths use this helper so the
 // renderer always sees game-deleted + downloads-changed in one broadcast.
@@ -396,6 +397,29 @@ function registerGamesHandlers(ctx) {
     return resolve(data, 0)
   }
 
+  // Hydrate local presentation only for the selected catalog page. Query
+  // exact mapped records, then keep catalog identity, counts and install state.
+  const withBrowsePresentation = async (rows) => {
+    const catalog = await withMedia(rows)
+    const ids = linkedBrowseRecordIds(catalog)
+    if (!ids.length) return catalog
+    try {
+      const local = await getGames(getAssetBasePath(), process.defaultApp, 0, null, {
+        includeUninstalled: true, skipPathValidation: true, mediaStorageMode: getMediaStorageMode(),
+      }, ids)
+      const originals = local.map(row => row.banner_url)
+      const verified = await Promise.all(local.map(bannerFileExists))
+      const resolved = await withMedia(local)
+      return mergeBrowsePresentation(catalog, resolved.map((row, i) => ({
+        ...row, localBannerVerified: verified[i] && row.banner_url === originals[i] &&
+          (/banner_custom_/i.test(String(row.banner_url || '')) || ['download', 'download-animated'].includes(row.banner_source)),
+      })))
+    } catch (error) {
+      console.warn('Could not hydrate Browse local card data:', error.message)
+      return catalog
+    }
+  }
+
   ipcMain.handle('add-game', async (event, game) => {
     return await addGame(game, getAssetBasePath(), process.defaultApp)
   })
@@ -527,8 +551,8 @@ function registerGamesHandlers(ctx) {
         mediaStorageMode: getMediaStorageMode(),
       },
     )
-    if (Array.isArray(result)) return await withMedia(result)
-    return { ...result, games: await withMedia(result.games || []) }
+    if (Array.isArray(result)) return await withBrowsePresentation(result)
+    return { ...result, games: await withBrowsePresentation(result.games || []) }
   })
 
   // Count-only variant of get-catalog-games — runs just the COUNT query,

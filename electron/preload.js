@@ -197,11 +197,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSystemFonts: () => ipcRenderer.invoke("get-system-fonts"),
 
   // ─── FIXED: Added missing banner template getter ────────────────────────
-  getSelectedBannerTemplate: () =>
-    ipcRenderer.invoke("get-selected-banner-template"),
+  getSelectedBannerTemplate: (scope) =>
+    ipcRenderer.invoke("get-selected-banner-template", scope),
 
-  setSelectedBannerTemplate: (template) =>
-    ipcRenderer.invoke("set-selected-banner-template", template),
+  setSelectedBannerTemplate: (template, scope) =>
+    ipcRenderer.invoke("set-selected-banner-template", template, scope),
   getCustomBannerLayout: () =>
     ipcRenderer.invoke("get-custom-banner-layout"),
   setCustomBannerLayout: (layout) =>

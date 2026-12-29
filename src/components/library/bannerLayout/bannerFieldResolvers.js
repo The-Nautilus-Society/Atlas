@@ -14,6 +14,7 @@ const sourceIdValues = (game = {}) => ({
 })
 
 export const getNewestVersion = (game = {}) => {
+  if ((game.isCatalogEntry === true || game.isMetadataOnly === true) && game.bannerInstalledVersion) return game.bannerInstalledVersion
   const versions = Array.isArray(game.versions) ? game.versions : []
   const installedVersions = versions.filter((version) => version?.isInstalled !== false)
   const catalogVersion = game.latestVersion || game.latest_version || game.version

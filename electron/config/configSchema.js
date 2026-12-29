@@ -237,6 +237,10 @@ const buildDefaultConfig = (dataDir = '') => ({
     // whose definition lives in templates/theme/*.json. The layout itself is NOT
     // stored here — see MIGRATED_KEYS above.
     bannerTemplate: 'Default',
+    libraryBannerTemplate: '',
+    browseBannerTemplate: '',
+    wishlistBannerTemplate: '',
+    favoritesBannerTemplate: '',
   },
   // Which fields the search box looks at when no per-search override is chosen.
   // Comma-separated field ids from electron/db/searchFields.js. Stored as a
