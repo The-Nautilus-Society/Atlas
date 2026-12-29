@@ -1593,14 +1593,13 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null) =>
         OR catalog.external_ids LIKE '%"steam_id"%'
         OR catalog.siteUrl LIKE '%store.steampowered.com/app/%'
       )`);
-    } else if (browseSource === 'lewdcorner' && !hasGamesPlusAccess()) {
-      // Same as the index path: a Steam/GOG title listed despite a Games+ LC
-      // thread keeps source 'lewdcorner', but this filter shows Free threads only.
-      filterWhereParts.push(`catalog.source = ? AND catalog.lewdcornerTier = 'Free'`);
-      filterParams.push(browseSource);
-    } else if (['f95', 'lewdcorner', 'atlas'].includes(browseSource)) {
-      filterWhereParts.push('catalog.source = ?');
-      filterParams.push(browseSource);
+    } else if (browseSource === 'f95') {
+      filterWhereParts.push('catalog.f95_id IS NOT NULL');
+    } else if (browseSource === 'lewdcorner') {
+      filterWhereParts.push('catalog.lc_id IS NOT NULL');
+      if (!hasGamesPlusAccess()) filterWhereParts.push("catalog.lewdcornerTier = 'Free'");
+    } else if (browseSource === 'atlas') {
+      filterWhereParts.push('catalog.atlas_id IS NOT NULL');
     }
     addInFilter('catalog.category', filters.category);
     addNotInFilter('catalog.category', filters.excludedCategories);

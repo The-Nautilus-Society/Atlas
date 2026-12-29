@@ -1259,13 +1259,16 @@ const buildIndexWhere = (search = {}, filters = {}, scope = null) => {
     // "Steam" means any tile that HAS a Steam link, not only tiles whose
     // computed source is steam — has_steam_link captures both.
     parts.push(`(ci.source = 'steam' OR ci.has_steam_link = 1 OR ci.steam_id IS NOT NULL)`)
-  } else if (browseSource === 'lewdcorner' && !hasGamesPlusAccess()) {
-    // A Steam/GOG title with a Games+ LC thread is listed without access (gate
-    // above) and its source is still 'lewdcorner'. Under this filter only Free
-    // threads count. Read live through lct, so no index rebuild is needed.
-    parts.push(`ci.source = ? AND lct.tier = 'Free'`)
-    params.push(browseSource)
-  } else if (['f95', 'lewdcorner', 'atlas', 'gog'].includes(browseSource)) {
+  } else if (browseSource === 'f95') {
+    parts.push('ci.f95_id IS NOT NULL')
+  } else if (browseSource === 'lewdcorner') {
+    // Real LC listing, even when another source supplies the tile. Only show
+    // its membership here if the user can access that thread.
+    parts.push('ci.lc_id IS NOT NULL')
+    if (!hasGamesPlusAccess()) parts.push("lct.tier = 'Free'")
+  } else if (browseSource === 'atlas') {
+    parts.push('ci.atlas_id IS NOT NULL')
+  } else if (browseSource === 'gog') {
     parts.push('ci.source = ?')
     params.push(browseSource)
   }

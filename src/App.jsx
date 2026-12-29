@@ -1006,7 +1006,7 @@ const App = () => {
       // otherwise just stay put with no explanation.
       window.electronAPI.runContextAction?.(data).then((result) => {
         if (result?.success === false) {
-          toast.error('Could not blacklist this game', { message: result.error || 'Unknown error' })
+          toast.error(data.kind === 'creator' ? 'Could not hide this creator' : 'Could not blacklist this game', { message: result.error || 'Unknown error' })
         }
       })
       return

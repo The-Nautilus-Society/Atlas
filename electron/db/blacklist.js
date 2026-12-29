@@ -44,7 +44,7 @@ const normalizeBlacklistIdentity = (identity = {}) => {
   return normalizeBlacklistEntry(identity).identityKey
 }
 
-// Blacklisting also clears the title from the wishlist: a title the user never
+// Blacklisting an individual title also clears it from the wishlist: a title the user never
 // wants to see again should not linger in the Wishlist view.
 //
 // resolveMissingIds runs first so the row carries every id the catalog knows
@@ -55,7 +55,27 @@ const normalizeBlacklistIdentity = (identity = {}) => {
 // The wishlist lookup uses getWishlistEntry rather than the key alone because
 // the wishlist row may have been stored under a different key form (atlas: vs
 // f95:) than the one rebuilt here.
+const addCreatorBlacklistEntry = async ({ creator }) => {
+  // Match the SQL key in blacklistSql.js: SQLite LOWER folds ASCII, while
+  // other characters (e.g. non-Latin creator names) stay exact.
+  const name = typeof creator === 'string' ? creator.trim() : ''
+  const key = name.replace(/[A-Z]/g, (char) => char.toLowerCase())
+  if (!name || key === 'unknown') throw new Error('Choose a known creator to hide.')
+  const identityKey = 'creator:' + key
+  await new Promise((resolve, reject) => {
+    getDb().run(
+      `INSERT INTO blacklist_entries (identity_key, source, title, blacklisted_at)
+       VALUES (?, 'creator', ?, ?) ON CONFLICT(identity_key) DO NOTHING`,
+      [identityKey, name, Math.floor(Date.now() / 1000)],
+      (err) => (err ? reject(err) : resolve()),
+    )
+  })
+  // A creator hide is a Browse preference, not a bulk wishlist deletion.
+  return { success: true, isBlacklisted: true, identityKey, removedFromWishlist: false }
+}
+
 const addBlacklistEntry = async (entry = {}) => {
+  if (entry.kind === 'creator') return addCreatorBlacklistEntry(entry)
   const normalized = await resolveMissingIds(normalizeBlacklistEntry(entry))
   const blacklistedAt = Math.floor(Date.now() / 1000)
 

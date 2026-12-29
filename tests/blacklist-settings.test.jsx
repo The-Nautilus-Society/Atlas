@@ -70,7 +70,7 @@ test('Remove sends the stored row back and the list re-reads', async () => {
 test('an empty blacklist says so', async () => {
   stored = []
   await renderSettled(<BlacklistSettings />)
-  expect(screen.getByText('No blacklisted games.')).toBeTruthy()
+  expect(screen.getByText('No blacklisted games or creators.')).toBeTruthy()
 })
 
 // Blacklisting from the main window while Settings is open must show up here
@@ -78,9 +78,20 @@ test('an empty blacklist says so', async () => {
 test('a blacklist change in another window refreshes the list', async () => {
   stored = []
   await renderSettled(<BlacklistSettings />)
-  expect(screen.getByText('No blacklisted games.')).toBeTruthy()
+  expect(screen.getByText('No blacklisted games or creators.')).toBeTruthy()
 
   stored = [{ identity_key: 'atlas:9', title: 'Just Hidden', source: 'atlas', blacklisted_at: 1700000000 }]
   await act(async () => { blacklistListener({ removedFromWishlist: false }) })
   expect(screen.getByText('Just Hidden')).toBeTruthy()
+})
+
+test('hidden creator is distinctly labelled and can be removed by stored identity', async () => {
+  stored = [...stored, { identity_key: 'creator:studio', title: 'Studio', source: 'creator' }]
+  await renderSettled(<BlacklistSettings />)
+  expect(screen.getByText('Hidden creator')).toBeTruthy()
+  const row = screen.getByText('Hidden creator').closest('li')
+  await act(async () => { fireEvent.click(row.querySelector('button')) })
+  expect(removed[0].identity_key).toBe('creator:studio')
+  expect(screen.queryByText('Hidden creator')).toBeNull()
+  expect(screen.getByText('Unwanted')).toBeTruthy()
 })
