@@ -153,3 +153,29 @@ describe.each(['fallback', 'index'])('Browse local scope: %s', (kind) => {
     expect((await browse({ installState: 'discovery' })).total).toBe(62)
   })
 })
+
+// Large synthetic metadata-only fixture: verify the indexed path does not
+// copy the catalog, and the count/page criteria agree with the union fallback.
+it('discovers the same page and exact total in a 10,000-title catalog', async () => {
+  await all(`WITH RECURSIVE ids(n) AS (SELECT 10001 UNION ALL SELECT n+1 FROM ids WHERE n<20000)
+    INSERT INTO atlas_data (atlas_id,title,creator,version) SELECT n,printf('M Scale %05d',n),'Scale','2.0' FROM ids`)
+  await all(`WITH RECURSIVE ids(n) AS (SELECT 10001 UNION ALL SELECT n+1 FROM ids WHERE n<10500)
+    INSERT INTO games (record_id,title,creator) SELECT n,printf('Local %05d',n),'Scale' FROM ids`)
+  await all(`INSERT INTO atlas_mappings(record_id,atlas_id) SELECT record_id,record_id FROM games WHERE record_id BETWEEN 10001 AND 10500`)
+  await all(`INSERT INTO versions(record_id,version,game_path,exec_path,source) SELECT record_id,'1.0',?,?,'local' FROM games WHERE record_id BETWEEN 10001 AND 10500`, [installedPath, exePath])
+  await rebuildCatalogIndex()
+  const filters = { installState: 'discovery' }
+  const start = performance.now()
+  const indexed = await browse(filters)
+  const indexedMs = performance.now() - start
+  expect(indexed.total).toBe(9562)
+  expect(indexed.games).toHaveLength(50)
+  expect(keys(indexed).some(key => /^atlas:10[0-4]\d\d$/.test(key))).toBe(false)
+  await markCatalogIndexStale('large fixture fallback parity')
+  const fallbackStart = performance.now()
+  const fallback = await browse(filters)
+  const fallbackMs = performance.now() - fallbackStart
+  expect(fallback.total).toBe(indexed.total)
+  expect(keys(fallback)).toEqual(keys(indexed))
+  console.log(`10k catalog discovery first page: index ${Math.round(indexedMs)}ms, fallback ${Math.round(fallbackMs)}ms`)
+}, 60_000)
