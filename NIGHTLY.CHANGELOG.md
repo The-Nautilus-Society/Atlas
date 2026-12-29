@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Prune older authenticated runtime manifest cache pairs after a successful update; retain the installed version and latest rollback inventory, and leave unknown or incomplete files alone (#567).
+
 - Remove the duplicate Windows update confirmation: the explicit install button now says it will back up and restart. The cold backup splash uses your saved Atlas theme and last window position; new backup histories retain five verified backups by default (#567).
 
 - Version-only signed updater verification release for actual Stable and Nightly client transitions (#567).

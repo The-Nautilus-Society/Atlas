@@ -36,7 +36,7 @@ async function fixture(currentVersion, nextVersion, baseline, run, protocol = 1)
     const backup = { archivePath, manifest: { version: currentVersion, files: ['data.db', 'config.ini'].map(name => ({ name, bytes: Buffer.byteLength(user['data/' + name]), sha256: sha(user['data/' + name]) })) } }
     const request = { install, workspace, currentVersion, nextVersion, baseline, key: pin }
     const assertUnchanged = () => { for (const [name, value] of Object.entries(user)) { expect(fs.readFileSync(path.join(install, name), 'utf8')).toBe(value); expect(fs.readFileSync(path.join(other, name), 'utf8')).toBe(value) } expect(fs.readFileSync(path.join(other, 'Atlas.exe'), 'utf8')).toBe(old['Atlas.exe']) }
-    await run({ install, other, workspace, pin, backup, request, assertUnchanged })
+    await run({ install, other, workspace, pin, backup, request, assertUnchanged, manifest, currentManifest, nextManifest })
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 }
 
@@ -144,5 +144,36 @@ test('successful ordinary startup prunes old verified rollback only', async () =
   expect(fs.existsSync(older)).toBe(false)
   expect(fs.existsSync(f.workspace)).toBe(true)
   expect(fs.readFileSync(path.join(unfamiliar, 'private.txt'), 'utf8')).toBe('not owned by updater')
+  f.assertUnchanged()
+}))
+
+
+test.each([true, false])('prune only authenticated older runtime manifest pairs after healthy startup (current cache present: %s)', async complete => fixture('0.9.19', '0.9.20', '0.9.19', async f => {
+  const data = path.join(f.install, 'data')
+  const file = (version, suffix) => path.join(data, `.atlas-runtime-${version}.${suffix}`)
+  const save = (version, m) => {
+    fs.writeFileSync(file(version, 'json'), m.bytes)
+    fs.writeFileSync(file(version, 'sig'), m.signature)
+  }
+  save('0.9.19', f.currentManifest)
+  if (complete) save('0.9.20', f.nextManifest)
+  const older = f.manifest('0.9.18', { 'Atlas.exe': 'old' }, 1)
+  const invalid = f.manifest('0.9.17', { 'Atlas.exe': 'invalid' }, 1)
+  save('0.9.18', older)
+  save('0.9.17', invalid); fs.appendFileSync(file('0.9.17', 'json'), 'tampered')
+  fs.writeFileSync(file('0.9.16', 'json'), 'partial')
+  const linked = f.manifest('0.9.15', { 'Atlas.exe': 'linked' }, 1)
+  save('0.9.15', linked); fs.linkSync(file('0.9.15', 'json'), path.join(data, 'unrelated-hardlink'))
+  fs.writeFileSync(path.join(data, '.atlas-runtime-not-a-version.json'), 'unrelated')
+  prepareHelper(scheduleRequest(f.request), f.pin, f.backup)
+  await runHelper({ install: f.install, publicKey: f.pin, wait: async () => {}, probe: async (_exe, work, ver) => fs.writeFileSync(path.join(work, 'probe.ok'), ver), restart: async () => {} })
+  acknowledgeHealthy(readRequest(f.install, f.pin), f.pin)
+  for (const suffix of ['json', 'sig']) {
+    expect(fs.existsSync(file('0.9.18', suffix))).toBe(!complete)
+    for (const version of ['0.9.19', '0.9.17', '0.9.15']) expect(fs.existsSync(file(version, suffix))).toBe(true)
+    expect(fs.existsSync(file('0.9.20', suffix))).toBe(complete)
+  }
+  expect(fs.readFileSync(file('0.9.16', 'json'), 'utf8')).toBe('partial')
+  expect(fs.readFileSync(path.join(data, '.atlas-runtime-not-a-version.json'), 'utf8')).toBe('unrelated')
   f.assertUnchanged()
 }))
