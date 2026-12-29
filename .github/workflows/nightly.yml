@@ -147,6 +147,9 @@ jobs:
         run: npx vite build
         shell: bash
 
+      - name: Verify compiled Settings renderer
+        run: node scripts/check-built-settings.js
+
       - name: Build extension zip (Windows)
         if: matrix.os == 'windows-latest'
         run: npm run build:extension

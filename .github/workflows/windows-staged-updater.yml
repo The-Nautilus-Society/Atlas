@@ -36,6 +36,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Extension build failed' }
           npx vite build
           if ($LASTEXITCODE -ne 0) { throw 'Renderer build failed' }
+          node scripts/check-built-settings.js
+          if ($LASTEXITCODE -ne 0) { throw 'Compiled Settings renderer failed' }
       - name: Package and sign four disposable release versions
         shell: pwsh
         run: |
