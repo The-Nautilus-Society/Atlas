@@ -1,6 +1,7 @@
 import { LAUNCH_STATE, ACTION_BTN, STEAM_GREEN, STEAM_BLUE, STEAM_YELLOW, STEAM_GRAY, iconBtn, resolveActionBarRoutes } from './gameDetailUtils.js'
 import GogIcon from '../../ui/GogIcon.jsx'
 import SplitButtonMenu from './SplitButtonMenu.jsx'
+import GalleryPosition from './GalleryPosition.jsx'
 
 export default function ActionBar({
   game, actionVersion, latestVersion, canLaunch,
@@ -184,6 +185,7 @@ export default function ActionBar({
             <span>Back</span>
           </button>
         )}
+        {showBack && <GalleryPosition navigation={navigation} />}
 
         {/* PLAY / INSTALL. Declared as a value so the caret can wrap it without
             the markup being written out twice for the wrapped and bare cases. */}
@@ -397,7 +399,7 @@ export default function ActionBar({
           </button>
         </div>
       </div>
-      {navigation?.discovery ? (
+      {navigation?.discovery && (
         <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-xs border-t border-border/50" aria-label="Discovery Queue actions">
           <span className="mr-2 text-muted tabular-nums" aria-live="polite">Discovery {navigation.index + 1} / {navigation.total}</span>
           {navigation.advancePending ? (
@@ -411,14 +413,6 @@ export default function ActionBar({
             </>
           )}
           <button type="button" onClick={navigation.onExit} className="rounded px-3 py-1 border border-border hover:bg-secondary text-text">Exit Queue</button>
-        </div>
-      ) : navigation && (
-        <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-1.5 text-xs text-muted border-t border-border/50" aria-label="Detail gallery navigation">
-          <button type="button" title="Previous title (Left arrow)" disabled={navigationBlocked || navigation.busy || navigation.index <= 0}
-            onClick={() => navigation.onMove(-1)} className="rounded px-2 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">← Previous</button>
-          <span className="tabular-nums" aria-live="polite">{navigation.index + 1} / {navigation.total}</span>
-          <button type="button" title="Next title (Right arrow)" disabled={navigationBlocked || navigation.busy || navigation.index >= navigation.total - 1}
-            onClick={() => navigation.onMove(1)} className="rounded px-2 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">Next →</button>
         </div>
       )}
     </div>
