@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 
 const require_ = createRequire(import.meta.url)
 const dbIndex = require_('../electron/db/index')
-const { getCatalogGames } = require_('../electron/db/versions')
+const { getCatalogGames, getGames, updateVersion } = require_('../electron/db/versions')
 const { rebuildCatalogIndex, getCatalogIndexStatus, markCatalogIndexStale } = require_('../electron/db/catalogIndex')
 const { addBlacklistEntry } = require_('../electron/db/blacklist')
 
@@ -59,7 +59,7 @@ beforeAll(async () => {
   await local(102, 1)
   await version(102, '1.0', installedPath, exePath)
   await local(103, 2)
-  await version(103, '1.0', path.join(dir, 'missing'))
+  await version(103, '1.0', path.join(dir, 'missing'), exePath)
   await local(104, 3)
   await version(104, '2.0', installedPath)
   await local(105, 4)
@@ -179,3 +179,83 @@ it('discovers the same page and exact total in a 10,000-title catalog', async ()
   expect(keys(fallback)).toEqual(keys(indexed))
   console.log(`10k catalog discovery first page: index ${Math.round(indexedMs)}ms, fallback ${Math.round(fallbackMs)}ms`)
 }, 60_000)
+
+// Real query entry point at the user's approximate size: 5k acquired titles
+// and two versions each. Simulate unique slow metadata probes without making
+// CI depend on local disk speed; assert work done rather than timing budgets.
+it('reuses fresh install validation across installed pages and counts (#354)', async () => {
+  await all(`WITH RECURSIVE ids(n) AS (SELECT 10501 UNION ALL SELECT n+1 FROM ids WHERE n<15000)
+    INSERT INTO games (record_id,title,creator) SELECT n,printf('Local %05d',n),'Scale' FROM ids`)
+  await all(`INSERT INTO atlas_mappings(record_id,atlas_id) SELECT record_id,record_id FROM games WHERE record_id BETWEEN 10501 AND 15000`)
+  const fixtureRoot = path.join(dir, 'synthetic') + path.sep
+  await all(`INSERT INTO versions(record_id,version,game_path,exec_path,source)
+    SELECT record_id,'1.0',?||'game-'||record_id,?||'game-'||record_id||?||'game.exe','local'
+    FROM games WHERE record_id BETWEEN 10501 AND 15000`, [fixtureRoot, fixtureRoot, path.sep])
+  await all(`INSERT INTO versions(record_id,version,game_path,exec_path,source)
+    SELECT record_id,'0.9',?||'old-'||record_id,'','local'
+    FROM games WHERE record_id BETWEEN 10501 AND 15000`, [fixtureRoot])
+  await all(`WITH RECURSIVE ids(n) AS (SELECT 20001 UNION ALL SELECT n+1 FROM ids WHERE n<85000)
+    INSERT INTO atlas_data(atlas_id,title,creator,version) SELECT n,printf('Large %06d',n),'Synthetic','2.0' FROM ids`)
+  await rebuildCatalogIndex()
+  const actualAccess = fs.promises.access
+  const access = vi.spyOn(fs.promises, 'access').mockImplementation(async (value, ...args) => {
+    if (!String(value).startsWith(fixtureRoot)) return actualAccess(value, ...args)
+    await new Promise(resolve => setTimeout(resolve, 1))
+    if (String(value).includes(path.sep + 'old-')) throw new Error('missing')
+  })
+  const now = vi.spyOn(Date, 'now')
+  try {
+    const filters = { installState: 'installed' }
+    const start = performance.now()
+    const first = await browse(filters)
+    const cold = performance.now() - start
+    expect(first.total).toBe(5003)
+    expect(first.games).toHaveLength(50)
+    const probes = access.mock.calls.length
+    expect(probes).toBeGreaterThanOrEqual(9000)
+    // A nested executable proves its directory exists; never probe both.
+    expect(probes).toBeLessThan(9500)
+    const warmStart = performance.now()
+    const [next, count] = await Promise.all([
+      browse(filters, { offset: 50 }), browse(filters, { countOnly: true }),
+    ])
+    const warm = performance.now() - warmStart
+    console.log(`5k installed cold ${Math.round(cold)}ms (${probes} probes), page + count ${Math.round(warm)}ms (${access.mock.calls.length - probes} additional probes)`)
+    expect(next.games).toHaveLength(50)
+    expect(count.total).toBe(first.total)
+    expect(access.mock.calls.length).toBe(probes)
+    const hydrationStart = performance.now()
+    const hydrated = await getGames(dir, false, 0, null, {
+      includeUninstalled: true, skipPathValidation: true,
+    }, next.games.map(game => game.localRecordId))
+    console.log(`50 linked cards' local presentation SQL: ${Math.round(performance.now() - hydrationStart)}ms`)
+    expect(hydrated).toHaveLength(50)
+    // External deletion is noticed after the bounded validation TTL.
+    const expiredAt = Date.now() + 60_001
+    now.mockReturnValue(expiredAt)
+    access.mockImplementation(async (value, ...args) => {
+      if (!String(value).startsWith(fixtureRoot)) return actualAccess(value, ...args)
+      if (String(value).includes(path.sep + 'old-') || String(value).includes(path.sep + 'game-10501')) throw new Error('missing')
+    })
+    expect((await browse(filters, { countOnly: true })).total).toBe(5002)
+    // Coalesce overlapping cold refreshes, and invalidate a same-path write
+    // immediately rather than leaving an Atlas-driven re-install hidden.
+    now.mockReturnValue(expiredAt + 60_001)
+    const beforeConcurrent = access.mock.calls.length
+    const refreshed = await Promise.all([
+      browse(filters), browse(filters, { countOnly: true }),
+    ])
+    expect(refreshed.map(result => result.total)).toEqual([5002, 5002])
+    expect(access.mock.calls.length - beforeConcurrent).toBeLessThan(9500)
+    access.mockImplementation(async (value, ...args) => {
+      if (!String(value).startsWith(fixtureRoot)) return actualAccess(value, ...args)
+      if (String(value).includes(path.sep + 'old-')) throw new Error('missing')
+    })
+    const gamePath = fixtureRoot + 'game-10501'
+    await updateVersion({ version: '1.0', game_path: gamePath, exec_path: path.join(gamePath, 'game.exe') }, 10501)
+    expect((await browse(filters, { countOnly: true })).total).toBe(5003)
+  } finally {
+    now.mockRestore()
+    access.mockRestore()
+  }
+}, 120_000)

@@ -19,7 +19,7 @@ const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { normalizeTagText, normalizeTagList } = require('./tagTokens')
 const { tokenPredicate, tagColumnExpr, stripSpaces, escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
-const { needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope, catalogScopePredicate, applyCatalogLibraryScope } = require('./catalogLibraryScope')
+const { needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope, catalogScopePredicate, applyCatalogLibraryScope, invalidateCatalogPathValidation } = require('./catalogLibraryScope')
 
 // A search payload may carry `fields` (current) or `type` (legacy, still in
 // saved_filters.json). Neither means "use the default set".
@@ -349,6 +349,7 @@ const addVersion = async (game, recordId) => {
           console.error("Error adding or updating version:", err);
           reject(err);
         } else {
+          invalidateCatalogPathValidation(getDb(), recordId);
           resolve({ version });
         }
       },
@@ -399,6 +400,7 @@ const upsertVersion = async (game, recordId, { matchByPath = true } = {}) => {
             console.error("Error upserting version:", err);
             reject(err);
           } else {
+            invalidateCatalogPathValidation(getDb(), recordId);
             resolve({ version });
           }
         },
@@ -437,6 +439,7 @@ const upsertVersion = async (game, recordId, { matchByPath = true } = {}) => {
                   console.error("Error repairing version by exact path:", err);
                   reject(err);
                 } else {
+                  invalidateCatalogPathValidation(getDb(), recordId);
                   resolve();
                 }
               },
@@ -490,6 +493,7 @@ const updateVersion = (version, record_id) => {
             reject(new Error("Version not found"));
             return;
           }
+          invalidateCatalogPathValidation(getDb(), record_id);
           resolve({ success: true, changes: this.changes });
         },
       );
