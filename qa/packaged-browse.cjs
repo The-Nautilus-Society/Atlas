@@ -1,0 +1,191 @@
+/* Real packaged Chromium/Electron and SQLite; no app module mocking or live account. */
+const { _electron: electron } = require('playwright')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { spawnSync } = require('node:child_process')
+
+const root = path.resolve(process.env.ATLAS_QA_ROOT)
+const exe = path.resolve(process.env.ATLAS_QA_EXE)
+const output = path.resolve(process.env.ATLAS_QA_OUTPUT)
+assert.equal(path.basename(root), 'atlas-browse-disposable-qa')
+assert.equal(path.dirname(exe), path.join(root, 'application'))
+assert(fs.existsSync(path.join(path.dirname(exe), 'portable.txt')))
+const data = path.join(path.dirname(exe), 'data')
+assert(!fs.existsSync(data), 'No existing library may be used')
+fs.mkdirSync(data)
+fs.writeFileSync(path.join(data,'config.ini'), [
+  '[Interface]', 'checkForAppUpdatesOnStartup=false', 'showReleaseNotesOnStartup=false',
+  'showFilterSidebar=true', 'showGameList=false', '[NSFW]', 'enabled=true',
+  '[Extension]', 'rpcEnabled=false', '',
+].join('\n'))
+const env = { ...process.env,
+  HOME:path.join(root,'home'), USERPROFILE:path.join(root,'home'),
+  APPDATA:path.join(root,'home','AppData','Roaming'), LOCALAPPDATA:path.join(root,'home','AppData','Local'),
+  XDG_CONFIG_HOME:path.join(root,'config'), XDG_CACHE_HOME:path.join(root,'cache'),
+  HTTP_PROXY:'http://127.0.0.1:1', HTTPS_PROXY:'http://127.0.0.1:1', ALL_PROXY:'http://127.0.0.1:1',
+  http_proxy:'http://127.0.0.1:1', https_proxy:'http://127.0.0.1:1', all_proxy:'http://127.0.0.1:1',
+  NO_PROXY:'', no_proxy:'', NODE_USE_ENV_PROXY:'1',
+}
+for(const key of ['HOME','APPDATA','LOCALAPPDATA','XDG_CONFIG_HOME','XDG_CACHE_HOME']) fs.mkdirSync(env[key],{recursive:true})
+let app, main, settings
+const results = [], pageErrors=[]
+const sleep = ms => new Promise(r=>setTimeout(r,ms))
+const api = (page,method,...args)=>page.evaluate(({method,args})=>window.electronAPI[method](...args),{method,args})
+const nav = name => main.locator(`[data-tour="${name}"]`).first()
+async function eventually(fn,label,timeout=30000) {
+  const until=Date.now()+timeout
+  let last
+  do {
+    try {const result=await fn();if(result)return result} catch(e){last=e}
+    await sleep(250)
+  } while(Date.now()<until)
+  throw Error(label+(last?': '+last.message:''))
+}
+async function shot(page,name) {
+  if(page&&!page.isClosed())await page.screenshot({path:path.join(output,name+'.png'),timeout:10000})
+}
+async function check(name,fn,page=()=>main) {
+  try {await fn();results.push({name,status:'PASS'});console.log('PASS',name)}
+  catch(e){results.push({name,status:'FAIL',error:e.stack});console.error(e.stack);await shot(page(),'failure-'+results.length).catch(()=>{})}
+  finally{fs.writeFileSync(path.join(output,'results.json'),JSON.stringify(results,null,2))}
+}
+async function launch() {
+  app=await electron.launch({
+    executablePath:exe,cwd:path.dirname(exe),env,
+    args:['--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--proxy-server=http://127.0.0.1:1','--proxy-bypass-list=<-loopback>'],
+    timeout:60000,
+  })
+  // Explicit offline renderer route. Startup checks disabled in config, and no
+  // external URLs or account secrets are present in the fixtures.
+  await app.evaluate(({session})=>session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_details,callback)=>callback({cancel:true})))
+  const attach=p=>p.on('pageerror',error=>{
+    pageErrors.push(String(error.stack||error))
+    fs.writeFileSync(path.join(output,'renderer-errors.txt'),pageErrors.join('\n'))
+  })
+  app.on('window',attach)
+  for(const p of app.windows())attach(p)
+  main=await eventually(async()=>{
+    for(const p of app.windows())if(await p.locator('[data-tour="Library"]').count().catch(()=>0))return p
+  },'main library not rendered',90000)
+  await app.evaluate(({BrowserWindow})=>{for(const w of BrowserWindow.getAllWindows())if(w.webContents.getURL().includes('index.html'))w.setSize(1400,1000)})
+  for(const label of ['Get Started','No','Skip','Got it']){
+    const button=main.getByRole('button',{name:label,exact:true}).first()
+    if(await button.isVisible().catch(()=>false)) await button.click({timeout:5000})
+    await sleep(250)
+  }
+  assert(await app.evaluate(({app})=>app.isPackaged))
+  assert.equal(await api(main,'getVersion'),process.env.ATLAS_QA_VERSION)
+  assert.equal((await api(main,'getNsfwStatus')).enabled,true)
+}
+async function close(){if(app){await app.close();app=null;main=null;settings=null;await sleep(500)}}
+async function appear(){
+  await nav('Settings').click()
+  settings=await eventually(async()=>{
+    for(const p of app.windows())if(await p.locator('[data-tour="settings-Appearance"]').count().catch(()=>0))return p
+  },'Settings window not rendered')
+  await app.evaluate(({BrowserWindow})=>{for(const w of BrowserWindow.getAllWindows())if(w.webContents.getURL().includes('settings'))w.setSize(1200,1000)})
+  const skip=settings.getByRole('button',{name:'Skip',exact:true})
+  if(await skip.isVisible().catch(()=>false))await skip.click()
+  await settings.locator('[data-tour="settings-Appearance"]').click()
+  await settings.getByRole('combobox',{name:'Browse banner preset'}).waitFor()
+}
+const expectedKeys=async(filters,expected)=>{
+  const result=await api(main,'getCatalogGames',{filters:{browseSort:'titleAsc',...filters},includeTotal:true,limit:50})
+  assert.deepEqual(result.games.map(g=>g.catalogKey).sort(),expected.slice().sort())
+  assert.equal(result.total,expected.length)
+  return result.games
+}
+const card=title=>main.locator('.banner-root').filter({hasText:title})
+async function visible(title){await card(title).first().waitFor({timeout:25000})}
+async function absent(title){await eventually(async()=>!(await card(title).count()),title+' should be absent')}
+const scopeSelector=()=>main.locator('select').filter({has:main.locator('option[value="discovery"]')}).first()
+const sourceSelector=()=>main.locator('select').filter({has:main.locator('option[value="lewdcorner"]')}).first()
+const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
+;(async()=>{
+  try{
+    await check('Cold packaged startup and disposable DB',async()=>{
+      await launch()
+      assert(fs.existsSync(path.join(data,'data.db')))
+      await shot(main,'01-empty-library')
+      await close()
+      const run=spawnSync('python',['qa/seed_browse_fixture.py',root],{stdio:'inherit'})
+      assert.equal(run.status,0,'Fixture seed failed')
+      await launch()
+      await eventually(async()=>(await api(main,'getCatalogIndexStatus')).ready,'Index not ready',60000)
+    })
+    assert(main,'First launch or fixture setup failed')
+    await check('Real catalog IPC: installed, updates, discovery, provider membership and LC eligibility',async()=>{
+      const installed=await expectedKeys({installState:'installed'},['atlas:1','atlas:2'])
+      const update=installed.find(g=>g.catalogKey==='atlas:1')
+      assert.equal(update.bannerInstalledVersion,'1.0')
+      assert.equal(update.isFavorite,true)
+      assert.equal(update.record_id,'catalog:1')
+      assert(!update.versions?.length)
+      await expectedKeys({installState:'installed',updateAvailable:true},['atlas:1'])
+      await expectedKeys({installState:'discovery'},['atlas:4','atlas:6'])
+      await expectedKeys({browseSource:'lewdcorner'},['atlas:4'])
+      await expectedKeys({browseSource:'f95'},['atlas:4','atlas:6'])
+    })
+    await check('Real Browse filters and cards',async()=>{
+      await nav('Browse').click()
+      await visible('QA Discovery Shared')
+      if(!await main.getByRole('button',{name:'Quick Filters',exact:true}).isVisible().catch(()=>false)) {
+        await main.locator('button').filter({has:main.locator('.fa-sliders')}).first().click()
+      }
+      if(!await scopeSelector().isVisible().catch(()=>false))await main.getByRole('button',{name:'Quick Filters',exact:true}).click()
+      await scopeSelector().selectOption('discovery')
+      await visible('QA Discovery Shared')
+      await visible('QA Discovery Other')
+      await absent('QA Installed Current')
+      await shot(main,'02-discovery')
+      await sourceSelector().selectOption('lewdcorner')
+      await absent('QA Discovery Other')
+      await visible('QA Discovery Shared')
+      await absent('QA Restricted')
+      await shot(main,'03-lewdcorner-free')
+      await sourceSelector().selectOption('all')
+      await main.getByText('Installed titles with updates available',{exact:true}).click()
+      await visible('QA Installed Update')
+      await absent('QA Installed Current')
+      await absent('QA Discovery Shared')
+      await shot(main,'04-installed-updates')
+      await scopeSelector().selectOption('discovery')
+      await visible('QA Discovery Shared')
+      await card('QA Discovery Shared').first().click({button:'right'})
+      await main.getByText('Download Version…',{exact:true}).waitFor()
+      await main.getByText('Add to Wishlist',{exact:true}).waitFor()
+      await main.getByText('Hide creator from Browse',{exact:true}).waitFor()
+      await shot(main,'05-browse-menu')
+      await main.keyboard.press('Escape')
+    })
+    await check('Actual Appearance settings: independent per-view selection and persistence',async()=>{
+      await appear()
+      for(const scope of ['Library','Browse','Wishlist','Favorites'])assert.equal(await preset(scope).inputValue(),'')
+      await preset('Browse').selectOption('f95')
+      await preset('Favorites').selectOption('classic')
+      await eventually(async()=>await api(settings,'getSelectedBannerTemplate','browse')==='f95','Browse preset not persisted')
+      assert.equal(await api(settings,'getSelectedBannerTemplate','favorites'),'classic')
+      assert.equal(await preset('Library').inputValue(),'')
+      assert.equal(await preset('Wishlist').inputValue(),'')
+      await preset('Browse').scrollIntoViewIfNeeded()
+      await shot(settings,'06-presets')
+      await close()
+      await launch()
+      await appear()
+      assert.equal(await preset('Browse').inputValue(),'f95')
+      assert.equal(await preset('Favorites').inputValue(),'classic')
+      await preset('Browse').selectOption('')
+      await eventually(async()=>!(await api(settings,'getSelectedBannerTemplate','browse')),'Browse inherit not persisted')
+      assert.equal(await preset('Favorites').inputValue(),'classic')
+      await preset('Browse').scrollIntoViewIfNeeded()
+      await shot(settings,'07-presets-after-restart')
+    },()=>settings)
+  }catch(error){
+    results.push({name:'Harness',status:'FAIL',error:error.stack});console.error(error.stack)
+  }finally{
+    fs.writeFileSync(path.join(output,'results.json'),JSON.stringify(results,null,2))
+    if(app)await close().catch(e=>console.error(e))
+    if(pageErrors.length||results.some(r=>r.status==='FAIL'))process.exitCode=1
+  }
+})()
