@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { appUpdateInstallLabel } from '../../utils/appUpdateAction.js'
 import { releaseUrlFor } from '../../utils/releaseUrl.js'
 import { formatPercent, sanitizePercentText } from '../../utils/formatPercent.js'
 import {
@@ -276,7 +277,7 @@ const Interface = () => {
   };
 
   const handleDownloadAndInstallAppUpdate = async () => {
-    if (["downloading", "installing", "checking"].includes(updateStatus)) return;
+    if (!["available", "downloaded"].includes(updateStatus)) return;
     setUpdateStatus(updateStatus === "downloaded" ? "installing" : "downloading");
     setUpdateError("");
 
@@ -531,9 +532,7 @@ const Interface = () => {
               ? "Installing update..."
               : updateStatus === "downloading"
                 ? "Downloading..."
-                : updateStatus === "downloaded"
-                  ? "Install and restart"
-                  : "Download and install"}
+                : appUpdateInstallLabel(updateStatus)}
           </button>
         </div>
         <p className="text-xs opacity-50 mt-2">
