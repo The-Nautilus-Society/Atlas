@@ -1332,16 +1332,16 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   // Resolve live scope once for filtering and hydration; the snapshot is
   // internal, never accepted from IPC options or a saved filter.
   const { getCatalogIndexStatus, queryCatalogIndex } = require('./catalogIndex')
-  let scope = needsCatalogScope(resolved.filters)
-    ? await readCatalogLibraryScope(getDb(), { validate: resolved.filters?.installState !== 'discovery' })
-    : null
-  const blacklistActive = !scope && await hasCatalogBlacklist(getDb())
+  const scopeRequired = needsCatalogScope(resolved.filters)
+  const blacklistActive = !scopeRequired && await hasCatalogBlacklist(getDb())
+  const loadScope = (indexedAliases = false) => readCatalogLibraryScope(getDb(), {
+    validate: scopeRequired && resolved.filters?.installState !== 'discovery', indexedAliases,
+  })
+  let scope = null
   if (resolved.filters?.updateAvailable !== true && !resolved.hydrateKeys) {
     try {
       const status = await getCatalogIndexStatus()
-      if (blacklistActive) {
-        scope = await readCatalogLibraryScope(getDb(), { validate: false, indexedAliases: status.ready })
-      }
+      if (scopeRequired || blacklistActive) scope = await loadScope(status.ready)
       if (status.ready) {
         const rawOffset = Number.parseInt(options.offset, 10)
         const rawLimit = Number.parseInt(options.limit, 10)
@@ -1380,11 +1380,12 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
       // Any failure here falls through to the union path rather than failing the
       // browse request outright.
       console.warn('Catalog index path unavailable, falling back to full scan:', err.message)
+      scope = null
     }
   }
-  if (blacklistActive && !scope) {
-    scope = await readCatalogLibraryScope(getDb(), { validate: false })
-  }
+  // If the index is unavailable, use live source metadata rather than
+  // trusting a stale alias projection. The update comparator uses this path.
+  if ((scopeRequired || blacklistActive) && !scope) scope = await loadScope()
   return getCatalogGamesFromUnion(appPath, isDev, resolved, scope)
 }
 
