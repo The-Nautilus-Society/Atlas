@@ -2,6 +2,7 @@ import { releaseUrlFor } from '../../utils/releaseUrl.js'
 
 const labels = {
   available: 'Update',
+  manual_required: 'Release page',
   downloaded: 'Install and restart',
   downloading: 'Downloading…',
   installing: 'Installing…',
@@ -12,9 +13,11 @@ const labels = {
 
 export default function AppUpdateControls({ version, notice, busy, onChangelog, onWhatsNew, onCheck, onUpdate }) {
   const { visible, status, version: updateVersion, text, percent } = notice
-  const offered = ['available', 'downloaded', 'downloading', 'installing'].includes(status)
+  const manual = status === 'manual_required'
+  const offered = ['available', 'downloaded', 'downloading', 'installing', 'manual_required'].includes(status)
   const pending = ['checking', 'downloading', 'installing'].includes(status)
-  const message = status === 'available' ? `Atlas ${updateVersion} available`
+  const message = manual ? `Atlas ${updateVersion} · manual update`
+    : status === 'available' ? `Atlas ${updateVersion} available`
     : status === 'downloaded' ? `Atlas ${updateVersion} ready`
       : status === 'downloading' && Number.isFinite(percent) ? `Downloading ${Math.round(percent)}%`
         : status === 'error' ? 'Update check failed'
@@ -29,7 +32,7 @@ export default function AppUpdateControls({ version, notice, busy, onChangelog, 
           {offered && updateVersion && <button type="button" className="shrink-0 hover:underline" onClick={() => onWhatsNew(updateVersion)}>What’s New</button>}
           {labels[status] && !pending && (
             <button type="button" className="shrink-0 rounded bg-accent px-2 py-0.5 text-white disabled:opacity-50"
-              disabled={busy} onClick={offered ? onUpdate : onCheck}>{labels[status]}</button>
+              disabled={busy || (manual && !updateVersion)} onClick={manual ? () => window.electronAPI?.openExternalUrl?.(releaseUrlFor(updateVersion)) : offered ? onUpdate : onCheck}>{labels[status]}</button>
           )}
         </div>
       )}

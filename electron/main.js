@@ -1,3 +1,10 @@
+// A detached updater must probe the new signed runtime before any normal
+// data/root initialization or migration can run.
+if (process.platform === 'win32' && process.argv.includes('--atlas-update-probe')) {
+  require('./update/windowsUpdateProbe').runWindowsUpdateProbe(require('electron'))
+  return
+}
+
 'use strict'
 
 const { writeConfigAtomic } = require('./config/writeConfigAtomic')
@@ -58,6 +65,11 @@ try {
 const fsp = require('fs').promises
 const { autoUpdater } = require('electron-updater')
 const { PlatformUpdateProvider } = require('./update/platformUpdateProvider')
+const { pending: hasPendingAppUpdate, loadPin: loadWindowsUpdatePin, runColdWindowsUpdate } = require('./update/windowsUpdateCold')
+const { scheduleRequest: scheduleWindowsUpdate } = require('./update/windowsUpdateRequest')
+const { stageWindowsRelease } = require('./update/windowsUpdateDownload')
+// Native packaged helper tests must pass before enabling the real path.
+const WINDOWS_STAGED_ENABLED = false
 const ini = require('ini')
 
 const { normalizeUpdateError, windowsUpdateBridgeError } = require('./utils/updateErrors')
@@ -200,6 +212,8 @@ let updateDownloaded = false
 let lastUpdateStatus = { status: 'idle' }
 let installAfterDownload = false
 let activeAppUpdateBranch = null
+let windowsStage = null
+let windowsStageAbort = null
 
 // Data always lives beside the executable. There is no AppData fallback: the old
 // behaviour silently relocated to %APPDATA%\Atlas whenever the write probe
@@ -676,6 +690,7 @@ function getUpdateFooterAction(status) {
   if (status.status === 'downloaded') return 'install'
   if (status.status === 'downloading') return 'downloading'
   if (status.status === 'checking') return 'checking'
+  if (status.status === 'manual_required') return 'release-page'
   if (['error', 'package_not_ready', 'not-available'].includes(status.status)) return 'check'
   return 'download'
 }
@@ -877,6 +892,8 @@ function configureAppUpdateBranch(branch, { resetStatus = false } = {}) {
   )
 
   if (resetStatus && branchChanged) {
+    windowsStageAbort?.abort()
+    windowsStage = null
     updateInfo = null
     updateDownloaded = false
     installAfterDownload = false
@@ -892,6 +909,69 @@ autoUpdater.autoDownload = false
 // The electron-updater default also installs a downloaded installer at quit.
 // Disable that implicit path on Windows until staged activation is ready.
 if (windowsUpdateBridgeError()) autoUpdater.autoInstallOnAppQuit = false
+
+// The Windows ZIP path is separate from electron-updater's NSIS downloader.
+// No renderer-supplied URL, version, install path or signing key is accepted.
+async function downloadWindowsUpdate() {
+  if (!WINDOWS_STAGED_ENABLED || process.platform !== 'win32' || !app.isPackaged) return windowsUpdateBridgeError()
+  if (windowsStageAbort || !updateInfo?.version || !activeAppUpdateBranch) return { success: false, error: 'Check for a Windows update first or wait for the current download.' }
+  if (hasPendingAppUpdate(path.dirname(process.execPath))) return { success: false, error: 'Finish the pending Atlas update first.' }
+  const version = updateInfo.version, branch = activeAppUpdateBranch, baseline = getInstalledVersionForBranch(branch)
+  if (windowsStage?.version === version && windowsStage.channel === branch) return { success: true }
+  const controller = new AbortController()
+  windowsStageAbort = controller
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60 * 1000)])
+  let lastProgress = 0
+  sendUpdateStatus({ status: 'downloading', version, percent: 0 }, 'signed-zip-start')
+  try {
+    const staged = await stageWindowsRelease({ installExe: process.execPath, currentVersion: app.getVersion(), nextVersion: version, nextChannel: branch, baseline,
+      publicKey: loadWindowsUpdatePin(), repoUrl: appRepo.repoUrl, signal, requireActivationProtocol: true,
+      onProgress: ({ phase, bytes, total }) => {
+        const now = Date.now()
+        if (now - lastProgress < 250 && phase === 'downloading') return
+        lastProgress = now
+        if (branch === activeAppUpdateBranch) sendUpdateStatus({ status: 'downloading', version, percent: phase === 'downloading' ? bytes * 100 / total : phase === 'metadata' ? 0 : 100 }, 'signed-zip-' + phase)
+      },
+    })
+    if (activeAppUpdateBranch !== branch || updateInfo?.version !== version || signal.aborted) throw Error('Update channel changed; check for updates again.')
+    windowsStage = staged
+    updateDownloaded = true
+    sendUpdateStatus({ status: 'downloaded', version }, 'signed-zip-verified')
+    return { success: true }
+  } catch (error) {
+    if (activeAppUpdateBranch === branch) {
+      const manual = error.code === 'UPDATE_WINDOWS_BRIDGE_REQUIRED' || ['EACCES', 'EPERM'].includes(error.code)
+      const message = manual ? 'Atlas ' + version + ' is available. This installation needs the signed ZIP manual bridge or a writable installation directory. No installer was run.' : error.message
+      sendUpdateStatus({ status: manual ? 'manual_required' : 'error', version, error: message, code: manual ? 'UPDATE_WINDOWS_BRIDGE_REQUIRED' : 'UPDATE_STAGED_DOWNLOAD_FAILED' }, 'signed-zip-stopped')
+    }
+    return { success: false, error: error.message, code: error.code || 'UPDATE_STAGED_DOWNLOAD_FAILED' }
+  } finally { if (windowsStageAbort === controller) windowsStageAbort = null }
+}
+
+// The old process closes normally; the next cold process creates a verified
+// backup before asking the independent helper to replace any runtime files.
+async function installWindowsUpdate(ctx) {
+  const staged = windowsStage
+  if (!staged || staged.version !== updateInfo?.version || staged.channel !== activeAppUpdateBranch) return { success: false, error: 'Download and verify the selected update first.' }
+  const busy = () => activeImportSession || activeScanSession || activeLibraryValidation || ctx.isInstallInProgress?.()
+  if (busy() || hasPendingBackup(dataDir) || getRestoreRequest(dataDir) || getRestoreJournal(dataDir)) return { success: false, error: 'Finish active imports, inspections or database maintenance before restarting.' }
+  const confirmation = await dialog.showMessageBox({ type: 'question', title: 'Atlas update', message: `Install Atlas ${staged.version} and restart?`,
+    detail: 'Finish any active downloads and imports first. Atlas will back up and verify the library, apply only the signed runtime files in this installation, then restart.', buttons: ['Back up and restart', 'Not now'], defaultId: 0, cancelId: 1, noLink: true })
+  if (confirmation.response !== 0) return { success: true, canceled: true }
+  const manager = require('./downloads/downloadManager')
+  if (busy() || windowsStage !== staged || activeAppUpdateBranch !== staged.channel || !manager.beginUpdateMaintenance()) return { success: false, error: 'Atlas has active work or the selected update changed. Wait for it to finish and try again.' }
+  try {
+    scheduleWindowsUpdate({ install: path.dirname(process.execPath), workspace: staged.workspace, currentVersion: app.getVersion(), nextVersion: staged.version,
+      baseline: getInstalledVersionForBranch(staged.channel), key: loadWindowsUpdatePin() })
+    sendUpdateStatus({ status: 'installing', version: staged.version }, 'signed-zip-restart')
+    app.relaunch({ args: [] })
+    quitFromMainWindow()
+    return { success: true }
+  } catch (error) {
+    manager.endUpdateMaintenance()
+    return { success: false, error: error.message }
+  }
+}
 
 // ── Updater diagnostics ─────────────────────────────────────────────────────
 // electron-updater's console output only appears in the main-process log, which
@@ -938,8 +1018,8 @@ autoUpdater.on('update-available', (info) => {
   updateDownloaded = false
   installAfterDownload = false
   const blocked = windowsUpdateBridgeError()
-  if (blocked) {
-    sendUpdateStatus({ status: 'error', error: `Atlas ${info.version} is available. ${blocked.error}`, code: blocked.code, retryable: false }, 'windows-update-bridge-required')
+  if (blocked && !(WINDOWS_STAGED_ENABLED && app.isPackaged)) {
+    sendUpdateStatus({ status: 'manual_required', version: info.version, error: `Atlas ${info.version} is available. ${blocked.error}`, code: blocked.code, retryable: false }, 'windows-update-bridge-required')
     return
   }
   sendUpdateStatus({ status: 'available', version: info.version }, 'update-available')
@@ -2025,6 +2105,8 @@ function buildCtx() {
     // updater state
     autoUpdater, lastUpdateStatus, updateInfo, updateDownloaded, installAfterDownload,
     getConfiguredAppUpdateBranch, configureAppUpdateBranch,
+    windowsStagedDownload: WINDOWS_STAGED_ENABLED && app.isPackaged ? downloadWindowsUpdate : null,
+    windowsStagedInstall: WINDOWS_STAGED_ENABLED && app.isPackaged ? installWindowsUpdate : null,
     // path helpers
     getAssetBasePath, getMediaStorageMode, firstMediaPath,
     getMetadataSourceOrder,
@@ -2345,6 +2427,10 @@ app.whenReady().then(async () => {
 
   // Cold maintenance shares the resolved data root and instance lock, but
   // must return before any normal DB initialization, IPC or background jobs.
+  if (process.platform === 'win32' && app.isPackaged && hasPendingAppUpdate(path.dirname(process.execPath))) {
+    await runColdWindowsUpdate({ app, dialog, dataDir, hasSingleInstanceLock, withBootProgress, backupPending: libraryBackupMode, restorePending: libraryRestoreMode })
+    return
+  }
   if (libraryRestoreMode) {
     await require('./backup/coldRestore').runColdLibraryRestore({ app, dialog, dataDir, hasSingleInstanceLock, withBootProgress })
     return

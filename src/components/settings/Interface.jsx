@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { releaseUrlFor } from '../../utils/releaseUrl.js'
 import { formatPercent, sanitizePercentText } from '../../utils/formatPercent.js'
 import {
   DEFAULT_SEARCH_FIELD_IDS, SEARCH_FIELDS, SEARCH_FIELD_GROUPS,
@@ -285,6 +286,10 @@ const Interface = () => {
         : await window.electronAPI.downloadAndInstallAppUpdate();
 
     if (result?.success === false) {
+      if (result.code === 'UPDATE_WINDOWS_BRIDGE_REQUIRED') {
+        applyUpdateStatus(await window.electronAPI.getAppUpdateState?.());
+        return;
+      }
       setUpdateStatus(result.code === PACKAGE_NOT_READY_CODE ? "package_not_ready" : "error");
       setUpdateError(sanitizePercentText(result.error || "Unable to update Atlas"));
     }
@@ -303,6 +308,7 @@ const Interface = () => {
     }
     if (updateStatus === "installing") return "Installing update...";
     if (updateStatus === "not-available") return "Atlas is up to date.";
+    if (updateStatus === "manual_required") return updateError || `Atlas ${updateVersion} is available; manual update required.`;
     if (updateStatus === "package_not_ready") return updateError;
     if (updateStatus === "error") return updateError || "Update check failed.";
     return "No update check has run in this window.";
@@ -517,11 +523,11 @@ const Interface = () => {
             Check for updates
           </button>
           <button
-            onClick={handleDownloadAndInstallAppUpdate}
-            disabled={!["available", "downloaded"].includes(updateStatus)}
+            onClick={updateStatus === "manual_required" ? () => window.electronAPI?.openExternalUrl?.(releaseUrlFor(updateVersion)) : handleDownloadAndInstallAppUpdate}
+            disabled={!["available", "downloaded", "manual_required"].includes(updateStatus) || (updateStatus === "manual_required" && !updateVersion)}
             className="bg-accent px-4 py-2 rounded hover:bg-accentHover disabled:opacity-50"
           >
-            {updateStatus === "installing"
+            {updateStatus === "manual_required" ? "Release page" : updateStatus === "installing"
               ? "Installing update..."
               : updateStatus === "downloading"
                 ? "Downloading..."

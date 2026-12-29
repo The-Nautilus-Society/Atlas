@@ -56,6 +56,7 @@ function signWindowsPackage({ runtimeDir, archivePath, version, channel, private
   if (path.basename(archivePath) !== 'Atlas-' + version + '-windows-x64.zip') throw Error('Unexpected update archive filename')
   const bytes = Buffer.from(JSON.stringify({
     schema: 2, product: 'Atlas', platform: 'win32', arch: 'x64', version, channel,
+    activationProtocol: 1,
     archive: { name: path.basename(archivePath), ...fingerprint(archivePath) },
     files: inventory(runtimeDir),
   }) + '\n')

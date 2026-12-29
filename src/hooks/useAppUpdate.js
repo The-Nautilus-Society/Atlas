@@ -29,6 +29,7 @@ export function useAppUpdate(setDbUpdateStatus) {
   }, [appUpdateNotice.visible, appUpdateNotice.status])
 
   const getFooterActionState = useCallback((status) => {
+    if (status === 'manual_required') return { label: 'Release page', canInstallUpdate: false }
     if (status === 'installing') return { label: 'Installing update...', canInstallUpdate: true }
     if (status === 'downloaded') return { label: 'Install and restart', canInstallUpdate: true }
     if (status === 'downloading') return { label: 'Downloading...', canInstallUpdate: false }
@@ -62,6 +63,10 @@ export function useAppUpdate(setDbUpdateStatus) {
           percent: null,
           }
         })
+      } else if (status.status === 'manual_required') {
+        setAppUpdateActionBusy(false)
+        setAppUpdateNotice({ visible: true, status: 'manual_required', version: status.version || '',
+          text: sanitizePercentText(status.error || 'Manual update required.'), percent: null })
       } else if (status.status === 'downloading') {
         const percent = Number(status.percent || 0)
         const displayPercent = formatPercent(percent)
@@ -221,6 +226,10 @@ export function useAppUpdate(setDbUpdateStatus) {
       if (effectiveStatus === 'available') {
         const result = await window.electronAPI.downloadAndInstallAppUpdate()
         if (!result?.success) {
+          if (result?.code === 'UPDATE_WINDOWS_BRIDGE_REQUIRED') {
+            await reconcileAppUpdateState()
+            return
+          }
           if (result?.code === PACKAGE_NOT_READY_CODE) {
             setAppUpdateNotice({
               visible: true,

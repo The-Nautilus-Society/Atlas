@@ -1,0 +1,86 @@
+import { test, expect, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { createRequire } from 'node:module'
+const require = createRequire(import.meta.url)
+const { prepareStagedUpdate } = require('../electron/update/stagedWindowsUpdate')
+const { readRequest, scheduleRequest } = require('../electron/update/windowsUpdateRequest')
+const { prepareHelper, runHelper } = require('../electron/update/windowsUpdateHelper')
+const sha = content => crypto.createHash('sha256').update(content).digest('hex')
+const channel = version => version.includes('-nightly.') ? 'nightly' : 'stable'
+
+async function fixture(currentVersion, nextVersion, baseline, run, protocol = 1) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-helper-test-')))
+  try {
+    const install = path.join(root, 'Atlas A'), other = path.join(root, 'Atlas B'), payloadDir = path.join(root, 'new')
+    const old = { 'Atlas.exe': 'old runtime', 'resources/app.asar': 'old app' }, next = { 'Atlas.exe': 'new runtime', 'resources/app.asar': 'new app' }
+    const user = { 'data/data.db': 'private database', 'data/config.ini': 'configuration', 'portable.txt': 'portable', 'launchers/a.lnk': 'link', 'Uninstall Atlas.exe': 'uninstaller' }
+    const write = (dir, files) => { for (const [name, content] of Object.entries(files)) { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, content) } }
+    write(install, { ...old, ...user }); write(other, { ...old, ...user }); write(payloadDir, next)
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519')
+    const pin = publicKey.export({ type: 'spki', format: 'pem' })
+    const manifest = (version, files, activationProtocol) => {
+      const bytes = Buffer.from(JSON.stringify({ schema: 1, product: 'Atlas', platform: 'win32', arch: 'x64', version, channel: channel(version), activationProtocol, files: Object.entries(files).map(([name, content]) => ({ path: name, size: Buffer.byteLength(content), sha256: sha(content) })) }))
+      return { bytes, signature: crypto.sign(null, bytes, privateKey) }
+    }
+    const currentManifest = manifest(currentVersion, old, 1), nextManifest = manifest(nextVersion, next, protocol)
+    const workspace = prepareStagedUpdate({ installExe: path.join(install, 'Atlas.exe'), payloadDir, currentManifest, nextManifest, publicKey: pin, currentVersion, currentChannel: channel(currentVersion), nextVersion, nextChannel: channel(nextVersion) })
+    for (const [label, m] of [['current', currentManifest], ['next', nextManifest]]) {
+      fs.writeFileSync(path.join(workspace, label + '.json'), m.bytes); fs.writeFileSync(path.join(workspace, label + '.sig'), m.signature)
+    }
+    const archivePath = path.join(install, 'data', 'backups', 'Atlas-offline.7z')
+    write(install, { 'data/backups/Atlas-offline.7z': 'verified backup fixture' })
+    const backup = { archivePath, manifest: { version: currentVersion, files: ['data.db', 'config.ini'].map(name => ({ name, bytes: Buffer.byteLength(user['data/' + name]), sha256: sha(user['data/' + name]) })) } }
+    const request = { install, workspace, currentVersion, nextVersion, baseline, key: pin }
+    const assertUnchanged = () => { for (const [name, value] of Object.entries(user)) { expect(fs.readFileSync(path.join(install, name), 'utf8')).toBe(value); expect(fs.readFileSync(path.join(other, name), 'utf8')).toBe(value) } expect(fs.readFileSync(path.join(other, 'Atlas.exe'), 'utf8')).toBe(old['Atlas.exe']) }
+    await run({ install, other, workspace, pin, backup, request, assertUnchanged })
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+}
+
+test.each([
+  ['0.9.19', '0.9.30', '0.9.19'],
+  ['0.9.19-nightly.1', '0.9.30-nightly.900', '0.9.19-nightly.1'],
+  ['0.9.19', '0.9.19-nightly.900', '0.9.18-nightly.2'],
+  ['0.9.30-nightly.900', '0.9.19', '0.9.18'],
+])('isolated restart transaction %s → %s preserves both libraries and uses the requested channel baseline', async (current, next, baseline) => fixture(current, next, baseline, async f => {
+  const resolved = scheduleRequest(f.request)
+  prepareHelper(resolved, f.pin, f.backup)
+  // Simulate the native parent-exit/probe/restart boundaries here; packaged
+  // Windows workflow exercises the actual processes independently.
+  const wait = vi.fn(), probe = vi.fn(), restart = vi.fn()
+  expect(await runHelper({ install: f.install, publicKey: f.pin, wait, probe, restart })).toEqual({ ok: true, error: null })
+  expect(wait).toHaveBeenCalledOnce(); expect(probe).toHaveBeenCalledWith(path.join(f.install, 'Atlas.exe'), f.workspace, next)
+  expect(restart).toHaveBeenCalledOnce()
+  expect(fs.readFileSync(path.join(f.install, 'Atlas.exe'), 'utf8')).toBe('new runtime')
+  expect(fs.readFileSync(path.join(f.workspace, 'rollback', 'Atlas.exe'), 'utf8')).toBe('old runtime')
+  expect(readRequest(f.install, f.pin)).toBeNull()
+  f.assertUnchanged()
+}))
+
+test('failed launch probe restores signed original runtime without touching either library', async () => fixture('0.9.19', '0.9.20', '0.9.19', async f => {
+  prepareHelper(scheduleRequest(f.request), f.pin, f.backup)
+  const restart = vi.fn()
+  const result = await runHelper({ install: f.install, publicKey: f.pin, wait: async () => {}, probe: async () => { throw Error('probe failed') }, restart })
+  expect(result.ok).toBe(false)
+  expect(fs.readFileSync(path.join(f.install, 'Atlas.exe'), 'utf8')).toBe('old runtime')
+  expect(restart).toHaveBeenCalledOnce()
+  f.assertUnchanged()
+}))
+
+test('legacy target cannot be activated even when signed', async () => fixture('0.9.19-nightly.1', '0.9.20', '0.9.19', async f => {
+  expect(() => scheduleRequest(f.request)).toThrow(/manual update bridge/)
+  f.assertUnchanged()
+}, 0))
+
+test('modified backup prevents activation, and a request cannot target the second installation', async () => fixture('0.9.19', '0.9.20', '0.9.19', async f => {
+  expect(() => scheduleRequest({ ...f.request, install: f.other })).toThrow()
+  prepareHelper(scheduleRequest(f.request), f.pin, f.backup)
+  fs.appendFileSync(f.backup.archivePath, 'changed')
+  const probe = vi.fn()
+  const result = await runHelper({ install: f.install, publicKey: f.pin, wait: async () => {}, probe, restart: vi.fn() })
+  expect(result.ok).toBe(false); expect(probe).not.toHaveBeenCalled()
+  expect(fs.readFileSync(path.join(f.install, 'Atlas.exe'), 'utf8')).toBe('old runtime')
+  f.assertUnchanged()
+}))
