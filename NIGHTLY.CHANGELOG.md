@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Enable signed per-installation Windows ZIP updates for writable installs, with cold verified library backup, restart health checks and rollback safeguards. Support Stable and Nightly switching and direct upgrades without NSIS. Older clients need a one-time manual bridge; protected installations can migrate to a writable directory or continue manual updates (#561, #567).
+
 - Prepare Stable publication of the Windows manual ZIP with mandatory Atlas Ed25519 signature/inventory and immutable version tags. Windows and Linux publish ready platform manifests independently; live Windows installer activation stays disabled. Stable signing environment and explicit version promotion are still required (#507, #567).
 
 - Correct Atlas application and repository identity for The Nautilus Society while preserving the existing Windows installer registration, portable library storage and Firefox add-on identity. Existing taskbar pins may need to be recreated.
