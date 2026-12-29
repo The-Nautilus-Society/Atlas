@@ -39,3 +39,31 @@ export function detailKeyDirection(event, { blocked = false } = {}) {
       event.target?.isContentEditable || event.target?.closest?.('input, textarea, select, [contenteditable], video, audio, [role="slider"], [role="combobox"], [role="menu"], [role="listbox"], [role="dialog"]')) return 0
   return event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
 }
+
+// A queue never uses a changing absolute offset: a successful wishlist or
+// blacklist immediately shrinks the live result set. Keep only reviewed keys,
+// ask the original Discovery query for the first remaining row, and let the
+// existing live eligibility/filter/ordering pipeline do the work.
+export function createDiscoverySession(query) {
+  return { kind: 'discovery', query, seen: new Set(), game: null, index: 0, total: 0 }
+}
+
+export async function loadDiscoveryStep(session, fetchPage) {
+  const result = await fetchPage({ ...session.query, offset: 0, limit: 50, includeTotal: true,
+    options: { discoveryExcludedKeys: [...session.seen] } })
+  const rows = Array.isArray(result) ? result : result?.games || []
+  const row = rows.find(game => game?.catalogKey && !session.seen.has(game.catalogKey))
+  const game = row ? { ...normalizeGameForRenderer(row), isCatalogEntry: true, isMetadataOnly: true } : null
+  return { ...session, busy: false, advancePending: false, game, index: session.seen.size,
+    total: session.seen.size + (Number(result?.total) || rows.length) }
+}
+
+// Re-evaluate the actual current title with all of the original filters,
+// including provider access and acquisition, before a persistent decision.
+export async function discoveryCandidateEligible(session, fetchPage) {
+  const key = session.game?.catalogKey
+  if (!key) return false
+  const result = await fetchPage({ ...session.query, offset: 0, limit: 50, includeTotal: false,
+    options: { hydrateKeys: [key] } })
+  return (Array.isArray(result) ? result : result?.games || []).some(game => game.catalogKey === key)
+}

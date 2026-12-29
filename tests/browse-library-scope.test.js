@@ -139,6 +139,23 @@ describe.each(['fallback', 'index'])('Browse local scope: %s', (kind) => {
     expect(keys(await browse(filters, { offset: 1 }))).toEqual(['atlas:11'])
   })
 
+  it('Discovery queue exclusions use exact keys before count and pagination without changing ordinary modes', async () => {
+    const options = { discoveryExcludedKeys: ['atlas:20', 'atlas:22', 'atlas:2200', "atlas:21' OR 1=1"] }
+    const filters = { installState: 'discovery' }
+    const first = await browse(filters, options)
+    const second = await browse(filters, { ...options, offset: 50 })
+    const allKeys = [...keys(first), ...keys(second)]
+    expect(first.total).toBe(60)
+    expect((await browse(filters, { ...options, countOnly: true })).total).toBe(60)
+    expect(allKeys).not.toContain('atlas:20')
+    expect(allKeys).not.toContain('atlas:22')
+    expect(allKeys).toContain('atlas:21')
+    expect(new Set(allKeys).size).toBe(60)
+    expect((await browse({ installState: 'all' }, options)).total).toBe(70)
+    const exact = await browse(filters, { hydrateKeys: ['atlas:20'] })
+    expect(keys(exact)).toEqual(['atlas:20'])
+  })
+
   it('Discovery excludes live wishlist identities before pagination without redefining ownership', async () => {
     const wishlist = [
       { atlas_id: 20, title: 'Direct wishlist' },

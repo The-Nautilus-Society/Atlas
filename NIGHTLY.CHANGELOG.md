@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Review unseen titles in a Discovery Queue using the existing Detail page with explicit Wishlist, Download, Skip and Blacklist decisions (#579).
+
 - Navigate adjacent titles from the original filtered Library, Browse, Wishlist or Favorites result in detail view with visible Previous/Next controls and arrow keys (#569).
 
 - Show a distinct Original Name beneath the title or logo on game detail pages (#580).

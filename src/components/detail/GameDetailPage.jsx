@@ -175,6 +175,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const [isWishlisted, setIsWishlisted] = useState(game?.isWishlisted === true)
   const [wishlistBusy, setWishlistBusy] = useState(false)
   const [blacklistBusy, setBlacklistBusy] = useState(false)
+  const [discoveryDownloadBusy, setDiscoveryDownloadBusy] = useState(false)
+  const discoveryDownloadPendingRef = useRef(false)
   const [isFavorite, setIsFavorite] = useState(game?.isFavorite === true || game?.is_favorite === 1)
   const [favoriteBusy, setFavoriteBusy] = useState(false)
   const [selectedVersion, setSelectedVersion] = useState(null)
@@ -563,7 +565,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   useEffect(() => {
     const modalOpen = ratingModalOpen || refreshModalOpen || installSourceModalOpen || externalLinksModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
     const onKey = (event) => {
-      if (navigation && !navigation.busy) {
+      if (navigation && !navigation.discovery && !navigation.busy) {
         const direction = detailKeyDirection(event, { blocked: navigationBlocked || modalOpen || lightboxIndex !== null || editingLayout || wishlistBusy || blacklistBusy })
         if (direction) {
           event.preventDefault()
@@ -1084,6 +1086,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     if (!canManageWishlist || wishlistBusy) return
     setWishlistBusy(true)
     try {
+      if (navigation?.discovery && !await navigation.validate()) return
       const result = isWishlisted
         ? await window.electronAPI.removeWishlistEntry?.(game)
         : await window.electronAPI.toggleWishlistEntry?.(game)
@@ -1096,7 +1099,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       }
       const nextWishlisted = result.isWishlisted !== false
       setIsWishlisted(nextWishlisted)
-      await onWishlistChanged?.({ ...result, isWishlisted: nextWishlisted }, game)
+      await onWishlistChanged?.({ ...result, isWishlisted: nextWishlisted }, game, ...(navigation?.discovery ? [navigation.sessionId] : []))
     } catch (err) {
       console.error('Failed to update wishlist:', err)
       showAlert('Wishlist update failed', `Failed to update Wishlist: ${err.message || err}`)
@@ -1113,14 +1116,31 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     if (!canBlacklist || blacklistBusy) return
     setBlacklistBusy(true)
     try {
+      if (navigation?.discovery && !await navigation.validate()) return
       const result = await window.electronAPI.addBlacklistEntry?.(game)
       if (!result?.success) throw new Error(result?.error || 'Blacklist update failed')
-      onBlacklisted?.(result, game)
+      onBlacklisted?.(result, game, ...(navigation?.discovery ? [navigation.sessionId] : []))
     } catch (err) {
       console.error('Failed to blacklist game:', err)
       showAlert('Blacklist update failed', `Failed to blacklist this game: ${err.message || err}`)
     } finally {
       setBlacklistBusy(false)
+    }
+  }
+
+  // The existing chooser only advances after its successful enqueue callback;
+  // opening or cancelling the chooser is not a decision.
+  const openDiscoveryDownload = async () => {
+    if (discoveryDownloadPendingRef.current || wishlistBusy || blacklistBusy || navigation?.advancePending) return
+    discoveryDownloadPendingRef.current = true
+    setDiscoveryDownloadBusy(true)
+    try {
+      if (await navigation?.validate()) onOpenUpdate?.(game)
+    } catch (err) {
+      showAlert('Discovery check failed', err.message || String(err))
+    } finally {
+      discoveryDownloadPendingRef.current = false
+      setDiscoveryDownloadBusy(false)
     }
   }
 
@@ -1296,7 +1316,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
 
       <ActionBar
         navigation={navigation}
-        navigationBlocked={navigationBlocked || wishlistBusy || blacklistBusy || editingLayout}
+        navigationBlocked={navigationBlocked || wishlistBusy || blacklistBusy || discoveryDownloadBusy || editingLayout}
+        discoveryActions={navigation?.discovery ? { wishlist: toggleWishlist, blacklist: blacklistGame, download: openDiscoveryDownload,
+          canWishlist: canManageWishlist && !isWishlisted, canBlacklist, canDownload: !!(game.f95_id || game.f95Id || game.lc_id || game.lcId || game.lewdCornerId) } : null}
         game={game}
         actionVersion={actionVersion}
         latestVersion={latestVersion}
@@ -1326,7 +1348,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         onToggleFavorite={toggleFavorite}
         onRefreshMedia={refreshMetadataAndImages}
         onOpenWebsite={websiteUrl ? openWebsite : null}
-        onOpenUpdate={onOpenUpdate ? () => onOpenUpdate(game) : null}
+        onOpenUpdate={onOpenUpdate ? (navigation?.discovery ? openDiscoveryDownload : () => onOpenUpdate(game)) : null}
         onOpenSteam={openSteam}
         onOpenGog={openGog}
         onUninstallSteam={uninstallSteam}

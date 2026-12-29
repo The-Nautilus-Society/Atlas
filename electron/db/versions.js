@@ -1346,10 +1346,19 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   const { getCatalogIndexStatus, queryCatalogIndex } = require('./catalogIndex')
   const scopeRequired = needsCatalogScope(resolved.filters)
   const blacklistActive = !scopeRequired && await hasCatalogBlacklist(getDb())
-  const loadScope = (indexedAliases = false) => readCatalogLibraryScope(getDb(), {
-    validate: scopeRequired && resolved.filters?.installState !== 'discovery', indexedAliases,
-    excludeWishlist: resolved.filters?.installState === 'discovery',
-  })
+  const loadScope = async (indexedAliases = false) => {
+    const scope = await readCatalogLibraryScope(getDb(), {
+      validate: scopeRequired && resolved.filters?.installState !== 'discovery', indexedAliases,
+      excludeWishlist: resolved.filters?.installState === 'discovery',
+    })
+    // Transient session decisions use exact bound catalog keys, not persisted
+    // filters or arbitrary SQL. Ordinary Browse requests never exclude skips.
+    if (resolved.filters?.installState === 'discovery' && Array.isArray(resolved.discoveryExcludedKeys)) {
+      scope.discoveryExcludedKeys = resolved.discoveryExcludedKeys.filter(key =>
+        typeof key === 'string' && /^(atlas|steam|gog|lewdcorner):[0-9]+$/.test(key))
+    }
+    return scope
+  }
   let scope = null
   if (resolved.filters?.updateAvailable !== true && !resolved.hydrateKeys) {
     try {
