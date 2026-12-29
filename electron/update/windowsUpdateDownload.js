@@ -2,8 +2,6 @@
 
 // #567: authenticate a complete release before opening ZIP metadata. No
 // installer, elevation, or mutation of live runtime/data files occurs here.
-const fs = require('node:fs')
-const fsp = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
@@ -11,7 +9,8 @@ const { Transform } = require('node:stream')
 const { pipeline } = require('node:stream/promises')
 const semver = require('semver')
 const unzipper = require('unzipper')
-const { signedManifest, verifySignedArchive, prepareStagedUpdate } = require('./stagedWindowsUpdate')
+const { signedManifest, verifySignedArchive, prepareStagedUpdate, runtimeFs: fs } = require('./stagedWindowsUpdate')
+const fsp = fs.promises
 
 const MAX_ARCHIVE = 4 * 1024 ** 3
 const MAX_EXPANDED = 8 * 1024 ** 3

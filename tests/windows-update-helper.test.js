@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { prepareStagedUpdate } = require('../electron/update/stagedWindowsUpdate')
@@ -84,3 +85,21 @@ test('modified backup prevents activation, and a request cannot target the secon
   expect(fs.readFileSync(path.join(f.install, 'Atlas.exe'), 'utf8')).toBe('old runtime')
   f.assertUnchanged()
 }))
+
+// Actual Electron (not ordinary Node) virtualizes .asar even in Node mode.
+// Before the physical-fs fix the signed inventory falsely rejected app.asar.
+test.runIf(process.platform === 'win32')('verifies physical ASAR bytes inside the real Electron Node runtime', async () => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-asar-test-')))
+  try {
+    const src = path.join(root, 'contents'), archive = path.join(root, 'app.asar')
+    fs.mkdirSync(src); fs.writeFileSync(path.join(src, 'fixture.txt'), 'test archive')
+    await require('@electron/asar').createPackage(src, archive)
+    const expected = sha(fs.readFileSync(archive))
+    const modulePath = require.resolve('../electron/update/windowsUpdateRequest')
+    const child = spawnSync(require('electron'), ['-e', 'const d=require(process.argv[1]).digest(process.argv[2]); console.log(d.sha256)', modulePath, archive], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', windowsHide: true,
+    })
+    expect(child.status, child.stderr).toBe(0)
+    expect(child.stdout.trim()).toBe(expected)
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
