@@ -19,6 +19,7 @@ const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { normalizeTagText, normalizeTagList } = require('./tagTokens')
 const { tokenPredicate, tagColumnExpr, stripSpaces, escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
+const { needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope, catalogScopePredicate, applyCatalogLibraryScope } = require('./catalogLibraryScope')
 
 // A search payload may carry `fields` (current) or `type` (legacy, still in
 // saved_filters.json). Neither means "use the default set".
@@ -1328,10 +1329,19 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
     const { lastSeenFloor, ...restFilters } = options.filters
     resolved = { ...options, filters: restFilters }
   }
+  // Resolve live scope once for filtering and hydration; the snapshot is
+  // internal, never accepted from IPC options or a saved filter.
+  const { getCatalogIndexStatus, queryCatalogIndex } = require('./catalogIndex')
+  let scope = needsCatalogScope(resolved.filters)
+    ? await readCatalogLibraryScope(getDb(), { validate: resolved.filters?.installState !== 'discovery' })
+    : null
+  const blacklistActive = !scope && await hasCatalogBlacklist(getDb())
   if (resolved.filters?.updateAvailable !== true && !resolved.hydrateKeys) {
     try {
-      const { getCatalogIndexStatus, queryCatalogIndex } = require('./catalogIndex')
       const status = await getCatalogIndexStatus()
+      if (blacklistActive) {
+        scope = await readCatalogLibraryScope(getDb(), { validate: false, indexedAliases: status.ready })
+      }
       if (status.ready) {
         const rawOffset = Number.parseInt(options.offset, 10)
         const rawLimit = Number.parseInt(options.limit, 10)
@@ -1342,7 +1352,7 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
 
         const { keys, total } = await queryCatalogIndex({
           search: options.search, filters: resolved.filters,
-          offset, limit, includeTotal, countOnly,
+          offset, limit, includeTotal, countOnly, scope,
         })
         if (countOnly) {
           return { games: [], offset: 0, limit, total, hasMore: total > 0, countOnly: true }
@@ -1356,7 +1366,7 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
         const hydrated = await getCatalogGamesFromUnion(appPath, isDev, {
           ...resolved, hydrateKeys: keys, offset: 0, limit: keys.length,
           includeTotal: false, countOnly: false,
-        })
+        }, scope)
         const byKey = new Map(
           (hydrated.games || []).map((game) => [String(game.catalogKey), game]))
         const games = keys.map((key) => byKey.get(String(key))).filter(Boolean)
@@ -1372,10 +1382,13 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
       console.warn('Catalog index path unavailable, falling back to full scan:', err.message)
     }
   }
-  return getCatalogGamesFromUnion(appPath, isDev, resolved)
+  if (blacklistActive && !scope) {
+    scope = await readCatalogLibraryScope(getDb(), { validate: false })
+  }
+  return getCatalogGamesFromUnion(appPath, isDev, resolved, scope)
 }
 
-const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
+const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null) => {
   return new Promise((resolve, reject) => {
     const rawOffset = Number.parseInt(options.offset, 10);
     const rawLimit = Number.parseInt(options.limit, 10);
@@ -1605,19 +1618,10 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
     const normalizedExcludesForTags = normalizeTagList(filters.excludedTags)
     addTagFilter(normalizedIncludesForTags, { logic: filters.tagLogic === 'OR' ? 'OR' : 'AND' });
     addTagFilter(normalizedExcludesForTags, { exclude: true });
-    if (filters.installState === 'installed') {
-      filterWhereParts.push('catalog.is_installed = 1');
-    } else if (filters.installState === 'uninstalled') {
-      filterWhereParts.push('catalog.is_installed = 0');
-    }
-    // Updates-available is only meaningful for installed entries, and is
-    // evaluated separately in JS below (see the updateAvailable branch) —
-    // version-string comparison isn't something to approximate in SQL. It
-    // still implies is_installed = 1 here so the count/page query this
-    // function falls through to for non-updateAvailable callers is at
-    // least scoped sensibly if both happen to be set.
-    if (filters.updateAvailable === true) {
-      filterWhereParts.push('catalog.is_installed = 1');
+    const scopeFilter = catalogScopePredicate('catalog.catalogKey', filters, scope)
+    if (scopeFilter) {
+      filterWhereParts.push(scopeFilter.sql)
+      filterParams.push(...scopeFilter.params)
     }
     // Favorites and personal rating are local-record concepts (favorite
     // flag lives on `games`, personal rating on `game_personal_ratings`) —
@@ -1675,7 +1679,10 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
     // Same clause as buildIndexWhere in catalogIndex.js. Without it a blacklisted
     // title reappears whenever Browse falls back to this path (index not ready
     // yet, updateAvailable, or a fast-path error).
-    filterWhereParts.push(buildBlacklistExclusionSql('catalog', 'catalog.is_installed = 1'));
+    filterWhereParts.push(buildBlacklistExclusionSql('catalog', scope
+      ? 'catalog.catalogKey IN (SELECT value FROM json_each(?))'
+      : 'catalog.is_installed = 1'));
+    if (scope) filterParams.push(JSON.stringify([...scope.recordsByKey.keys()]));
     // Generated from ratingCategories.js. The previous literal version listed
     // the columns by hand, still counted fappability, and treated an explicit 0
     // as a real score, so rating one category 0 dragged the average down instead
@@ -2287,11 +2294,8 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
         installedVersionCount: row.is_installed ? 1 : 0,
         totalVersionCount: row.is_installed ? 1 : 0,
         hasInstalledVersion: row.is_installed === 1,
-        // Plain catalog rows never carry the local version history needed
-        // to know this (see the updateAvailable branch below, which
-        // computes it for real for that specific case) — left false here
-        // rather than paying for an extra versions lookup on every single
-        // Browse page just to populate a badge most rows don't need.
+        // The page scope enrichment supplies actual install/update badges
+        // without attaching full local version payloads to catalog rows.
         isUpdateAvailable: false,
         isCatalogEntry: true,
         isMetadataOnly: true,
@@ -2309,7 +2313,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
           const atlasIds = Array.from(
             new Set(
               (gamesList || [])
-                .filter((g) => g && g.isCatalogEntry && g.atlas_id != null)
+                .filter((g) => g && g.isCatalogEntry && g.atlas_id != null && !g.local_record_id)
                 .map((g) => g.atlas_id),
             ),
           );
@@ -2351,7 +2355,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
                 return Array.from(new Set(all));
               };
               for (const g of gamesList) {
-                if (!g || !g.isCatalogEntry || g.atlas_id == null) continue;
+                if (!g || !g.isCatalogEntry || g.atlas_id == null || g.local_record_id) continue;
                 const fetched = byAtlas.get(g.atlas_id) || [];
                 const fetchedIds = new Set(fetched.map((s) => String(s.steam_id)));
                 // Merge in manually-linked appids that have no steam_data row
@@ -2391,10 +2395,9 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
       // the exact same version-string comparison logic local mode uses
       // (getIsUpdateAvailable: numeric-aware version comparison, "Final"
       // handling, etc.), which depends on each row's actual local version
-      // history. Fetch the (bounded — only the is_installed subset, see
-      // the WHERE clause this implies above) candidate rows, pull their
-      // version history in one follow-up query, and filter/paginate/count
-      // in JS instead of in SQL. Checked BEFORE the generic countOnly
+      // history. The scope snapshot already checked which local paths exist.
+      // Fetch only those candidates and compare/filter/paginate/count in JS.
+      // Checked BEFORE the generic countOnly
       // branch below since a countOnly + updateAvailable request (exactly
       // what previewing the "Updates available" saved filter's count
       // does) needs this same JS comparison too, not the plain SQL count.
@@ -2412,57 +2415,20 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
             reject(err);
             return;
           }
-          const rows = candidateRows || [];
-          const recordIds = [...new Set(
-            rows.map((row) => row.local_record_id).filter((id) => id !== null && id !== undefined),
-          )];
-          if (recordIds.length === 0) {
-            const total = 0;
-            if (countOnly) {
-              resolve({ games: [], offset: 0, limit, total, hasMore: false, countOnly: true });
-            } else {
-              resolve({ games: [], offset, limit, total: includeTotal ? total : null, hasMore: false });
-            }
+          const matchingRows = (candidateRows || [])
+            .map((row) => applyCatalogLibraryScope(mapCatalogRow(row), scope))
+            .filter((game) => game.isUpdateAvailable);
+          const total = matchingRows.length;
+          if (countOnly) {
+            resolve({ games: [], offset: 0, limit, total, hasMore: total > 0, countOnly: true });
             return;
           }
-          getDb().all(
-            `SELECT record_id, version, date_added FROM versions WHERE record_id IN (${recordIds.map(() => '?').join(', ')})`,
-            recordIds,
-            (versionsErr, versionRows) => {
-              if (versionsErr) {
-                console.error("Error fetching local versions for updateAvailable:", versionsErr);
-                reject(versionsErr);
-                return;
-              }
-              const versionsByRecord = new Map();
-              for (const versionRow of versionRows || []) {
-                if (!versionsByRecord.has(versionRow.record_id)) versionsByRecord.set(versionRow.record_id, []);
-                versionsByRecord.get(versionRow.record_id).push({ version: versionRow.version });
-              }
-              const matchingRows = rows.filter((row) =>
-                getIsUpdateAvailable(
-                  row.latestVersion,
-                  versionsByRecord.get(row.local_record_id) || [],
-                ),
-              );
-              const total = matchingRows.length;
-              if (countOnly) {
-                resolve({ games: [], offset: 0, limit, total, hasMore: total > 0, countOnly: true });
-                return;
-              }
-              const games = matchingRows.slice(offset, offset + limit).map((row) => ({
-                ...mapCatalogRow(row),
-                isUpdateAvailable: true,
-              }));
-              resolve({
-                games,
-                offset,
-                limit,
-                total: includeTotal ? total : null,
-                hasMore: offset + games.length < total,
-              });
-            },
-          );
+          const games = matchingRows.slice(offset, offset + limit);
+          resolve({
+            games, offset, limit,
+            total: includeTotal ? total : null,
+            hasMore: offset + games.length < total,
+          });
         });
         return;
       }
@@ -2481,14 +2447,24 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
       }
 
       const finish = (total = null) => {
-        getDb().all(pagedQuery, [...queryParams, limit, offset], (err, rows) => {
+        getDb().all(pagedQuery, [...queryParams, limit, offset], async (err, rows) => {
         if (err) {
           console.error("Error fetching AtlasDB catalog games:", err);
           reject(err);
           return;
         }
 
-        const games = (rows || []).map(mapCatalogRow);
+        let games;
+        try {
+          const mapped = (rows || []).map(mapCatalogRow);
+          const rowScope = scope && (scope.validated || filters.installState === 'discovery')
+            ? scope
+            : await readCatalogLibraryScope(getDb(), { keys: mapped.map((game) => game.catalogKey) });
+          games = mapped.map((game) => applyCatalogLibraryScope(game, rowScope));
+        } catch (scopeErr) {
+          reject(scopeErr);
+          return;
+        }
 
         const threadUpdatedCount = games.filter((game) => game.threadUpdated).length;
         const threadPublishDateCount = games.filter((game) => game.threadPublishDate).length;
