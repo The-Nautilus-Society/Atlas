@@ -1,4 +1,5 @@
 """Seed only a newly created, closed disposable Atlas package's real SQLite schema."""
+import base64
 import pathlib
 import sqlite3
 import sys
@@ -30,6 +31,15 @@ with sqlite3.connect(db) as connection:
         (102, "QA Installed Current", "QA Team", "Unknown", 0),
         (103, "QA Owned Missing", "QA Team", "Unknown", 0),
     ])
+    # Real local previews served by the packaged atlas-media protocol.
+    preview_dir = db.parent / "images" / "102"
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    pixel = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAAIUlEQVR4nGP0rTrCQEvARFPTRy0YtWDUglELRi0YtQAKAAS0Aa9Xi3tmAAAAAElFTkSuQmCC")
+    for number in (1, 2):
+        image = preview_dir / f"qa-preview-{number}.png"
+        image.write_bytes(pixel)
+        connection.execute("INSERT INTO previews (record_id,path,is_custom) VALUES (?,?,1)",
+                           (102, image.relative_to(db.parent.parent).as_posix()))
     connection.executemany("INSERT INTO atlas_mappings (record_id,atlas_id) VALUES (?,?)",
                            [(101,1),(102,2),(103,3)])
     connection.executemany("INSERT INTO versions (record_id,version,game_path,exec_path) VALUES (?,?,?,?)", [
