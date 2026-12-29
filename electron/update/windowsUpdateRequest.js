@@ -2,10 +2,9 @@
 
 // Shared by the running client, cold maintenance boot and detached updater.
 // A fixed, install-local request is not an arbitrary executable/file path.
-const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
-const { signedManifest } = require('./stagedWindowsUpdate')
+const { signedManifest, runtimeFs: fs } = require('./stagedWindowsUpdate')
 const NAME = '.atlas-update-pending.json'
 const WORKSPACE = /^\.atlas-update-[A-Za-z0-9]+$/
 const VERSION = /^\d+\.\d+\.\d+(?:-nightly\.\d+)?$/
