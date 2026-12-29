@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Distinguish a detected Windows release requiring a manual bridge from a failed update check; show its release page directly. Add signed ZIP download and cold restart candidate for isolated per-installation updates (#561, #567); activation remains gated on native Windows verification.
+
 - Prepare Stable publication of the Windows manual ZIP with mandatory Atlas Ed25519 signature/inventory and immutable version tags. Windows and Linux publish ready platform manifests independently; live Windows installer activation stays disabled. Stable signing environment and explicit version promotion are still required (#507, #567).
 
 - Correct Atlas application and repository identity for The Nautilus Society while preserving the existing Windows installer registration, portable library storage and Firefox add-on identity. Existing taskbar pins may need to be recreated.

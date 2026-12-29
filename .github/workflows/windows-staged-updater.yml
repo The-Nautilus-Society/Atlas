@@ -1,7 +1,5 @@
 name: Windows staged updater package gate
 on:
-  push:
-    branches: [dot/atlas-safe-update-567]
   workflow_dispatch:
   pull_request:
     paths:
@@ -12,6 +10,9 @@ on:
       - '.github/workflows/windows-staged-updater.yml'
 permissions:
   contents: read
+concurrency:
+  group: atlas-staged-package-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   disposable-windows:
     runs-on: windows-latest
@@ -41,6 +42,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'atlas-staged-fixtures'
           New-Item -ItemType Directory -Path $root | Out-Null
+          $root = node -e "process.stdout.write(require('node:fs').realpathSync.native(process.argv[1]))" $root
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot canonicalize fixture root' }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           foreach ($version in @('0.9.19','0.9.19-nightly.1','0.9.20','0.9.20-nightly.900')) {
             npm version $version --no-git-tag-version --allow-same-version

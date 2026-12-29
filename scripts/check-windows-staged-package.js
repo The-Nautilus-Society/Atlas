@@ -49,7 +49,7 @@ function manifest(root, version) {
 
 async function main() {
   if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true') throw Error('Only a disposable Windows CI runner is supported')
-  const root = fs.realpathSync(path.resolve(process.argv[2]))
+  const root = fs.realpathSync.native(path.resolve(process.argv[2]))
   const pin = fs.readFileSync(path.join(__dirname, '..', 'build', 'atlas-windows-update-public.pem'))
   const pairs = [
     ['0.9.19', '0.9.20', '0.9.19'], ['0.9.19-nightly.1', '0.9.20-nightly.900', '0.9.19-nightly.1'],
