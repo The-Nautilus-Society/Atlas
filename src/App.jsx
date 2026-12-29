@@ -2895,9 +2895,8 @@ const App = () => {
           style={{ overflowX: 'hidden', overflowY: 'hidden' }}
         >
           {!selectedGame && libraryMode === 'catalog' && libraryView === 'grid' && activeFilters.installState === 'discovery' && (
-            <div className="flex items-center gap-3 mx-3 mt-2 px-3 py-2 border border-border rounded bg-secondary text-sm">
-              <span className="flex-1 text-muted">Review unseen titles one at a time.</span>
-              <button type="button" disabled={catalogLoading || !catalogTotal || detailGallery?.busy}
+            <div className="flex items-center justify-center mx-3 mt-2 px-3 py-2 border border-border rounded bg-secondary text-sm">
+              <button type="button" title="Review unseen titles one at a time" disabled={catalogLoading || !catalogTotal || detailGallery?.busy}
                 onClick={startDiscovery} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">Start Discovery Queue</button>
             </div>
           )}
