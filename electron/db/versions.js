@@ -1344,12 +1344,15 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   // Resolve live scope once for filtering and hydration; the snapshot is
   // internal, never accepted from IPC options or a saved filter.
   const { getCatalogIndexStatus, queryCatalogIndex } = require('./catalogIndex')
+  const relatedMode = ['creator', 'similar'].includes(resolved.relatedMode) ? resolved.relatedMode : null
+  const recommended = resolved.filters?.installState === 'discovery' && resolved.recommendedOrder === true
+  const emptyRelated = { games: [], offset: 0, limit: 12, total: null, hasMore: false }
   const scopeRequired = needsCatalogScope(resolved.filters)
   const blacklistActive = !scopeRequired && await hasCatalogBlacklist(getDb())
   const loadScope = async (indexedAliases = false) => {
     const scope = await readCatalogLibraryScope(getDb(), {
       validate: scopeRequired && resolved.filters?.installState !== 'discovery', indexedAliases,
-      excludeWishlist: resolved.filters?.installState === 'discovery',
+      excludeWishlist: resolved.filters?.installState === 'discovery' || Boolean(relatedMode),
     })
     // Transient session decisions use exact bound catalog keys, not persisted
     // filters or arbitrary SQL. Ordinary Browse requests never exclude skips.
@@ -1363,18 +1366,27 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   if (resolved.filters?.updateAvailable !== true && !resolved.hydrateKeys) {
     try {
       const status = await getCatalogIndexStatus()
-      if (scopeRequired || blacklistActive) scope = await loadScope(status.ready)
+      if (scopeRequired || blacklistActive || relatedMode) scope = await loadScope(status.ready)
       if (status.ready) {
         const rawOffset = Number.parseInt(options.offset, 10)
         const rawLimit = Number.parseInt(options.limit, 10)
         const offset = Number.isInteger(rawOffset) && rawOffset > 0 ? rawOffset : 0
-        const limit = Number.isInteger(rawLimit) ? Math.min(1000, Math.max(50, rawLimit)) : 250
+        const limit = relatedMode ? 12 : Number.isInteger(rawLimit) ? Math.min(1000, Math.max(50, rawLimit)) : 250
         const countOnly = options.countOnly === true
         const includeTotal = options.includeTotal === true
 
+        const { getAffinityProfile, readRelatedProfile } = require('./catalogRecommendations')
+        let ranking = null
+        if (relatedMode) {
+          ranking = await readRelatedProfile(getDb(), scope, resolved.relatedTo, relatedMode)
+          if (!ranking) return emptyRelated
+        } else if (recommended) {
+          const profile = await getAffinityProfile(getDb(), resolved.refreshAffinity === true)
+          if (Object.keys(profile.tagWeights).length || Object.keys(profile.creatorWeights).length) ranking = profile
+        }
         const { keys, total } = await queryCatalogIndex({
           search: options.search, filters: resolved.filters,
-          offset, limit, includeTotal, countOnly, scope,
+          offset, limit, includeTotal, countOnly, scope, ranking,
         })
         if (countOnly) {
           return { games: [], offset: 0, limit, total, hasMore: total > 0, countOnly: true }
@@ -1392,6 +1404,7 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
         const byKey = new Map(
           (hydrated.games || []).map((game) => [String(game.catalogKey), game]))
         const games = keys.map((key) => byKey.get(String(key))).filter(Boolean)
+          .map(game => relatedMode ? { ...game, isWishlisted: scope.wishlistKeys.has(game.catalogKey) } : game)
         return {
           games, offset, limit,
           total: includeTotal ? total : null,
@@ -1405,6 +1418,9 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
       scope = null
     }
   }
+  // A related row never substitutes an unrestricted catalog page while the
+  // index is rebuilding. Discovery can safely fall back to its live Browse order.
+  if (relatedMode) return emptyRelated
   // If the index is unavailable, use live source metadata rather than
   // trusting a stale alias projection. The update comparator uses this path.
   if ((scopeRequired || blacklistActive) && !scope) scope = await loadScope()
@@ -1942,7 +1958,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null) =>
           MIN(gog_data.gog_id) as gog_id,
           MIN(gog_data.release_date) AS gog_release_date,
           MIN(gog_data.developer) AS gog_developer,
-          '' AS tags
+          atlas_data.tags AS tags
         FROM atlas_data
         LEFT JOIN f95_zone_data ON atlas_data.atlas_id = f95_zone_data.atlas_id
         LEFT JOIN lewdcorner_data ON atlas_data.atlas_id = lewdcorner_data.atlas_id
