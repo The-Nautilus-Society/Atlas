@@ -53,6 +53,16 @@ async function main() {
   if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true') throw Error('Only a disposable Windows CI runner is supported')
   const root = fs.realpathSync.native(path.resolve(process.argv[2]))
   const pin = fs.readFileSync(path.join(__dirname, '..', 'build', 'atlas-windows-update-public.pem'))
+  // Exercise the packaged ASAR path, not just the source-tree dynamic import.
+  // A cold splash must resolve the saved theme and packaged logo without a
+  // normal renderer or access to a real user's configuration.
+  const packaged = path.join(root, '0.9.19', 'win-unpacked')
+  const maintenanceModule = path.join(packaged, 'resources', 'app.asar', 'electron', 'ui', 'maintenanceWindows.js')
+  const splash = execFileSync(path.join(packaged, 'Atlas.exe'), ['-e',
+    "const m=require(process.argv[1]); m.maintenanceTheme({Appearance:{customTheme:JSON.stringify({colors:{primary:'#123456',progressForeground:'#abcdef'}})}}).then(t=>{const h=m.bootProgressHtml(t,'Test'); if(t.colors.primary!=='#123456'||t.colors.progressForeground!=='#abcdef'||!h.includes('data:image/png;base64,'))throw Error('Packaged splash theme/logo missing'); console.log('PASS packaged maintenance theme and logo')}).catch(e=>{console.error(e);process.exitCode=1})",
+    maintenanceModule], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', windowsHide: true, timeout: 30000 })
+  assert.ok(splash.includes('PASS packaged maintenance theme and logo'), splash)
+  console.log(splash.trim())
   const pairs = [
     ['0.9.19', '0.9.20', '0.9.19'], ['0.9.19-nightly.1', '0.9.20-nightly.900', '0.9.19-nightly.1'],
     ['0.9.19', '0.9.20-nightly.900', '0.9.20-nightly.900'], ['0.9.20-nightly.900', '0.9.19', '0.9.19'],
