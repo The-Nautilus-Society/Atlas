@@ -111,6 +111,41 @@ function digest(file) {
   } finally { fs.closeSync(fd) }
 }
 
+// Keep the current authenticated inventory and the immediate rollback version.
+// Only verified generated pairs are eligible for cleanup; invalid, partial or
+// externally replaced files are not ours. A failed cleanup is non-fatal.
+function pruneRuntimeManifestCache(resolved, key) {
+  try {
+    const cache = directory(path.join(resolved.install, 'data')).path
+    const keep = new Set([resolved.state.currentVersion, resolved.state.nextVersion])
+    const stamp = stat => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':')
+    const readPair = version => {
+      const files = [['json', 8 * 1024 ** 2], ['sig', 64]].map(([suffix, limit]) => {
+        const file = path.join(cache, `.atlas-runtime-${version}.${suffix}`)
+        const identity = stamp(regular(file, limit)), bytes = fs.readFileSync(file)
+        if (identity !== stamp(regular(file, limit))) throw Error('Cached manifest changed')
+        return { file, limit, identity, bytes }
+      })
+      signedManifest({ bytes: files[0].bytes, signature: files[1].bytes }, key, version, channel(version))
+      return files
+    }
+    // Both retained versions must be authenticated and intact before pruning.
+    for (const version of keep) readPair(version)
+    for (const name of fs.readdirSync(cache)) {
+      const match = /^\.atlas-runtime-(\d+\.\d+\.\d+(?:-nightly\.\d+)?)\.json$/.exec(name)
+      if (!match || keep.has(match[1])) continue
+      try {
+        const files = readPair(match[1])
+        if (files.some(f => stamp(regular(f.file, f.limit)) !== f.identity)) continue
+        for (const f of files) {
+          if (stamp(regular(f.file, f.limit)) !== f.identity) break
+          fs.unlinkSync(f.file)
+        }
+      } catch { /* Preserve unknown, partial, linked or modified pairs. */ }
+    }
+  } catch { /* Keep caches if the current or rollback inventory is unavailable. */ }
+}
+
 // The ordinary library window acknowledges only after it has loaded and basic
 // DB queries succeed. Keep its own previous runtime; prune older successful
 // generated workspaces, never an interrupted/unrecognized one or a backup.
@@ -123,6 +158,7 @@ function acknowledgeHealthy(resolved, key) {
     if (readControl(health, 256).toString() !== result.version) throw Error('Update health marker changed')
   } else fs.writeFileSync(health, result.version, { flag: 'wx', flush: true })
   clearRequest(resolved)
+  pruneRuntimeManifestCache(resolved, key)
   for (const name of fs.readdirSync(resolved.install)) {
     if (!WORKSPACE.test(name) || name === path.basename(resolved.workspace)) continue
     try {

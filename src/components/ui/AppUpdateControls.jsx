@@ -1,7 +1,8 @@
+import { appUpdateInstallLabel } from '../../utils/appUpdateAction.js'
 import { releaseUrlFor } from '../../utils/releaseUrl.js'
 
 const labels = {
-  available: 'Update',
+  available: 'Download and restart',
   manual_required: 'Release page',
   downloaded: 'Install and restart',
   downloading: 'Downloading…',
@@ -23,6 +24,7 @@ export default function AppUpdateControls({ version, notice, busy, onChangelog, 
         : status === 'error' ? 'Update check failed'
           : status === 'package_not_ready' ? 'Update not ready'
             : text
+  const label = ['available', 'downloaded'].includes(status) ? appUpdateInstallLabel(status) : labels[status]
   const tooltip = 'Left click: changelog · Right click: check for updates · Middle click: installed release'
   return (
     <div className="flex min-w-0 items-center gap-2 -webkit-app-region-no-drag">
@@ -30,9 +32,9 @@ export default function AppUpdateControls({ version, notice, busy, onChangelog, 
         <div className="flex min-w-0 items-center gap-1.5 rounded border border-accent bg-secondary px-2 py-1 text-xs text-text">
           <span role="status" className="min-w-0 truncate" title={text}>{message}</span>
           {offered && updateVersion && <button type="button" className="shrink-0 hover:underline" onClick={() => onWhatsNew(updateVersion)}>What’s New</button>}
-          {labels[status] && !pending && (
+          {label && !pending && (
             <button type="button" className="shrink-0 rounded bg-accent px-2 py-0.5 text-white disabled:opacity-50"
-              disabled={busy || (manual && !updateVersion)} onClick={manual ? () => window.electronAPI?.openExternalUrl?.(releaseUrlFor(updateVersion)) : offered ? onUpdate : onCheck}>{labels[status]}</button>
+              disabled={busy || (manual && !updateVersion)} onClick={manual ? () => window.electronAPI?.openExternalUrl?.(releaseUrlFor(updateVersion)) : offered ? () => onUpdate(updateVersion) : onCheck}>{label}</button>
           )}
         </div>
       )}

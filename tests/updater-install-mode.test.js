@@ -106,3 +106,47 @@ describe('update installs are not silent', () => {
     }
   })
 })
+
+test('Windows staged updates activate only through explicit install IPC, never check or download-only', async () => {
+  const handlers = new Map()
+  const modulePath = require.resolve('../electron/ipc/updater.js')
+  const originalLoad = Module._load
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
+  try {
+    Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'win32' })
+    Module._load = function (request, ...rest) {
+      if (request === 'electron') return {
+        BrowserWindow: { getAllWindows: () => [] },
+        ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
+      }
+      return originalLoad.call(this, request, ...rest)
+    }
+    delete require.cache[modulePath]
+    const ctx = {
+      autoUpdater: { checkForUpdates: vi.fn() },
+      windowsStagedDownload: vi.fn().mockResolvedValue({ success: true }),
+      windowsStagedInstall: vi.fn().mockResolvedValue({ success: true }),
+    }
+    require(modulePath)(ctx)
+    await handlers.get('check-app-update')()
+    await handlers.get('download-app-update')()
+    expect(ctx.windowsStagedInstall).not.toHaveBeenCalled()
+    await handlers.get('download-and-install-app-update')()
+    expect(ctx.windowsStagedInstall).toHaveBeenCalledOnce()
+    await handlers.get('install-app-update')()
+    expect(ctx.windowsStagedInstall).toHaveBeenCalledTimes(2)
+    ctx.windowsStagedDownload.mockResolvedValue({ success: false })
+    await handlers.get('download-and-install-app-update')()
+    expect(ctx.windowsStagedInstall).toHaveBeenCalledTimes(2)
+  } finally {
+    Object.defineProperty(process, 'platform', originalPlatform)
+    Module._load = originalLoad
+    delete require.cache[modulePath]
+  }
+  const source = readSource('electron/main.js')
+  const install = source.slice(source.indexOf('async function installWindowsUpdate(ctx)'), source.indexOf('// ── Updater diagnostics'))
+  expect(install).not.toContain('showMessageBox')
+  expect(install.indexOf('hasPendingBackup(dataDir)')).toBeLessThan(install.indexOf('scheduleWindowsUpdate('))
+  expect(install.indexOf('beginUpdateMaintenance()')).toBeLessThan(install.indexOf('scheduleWindowsUpdate('))
+  expect(install.indexOf('scheduleWindowsUpdate(')).toBeLessThan(install.indexOf('app.relaunch('))
+})

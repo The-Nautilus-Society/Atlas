@@ -7,7 +7,7 @@ const { randomUUID } = require('node:crypto')
 const backupName = /^Atlas-(.+)-(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z)-[a-f0-9-]{36}\.7z$/i
 const identity = stat => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
 const INDEX = '.atlas-backups.json'
-const empty = () => ({ keep: 0, managed: [] })
+const empty = () => ({ keep: 5, managed: [] })
 const validKeep = value => Number.isInteger(value) && value >= 0 && value <= 1000
 
 async function readRetention(folder) {
