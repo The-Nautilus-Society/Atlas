@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Optional Recommended for you Discovery Queue order uses local tag and creator affinities, boosting favorites and high personal ratings without sending preferences anywhere (#586).
+
+- Detail pages show other titles from the same creator or similar tags in a shared banner row, with an optional split layout and Back to the parent title (#588).
+
 - Move ordinary detail-gallery position into a compact counter beside Back, keeping Left/Right keyboard navigation and leaving Discovery Queue actions intact (#587).
 
 - Fix Navigate Back so a mapped middle mouse click, side button or keyboard shortcut closes the preview viewer before a second action leaves the title (#583).
