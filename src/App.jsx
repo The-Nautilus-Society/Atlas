@@ -1972,6 +1972,19 @@ const App = () => {
       }
     }
 
+    let scopedBrowseRefreshTimer
+    const refreshScopedBrowse = () => {
+      const filters = catalogQueryFiltersRef.current
+      if (!browseAvailableRef.current || libraryModeRef.current !== 'catalog' ||
+          (!['installed', 'uninstalled', 'discovery'].includes(filters.installState) && !filters.updateAvailable)) return
+      clearTimeout(scopedBrowseRefreshTimer)
+      scopedBrowseRefreshTimer = setTimeout(() => {
+        if (browseAvailableRef.current && libraryModeRef.current === 'catalog') {
+          fetchCatalogGames({ search: catalogSearchRef.current, filters: catalogQueryFiltersRef.current })
+        }
+      }, 250)
+    }
+
     const handleGameImported = (event, recordId) => {
       console.log(`Game imported: recordId ${recordId}`)
       window.electronAPI.getGame(recordId)
@@ -1980,6 +1993,7 @@ const App = () => {
     }
 
     const handleGameUpdated = (event, payload) => {
+      refreshScopedBrowse()
       if (payload && typeof payload === 'object') {
         replaceGameInState(payload)
         return
@@ -1988,6 +2002,7 @@ const App = () => {
     }
 
     const handleGameDeleted = (recordId) => {
+      refreshScopedBrowse()
       removeGameFromState(recordId)
       setSelectedGame((current) => (current?.record_id === recordId ? null : current))
       if (gridRef.current) {
@@ -2187,6 +2202,7 @@ const App = () => {
     debounceResize()
 
     return () => {
+      clearTimeout(scopedBrowseRefreshTimer)
       window.electronAPI.removeUpdateStatusListener?.()
       if (typeof removeMetadataListener === 'function') removeMetadataListener()
       if (typeof removeClickModeListener === 'function') removeClickModeListener()
