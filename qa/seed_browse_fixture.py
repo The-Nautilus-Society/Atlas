@@ -23,6 +23,8 @@ with sqlite3.connect(db) as connection:
         (5, "QA Restricted", "QA Guest", "2.0"),
         (6, "QA Discovery Other", "QA Other", "2.0"),
     ])
+    connection.execute("UPDATE atlas_data SET original_name = 'Our Bright Days' WHERE atlas_id = 4")
+    connection.execute("UPDATE atlas_data SET original_name = 'Original Library Name' WHERE atlas_id = 1")
     connection.executemany("INSERT INTO games (record_id,title,creator,engine,is_favorite) VALUES (?,?,?,?,?)", [
         (101, "QA Installed Update", "QA Team", "Unknown", 1),
         (102, "QA Installed Current", "QA Team", "Unknown", 0),
