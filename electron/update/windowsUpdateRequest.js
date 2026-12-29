@@ -11,11 +11,12 @@ const VERSION = /^\d+\.\d+\.\d+(?:-nightly\.\d+)?$/
 const channel = v => v.includes('-nightly.') ? 'nightly' : 'stable'
 // The detached helper has no npm dependencies. Installed baselines must
 // belong to the selected channel, except for the never-installed sentinel.
-function newer(version, baseline) {
+function eligible(version, baseline, allowEqual) {
   if (!VERSION.test(baseline) || (baseline !== '0.0.0' && channel(version) !== channel(baseline))) return false
   const a = version.match(/\d+/g).map(BigInt), b = baseline.match(/\d+/g).map(BigInt)
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]
-  return a.length === b.length && a.length === 4 && a[3] > b[3]
+  if (a.length !== b.length) return false
+  return a.length === 4 ? (a[3] > b[3] || (allowEqual && a[3] === b[3])) : allowEqual
 }
 const same = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 
@@ -43,9 +44,9 @@ function requestFile(install) { return path.join(install, NAME) }
 function resolveRequest(install, state, key) {
   const root = directory(install)
   if (!state || state.schema !== 1 || state.installId !== root.id || !WORKSPACE.test(state.workspace) ||
-      !VERSION.test(state.currentVersion) || !VERSION.test(state.nextVersion) || !newer(state.nextVersion, state.baseline) ||
+      !VERSION.test(state.currentVersion) || !VERSION.test(state.nextVersion) || !eligible(state.nextVersion, state.baseline, channel(state.currentVersion) !== channel(state.nextVersion)) ||
       state.currentVersion === state.nextVersion ||
-      !['staged', 'activating', 'probe'].includes(state.phase)) throw Error('Invalid Atlas update request')
+      !['staged', 'activating', 'probe', 'recovering', 'launching'].includes(state.phase)) throw Error('Invalid Atlas update request')
   const workspace = directory(path.join(root.path, state.workspace)).path
   const load = label => ({ bytes: readControl(path.join(workspace, label + '.json'), 8 * 1024 ** 2), signature: readControl(path.join(workspace, label + '.sig'), 64) })
   const currentManifest = load('current'), nextManifest = load('next')
@@ -110,4 +111,48 @@ function digest(file) {
   } finally { fs.closeSync(fd) }
 }
 
-module.exports = { NAME, channel, directory, regular, readControl, readRequest, scheduleRequest, transition, clearRequest, digest }
+// The ordinary library window acknowledges only after it has loaded and basic
+// DB queries succeed. Keep its own previous runtime; prune older successful
+// generated workspaces, never an interrupted/unrecognized one or a backup.
+function acknowledgeHealthy(resolved, key) {
+  if (resolved.state.phase !== 'launching' || readControl(path.join(resolved.workspace, 'probe.ok'), 256).toString() !== resolved.state.nextVersion) throw Error('Update startup was not verified')
+  const result = JSON.parse(readControl(path.join(resolved.workspace, 'result.json'), 4096))
+  if (!result.ok || result.version !== resolved.state.nextVersion) throw Error('Update transaction not completed')
+  const health = path.join(resolved.workspace, 'normal.ok')
+  if (fs.existsSync(health)) {
+    if (readControl(health, 256).toString() !== result.version) throw Error('Update health marker changed')
+  } else fs.writeFileSync(health, result.version, { flag: 'wx', flush: true })
+  clearRequest(resolved)
+  for (const name of fs.readdirSync(resolved.install)) {
+    if (!WORKSPACE.test(name) || name === path.basename(resolved.workspace)) continue
+    try {
+      const workspace = directory(path.join(resolved.install, name)).path
+      const version = readControl(path.join(workspace, 'normal.ok'), 256).toString()
+      const past = JSON.parse(readControl(path.join(workspace, 'result.json'), 4096))
+      if (!VERSION.test(version) || !past.ok || past.version !== version || !fs.existsSync(path.join(workspace, 'activation.complete'))) continue
+      const load = label => ({ bytes: readControl(path.join(workspace, label + '.json'), 8 * 1024 ** 2), signature: readControl(path.join(workspace, label + '.sig'), 64) })
+      const next = load('next'), current = load('current'), oldVersion = JSON.parse(current.bytes).version
+      if (!VERSION.test(oldVersion)) continue
+      signedManifest(current, key, oldVersion, channel(oldVersion))
+      signedManifest(next, key, version, channel(version))
+      // Refuse unknown top-level paths, links or hardlinks. The probe profile
+      // and copied runtime are generated private files inside this workspace.
+      const allowed = new Set(['current.json','current.sig','next.json','next.sig','payload','rollback','helper','helper.ready','activation.started','activation.complete','probe.ok','result.json','normal.ok'])
+      if (fs.readdirSync(workspace).some(entry => !allowed.has(entry) && !/^probe-profile-[A-Za-z0-9]+$/.test(entry))) continue
+      const checkTree = root => {
+        directory(root)
+        for (const entry of fs.readdirSync(root)) {
+          const file = path.join(root, entry), stat = fs.lstatSync(file)
+          if (stat.isSymbolicLink() || !same(fs.realpathSync.native(file), file)) throw Error('Unexpected link in old update workspace')
+          if (stat.isDirectory()) checkTree(file)
+          else regular(file)
+        }
+      }
+      checkTree(workspace)
+      if (!same(path.dirname(workspace), resolved.install)) throw Error('Unexpected old update location')
+      fs.rmSync(workspace, { recursive: true, force: false })
+    } catch { /* Retain unfamiliar, interrupted or locked workspaces. */ }
+  }
+}
+
+module.exports = { NAME, channel, directory, regular, readControl, readRequest, scheduleRequest, transition, clearRequest, digest, acknowledgeHealthy }

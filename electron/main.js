@@ -65,11 +65,11 @@ try {
 const fsp = require('fs').promises
 const { autoUpdater } = require('electron-updater')
 const { PlatformUpdateProvider } = require('./update/platformUpdateProvider')
-const { pending: hasPendingAppUpdate, loadPin: loadWindowsUpdatePin, runColdWindowsUpdate } = require('./update/windowsUpdateCold')
+const { pending: hasPendingAppUpdate, loadPin: loadWindowsUpdatePin, runColdWindowsUpdate, finishingWindowsUpdate, finishWindowsUpdate } = require('./update/windowsUpdateCold')
 const { scheduleRequest: scheduleWindowsUpdate } = require('./update/windowsUpdateRequest')
-const { stageWindowsRelease } = require('./update/windowsUpdateDownload')
+const { stageWindowsRelease, rememberInstalledManifest } = require('./update/windowsUpdateDownload')
 // Native packaged helper tests must pass before enabling the real path.
-const WINDOWS_STAGED_ENABLED = false
+const WINDOWS_STAGED_ENABLED = true
 const ini = require('ini')
 
 const { normalizeUpdateError, windowsUpdateBridgeError } = require('./utils/updateErrors')
@@ -214,6 +214,7 @@ let installAfterDownload = false
 let activeAppUpdateBranch = null
 let windowsStage = null
 let windowsStageAbort = null
+let cachingWindowsManifest = false
 
 // Data always lives beside the executable. There is no AppData fallback: the old
 // behaviour silently relocated to %APPDATA%\Atlas whenever the write probe
@@ -305,7 +306,7 @@ if (!hasSingleInstanceLock) {
 } else {
   console.log('Acquired single instance lock')
   app.on('second-instance', (_event, commandLine = []) => {
-    if (libraryBackupMode || libraryRestoreMode) return
+    if (libraryBackupMode || libraryRestoreMode || (process.platform === 'win32' && app.isPackaged && hasPendingAppUpdate(path.dirname(process.execPath)))) return
     if (isLibraryBackupBoot(commandLine)) {
       dialog.showErrorBox('Atlas — library backup', 'Close Atlas completely before starting backup mode. No backup was started.')
       return
@@ -836,10 +837,11 @@ function configureAppUpdateBranch(branch, { resetStatus = false } = {}) {
   // ever right for the running build's own channel. By overriding
   // currentVersion per channel, semver comparison alone resolves every case
   // and the old allowDowngrade hacks are no longer needed:
-  //   - Switch to a channel never installed -> baseline 0.0.0 -> latest is
-  //     higher -> offered.
-  //   - Switch back to your real channel without updating -> baseline is its
-  //     true installed version -> latest is equal -> up to date.
+  //   - Switch to the other channel -> discovery baseline 0.0.0, and
+  //     enforce the last installed channel version as a lower bound once
+  //     the release is resolved (including an equal version).
+  //   - Switch back to the running channel -> its actual version is the
+  //     baseline, so latest equal -> up to date.
   //   - Nightly (0.9.2-nightly.5) vs stable (0.9.2): each channel is judged
   //     against its own last-installed baseline, so the prerelease-sorts-
   //     lower problem that previously required allowDowngrade disappears.
@@ -859,7 +861,11 @@ function configureAppUpdateBranch(branch, { resetStatus = false } = {}) {
   // (autoUpdater.currentVersion.constructor) — that is, by definition, its own
   // semver. Fall back to the resolved `semver` module, then to leaving the
   // running build's version in place, so a check never crashes.
-  const baselineString = getInstalledVersionForBranch(normalizedBranch)
+  // An explicit channel switch must also offer the same release previously
+  // installed on that channel. Electron compares strictly greater, so use a
+  // discovery sentinel for the other channel and enforce the actual baseline
+  // on the available event and signed staging path below.
+  const baselineString = normalizedBranch === getDefaultAppUpdateBranch() ? getInstalledVersionForBranch(normalizedBranch) : '0.0.0'
   let parsedBaseline = null
   try {
     const ExistingSemVer = autoUpdater.currentVersion && autoUpdater.currentVersion.constructor
@@ -925,7 +931,7 @@ async function downloadWindowsUpdate() {
   sendUpdateStatus({ status: 'downloading', version, percent: 0 }, 'signed-zip-start')
   try {
     const staged = await stageWindowsRelease({ installExe: process.execPath, currentVersion: app.getVersion(), nextVersion: version, nextChannel: branch, baseline,
-      publicKey: loadWindowsUpdatePin(), repoUrl: appRepo.repoUrl, signal, requireActivationProtocol: true,
+      publicKey: loadWindowsUpdatePin(), repoUrl: appRepo.repoUrl, signal, requireActivationProtocol: true, cacheDir: dataDir,
       onProgress: ({ phase, bytes, total }) => {
         const now = Date.now()
         if (now - lastProgress < 250 && phase === 'downloading') return
@@ -944,7 +950,7 @@ async function downloadWindowsUpdate() {
       const message = manual ? 'Atlas ' + version + ' is available. This installation needs the signed ZIP manual bridge or a writable installation directory. No installer was run.' : error.message
       sendUpdateStatus({ status: manual ? 'manual_required' : 'error', version, error: message, code: manual ? 'UPDATE_WINDOWS_BRIDGE_REQUIRED' : 'UPDATE_STAGED_DOWNLOAD_FAILED' }, 'signed-zip-stopped')
     }
-    return { success: false, error: error.message, code: error.code || 'UPDATE_STAGED_DOWNLOAD_FAILED' }
+    return { success: false, error: error.message, code: ['EACCES', 'EPERM', 'UPDATE_WINDOWS_BRIDGE_REQUIRED'].includes(error.code) ? 'UPDATE_WINDOWS_BRIDGE_REQUIRED' : error.code || 'UPDATE_STAGED_DOWNLOAD_FAILED' }
   } finally { if (windowsStageAbort === controller) windowsStageAbort = null }
 }
 
@@ -1010,10 +1016,24 @@ autoUpdater.logger = {
 // different installation. Normal Windows in-app installer updates are blocked.
 
 autoUpdater.on('checking-for-update', () => {
+  // Save the current signed runtime inventory while its release is reachable.
+  // Later skipped builds need only the newest archive, not the old tag.
+  if (WINDOWS_STAGED_ENABLED && process.platform === 'win32' && app.isPackaged && !cachingWindowsManifest) {
+    cachingWindowsManifest = true
+    Promise.resolve().then(() => rememberInstalledManifest({ cacheDir: dataDir, currentVersion: app.getVersion(), publicKey: loadWindowsUpdatePin(), repoUrl: appRepo.repoUrl, signal: AbortSignal.timeout(30000) }))
+      .catch(error => updaterLog('MANIFEST-CACHE', error.message)).finally(() => { cachingWindowsManifest = false })
+  }
   console.log('Checking for updates...')
   sendUpdateStatus({ status: 'checking' }, 'checking-for-update')
 })
 autoUpdater.on('update-available', (info) => {
+  const branch = activeAppUpdateBranch || getConfiguredAppUpdateBranch()
+  if (!semver?.valid(info.version) || !semver.valid(getInstalledVersionForBranch(branch)) || semver.lt(info.version, getInstalledVersionForBranch(branch)) ||
+      (info.version.includes('-nightly.') ? 'nightly' : 'stable') !== branch) {
+    updateInfo = null; updateDownloaded = false; installAfterDownload = false
+    sendUpdateStatus({ status: 'not-available' }, 'selected-channel-baseline')
+    return
+  }
   updateInfo = info
   updateDownloaded = false
   installAfterDownload = false
@@ -1659,12 +1679,13 @@ async function withBootProgress(heading, task) {
   }
 }
 
-function createWindow() {
+function createWindow({ initiallyHidden = false } = {}) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     focusWindow(mainWindow)
     return mainWindow
   }
   const windowState = applySavedWindowBounds('main', {
+    show: !initiallyHidden,
     icon: getWindowIconPath(),
     width: 1410,
     minWidth: 1410,
@@ -1702,11 +1723,10 @@ function createWindow() {
   mainWindow = new BrowserWindow(windowState.options)
   registerLewdCornerMediaHeaders()
   registerWindowBoundsPersistence('main', mainWindow, windowState)
-  if (VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(VITE_DEV_SERVER_URL)
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/renderer/index.html'))
-  }
+  mainWindow.atlasLoadPromise = VITE_DEV_SERVER_URL
+    ? mainWindow.loadURL(VITE_DEV_SERVER_URL)
+    : mainWindow.loadFile(path.join(__dirname, '../dist/renderer/index.html'))
+  mainWindow.atlasLoadPromise.catch(error => console.error('Main renderer failed to load:', error.message))
   if (appConfig?.Interface?.showDebugConsole) {
     mainWindow.webContents.openDevTools()
   }
@@ -2427,9 +2447,17 @@ app.whenReady().then(async () => {
 
   // Cold maintenance shares the resolved data root and instance lock, but
   // must return before any normal DB initialization, IPC or background jobs.
+  let finishingUpdate = null
   if (process.platform === 'win32' && app.isPackaged && hasPendingAppUpdate(path.dirname(process.execPath))) {
-    await runColdWindowsUpdate({ app, dialog, dataDir, hasSingleInstanceLock, withBootProgress, backupPending: libraryBackupMode, restorePending: libraryRestoreMode })
-    return
+    try {
+      finishingUpdate = await finishingWindowsUpdate({ app, dialog })
+      if (finishingUpdate === false) return
+    } catch (error) { dialog.showErrorBox('Atlas update startup stopped', error.message); app.exit(1); return }
+    if (!finishingUpdate) {
+      await runColdWindowsUpdate({ app, dialog, dataDir, hasSingleInstanceLock, withBootProgress, backupPending: libraryBackupMode, restorePending: libraryRestoreMode })
+      return
+    }
+    if (libraryBackupMode || libraryRestoreMode) { dialog.showErrorBox('Atlas update startup stopped', 'Finish database maintenance before confirming the updated runtime.'); app.exit(1); return }
   }
   if (libraryRestoreMode) {
     await require('./backup/coldRestore').runColdLibraryRestore({ app, dialog, dataDir, hasSingleInstanceLock, withBootProgress })
@@ -2649,18 +2677,18 @@ app.whenReady().then(async () => {
     console.warn('Steam store init failed:', err.message)
   }
 
-  createWindow()
+  const startupWindow = createWindow({ initiallyHidden: !!finishingUpdate })
   // The main window exists, so window-all-closed can quit normally again.
   isBooting = false
   console.log(`boot: window created at +${Date.now() - bootStartedAt}ms`)
 
   // Filesystem-touching repair, deliberately AFTER the window and never awaited.
-  scheduleStaleExecutableRepair()
+  if (!finishingUpdate) scheduleStaleExecutableRepair()
 
   // Offer to bring across data from the old AppData location. After the window
   // so the prompt has a parent and does not delay startup; prompts at most once
   // on its own, and is re-offered from the client check thereafter.
-  maybePromptLegacyMigration().catch((err) =>
+  if (!finishingUpdate) maybePromptLegacyMigration().catch((err) =>
     console.warn('Legacy data migration check failed:', err?.message || err),
   )
 
@@ -2671,7 +2699,7 @@ app.whenReady().then(async () => {
   // sqlite connection — a single long transaction would queue the library's own
   // reads behind it and read as a freeze. Progress is streamed to the renderer so
   // Browse can show it instead of an empty grid.
-  setTimeout(() => {
+  if (!finishingUpdate) setTimeout(() => {
     runBackgroundCatalogIndexRebuild().catch((err) => {
       console.error('Background catalog index build failed:', err?.message || err)
     })
@@ -2745,10 +2773,34 @@ app.whenReady().then(async () => {
   registerThemeHandlers(ctx)
   registerAccountsHandlers(ctx)
   registerCollectionsHandlers(ctx)
+  ctx.deferDownloadsStartup = !!finishingUpdate
   registerDownloadsHandlers(ctx)
   registerUpdateLinkHandlers(ctx)
   registerLcLinkHandlers(ctx)
   registerExtensionHandlers(ctx)
+
+  if (finishingUpdate) {
+    // Hold user interactions and background file transfers until the actual
+    // application renderer and its live library connection have both loaded.
+    try {
+      await withBootProgress('Starting updated Atlas', async report => {
+        report('Confirming library and renderer startup…', null)
+        let timeout
+        try { await Promise.race([startupWindow.atlasLoadPromise, new Promise((_resolve, reject) => { timeout = setTimeout(() => reject(Error('Renderer startup timed out')), 120000) })]) }
+        finally { clearTimeout(timeout) }
+        await new Promise((resolve, reject) => dbIndex.db.get('SELECT record_id FROM games LIMIT 1', error => error ? reject(error) : resolve()))
+        finishWindowsUpdate(finishingUpdate)
+      })
+      if (!startupWindow.isDestroyed()) startupWindow.show()
+      ctx.startDeferredDownloads?.()
+      scheduleStaleExecutableRepair()
+      maybePromptLegacyMigration().catch(error => console.warn('Legacy data migration check failed:', error.message))
+      setTimeout(() => runBackgroundCatalogIndexRebuild().catch(error => console.error('Background catalog index build failed:', error.message)), 1500)
+    } catch (error) {
+      dialog.showErrorBox('Atlas update startup was not confirmed', `${error.message}\n\nThe previous runtime and verified database backup are retained. Retry the updated version before attempting a rollback of the database.`)
+      app.exit(1); return
+    }
+  }
 
   const extConfig = appConfig?.Extension || {}
   if (extConfig.rpcEnabled !== false) {
@@ -2796,7 +2848,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (libraryBackupMode || libraryRestoreMode) return
+  if (libraryBackupMode || libraryRestoreMode || (process.platform === 'win32' && app.isPackaged && hasPendingAppUpdate(path.dirname(process.execPath)))) return
   if (mainWindow && !mainWindow.isDestroyed()) {
     focusWindow(mainWindow)
   } else if (hasSingleInstanceLock) {

@@ -6,6 +6,14 @@ Stable release history. Nightly builds are tracked in
 0.9.14 is explained in [legacy-tag-history.md](./legacy-tag-history.md).
 
 
+## 0.9.20
+
+### Windows updater
+
+- Signed per-installation ZIP updates for writable Windows installs, with a verified cold database backup, safe restart, rollback and startup acknowledgment (#561, #567).
+- Stable and Nightly updates use the selected channel and support direct upgrades, including switching back to Stable. The Windows installer is not used for automatic updates.
+- Older clients require a one-time manual signed ZIP update. Protected Program Files installations must migrate to a writable folder for automatic updates or continue manual updating. See the README for instructions.
+
 ## 0.9.19
 
 ### Important Windows update information

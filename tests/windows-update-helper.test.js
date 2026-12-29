@@ -7,8 +7,8 @@ import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { prepareStagedUpdate } = require('../electron/update/stagedWindowsUpdate')
-const { readRequest, scheduleRequest } = require('../electron/update/windowsUpdateRequest')
-const { prepareHelper, runHelper } = require('../electron/update/windowsUpdateHelper')
+const { readRequest, scheduleRequest, acknowledgeHealthy } = require('../electron/update/windowsUpdateRequest')
+const { prepareHelper, runHelper, prepareRecovery } = require('../electron/update/windowsUpdateHelper')
 const sha = content => crypto.createHash('sha256').update(content).digest('hex')
 const channel = version => version.includes('-nightly.') ? 'nightly' : 'stable'
 
@@ -45,18 +45,24 @@ test.each([
   ['0.9.19-nightly.1', '0.9.30-nightly.900', '0.9.19-nightly.1'],
   ['0.9.19', '0.9.19-nightly.900', '0.9.18-nightly.2'],
   ['0.9.30-nightly.900', '0.9.19', '0.9.18'],
+  ['0.9.30-nightly.900', '0.9.19', '0.9.19'],
+  ['0.9.19', '0.9.19-nightly.900', '0.9.19-nightly.900'],
 ])('isolated restart transaction %s → %s preserves both libraries and uses the requested channel baseline', async (current, next, baseline) => fixture(current, next, baseline, async f => {
   const resolved = scheduleRequest(f.request)
   prepareHelper(resolved, f.pin, f.backup)
   // Simulate the native parent-exit/probe/restart boundaries here; packaged
   // Windows workflow exercises the actual processes independently.
-  const wait = vi.fn(), probe = vi.fn(), restart = vi.fn()
+  const wait = vi.fn(), probe = vi.fn(async (_exe, workspace, version) => fs.writeFileSync(path.join(workspace, 'probe.ok'), version)), restart = vi.fn()
   expect(await runHelper({ install: f.install, publicKey: f.pin, wait, probe, restart })).toEqual({ ok: true, error: null })
   expect(wait).toHaveBeenCalledOnce(); expect(probe).toHaveBeenCalledWith(path.join(f.install, 'Atlas.exe'), f.workspace, next)
   expect(restart).toHaveBeenCalledOnce()
   expect(fs.readFileSync(path.join(f.install, 'Atlas.exe'), 'utf8')).toBe('new runtime')
   expect(fs.readFileSync(path.join(f.workspace, 'rollback', 'Atlas.exe'), 'utf8')).toBe('old runtime')
+  const pending = readRequest(f.install, f.pin)
+  expect(pending.state.phase).toBe('launching')
+  acknowledgeHealthy(pending, f.pin)
   expect(readRequest(f.install, f.pin)).toBeNull()
+  expect(fs.readFileSync(path.join(f.workspace, 'normal.ok'), 'utf8')).toBe(next)
   f.assertUnchanged()
 }))
 
@@ -103,3 +109,40 @@ test.runIf(process.platform === 'win32')('verifies physical ASAR bytes inside th
     expect(child.stdout.trim()).toBe(expected)
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
+
+// A crash between renames leaves a reachable signed transaction state. The
+// independent helper restores the missing executable, never the user library.
+test('interrupted activation recovers the old runtime and refuses a live competing helper', async () => fixture('0.9.19', '0.9.20', '0.9.19', async f => {
+  const resolved = scheduleRequest(f.request)
+  prepareHelper(resolved, f.pin, f.backup)
+  const ready = path.join(f.workspace, 'helper.ready')
+  fs.writeFileSync(ready, String(process.pid))
+  expect(() => prepareRecovery(resolved)).toThrow(/still running/)
+  fs.unlinkSync(ready)
+  fs.writeFileSync(path.join(f.workspace, 'activation.started'), '')
+  fs.renameSync(path.join(f.install, 'Atlas.exe'), path.join(f.workspace, 'rollback', 'Atlas.exe'))
+  prepareRecovery(resolved)
+  const restart = vi.fn()
+  const result = await runHelper({ install: f.install, publicKey: f.pin, wait: async () => {}, restart })
+  expect(result).toEqual({ ok: true, recovered: true })
+  expect(fs.readFileSync(path.join(f.install, 'Atlas.exe'), 'utf8')).toBe('old runtime')
+  expect(restart).toHaveBeenCalledOnce()
+  expect(readRequest(f.install, f.pin)).toBeNull()
+  f.assertUnchanged()
+}))
+
+// Keep exactly one verified healthy rollback, but leave unfamiliar workspaces
+// alone. This prevents hundreds of routine nightly updates accumulating full
+// Electron runtimes on disk.
+test('successful ordinary startup prunes old verified rollback only', async () => fixture('0.9.19', '0.9.20', '0.9.19', async f => {
+  prepareHelper(scheduleRequest(f.request), f.pin, f.backup)
+  await runHelper({ install: f.install, publicKey: f.pin, wait: async () => {}, probe: async (_exe, work, ver) => fs.writeFileSync(path.join(work, 'probe.ok'), ver), restart: async () => {} })
+  const older = path.join(f.install, '.atlas-update-OldHealthy'), unfamiliar = path.join(f.install, '.atlas-update-Keep')
+  fs.cpSync(f.workspace, older, { recursive: true }); fs.writeFileSync(path.join(older, 'normal.ok'), '0.9.20')
+  fs.cpSync(older, unfamiliar, { recursive: true }); fs.writeFileSync(path.join(unfamiliar, 'private.txt'), 'not owned by updater')
+  acknowledgeHealthy(readRequest(f.install, f.pin), f.pin)
+  expect(fs.existsSync(older)).toBe(false)
+  expect(fs.existsSync(f.workspace)).toBe(true)
+  expect(fs.readFileSync(path.join(unfamiliar, 'private.txt'), 'utf8')).toBe('not owned by updater')
+  f.assertUnchanged()
+}))

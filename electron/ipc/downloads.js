@@ -561,10 +561,10 @@ function registerDownloadsHandlers(ctx = {}) {
 
   // Boot the queue after handlers exist, so a resumed transfer's first progress
   // event has somewhere to go.
-  manager
-    .start()
-    .then(() => broadcastSummary())
+  const start = () => manager.start().then(() => broadcastSummary())
     .catch((err) => console.error("Could not start the download manager:", err.message));
+  if (ctx.deferDownloadsStartup) ctx.startDeferredDownloads = start;
+  else start();
 }
 
 module.exports = registerDownloadsHandlers;

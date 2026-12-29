@@ -538,7 +538,7 @@ const Interface = () => {
         </div>
         <p className="text-xs opacity-50 mt-2">
           Stable checks normal releases from main. Nightly includes prereleases.
-          Switching to Stable will not install an older version.
+          Switching channels can offer the latest release from that channel, even if it was previously installed. Within a channel, older releases are not offered.
         </p>
       </div>
       <div className="border-t border-text opacity-25 my-2"></div>
