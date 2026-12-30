@@ -11,6 +11,15 @@ const { writeConfigAtomic } = require('./config/writeConfigAtomic')
 const { app, BrowserWindow, ipcMain, dialog, shell, screen, session, protocol } = require('electron')
 const path = require('path')
 
+if (process.platform === 'win32') {
+  // Browsing/login partitions and their service workers must not write
+  // Chromium's app-wide badge. The native overlay is Atlas's own count.
+  app.on('session-created', (createdSession) => {
+    const filePath = path.join(__dirname, 'downloads', 'disableWebBadging.js')
+    for (const type of ['frame', 'service-worker']) createdSession.registerPreloadScript({ type, filePath })
+  })
+}
+
 // The shell identity is separate from the package name and data directories.
 // electron-builder strips build from packaged package.json, so use its
 // extraMetadata copy there and the build config when running in development.
@@ -716,7 +725,11 @@ function normalizeAppUpdateBranch(value) {
 }
 
 function getDefaultAppUpdateBranch() {
-  return app.getVersion().includes('-nightly') ? 'nightly' : 'stable'
+  return isTestBuild() || app.getVersion().includes('-nightly') ? 'nightly' : 'stable'
+}
+
+function isTestBuild() {
+  return /^\d+\.\d+\.\d+-test\.\d+\.\d+$/.test(app.getVersion())
 }
 
 // The config key under [Updates] that stores the last-installed version for
@@ -755,6 +768,7 @@ function setInstalledVersionForBranch(branch, version) {
 // stored version is left untouched (it reflects what was last installed from
 // there, or nothing).
 function recordRunningBuildVersion() {
+  if (isTestBuild()) return // never record a disposable build as an official installed baseline
   const runningBranch = getDefaultAppUpdateBranch()
   setInstalledVersionForBranch(runningBranch, app.getVersion())
 }
@@ -866,7 +880,7 @@ function configureAppUpdateBranch(branch, { resetStatus = false } = {}) {
   // installed on that channel. Electron compares strictly greater, so use a
   // discovery sentinel for the other channel and enforce the actual baseline
   // on the available event and signed staging path below.
-  const baselineString = normalizedBranch === getDefaultAppUpdateBranch() ? getInstalledVersionForBranch(normalizedBranch) : '0.0.0'
+  const baselineString = !isTestBuild() && normalizedBranch === getDefaultAppUpdateBranch() ? getInstalledVersionForBranch(normalizedBranch) : '0.0.0'
   let parsedBaseline = null
   try {
     const ExistingSemVer = autoUpdater.currentVersion && autoUpdater.currentVersion.constructor
@@ -1178,9 +1192,9 @@ async function isAllowedDeletionPath(recordId, folderPath) {
   return Boolean(libraryRoot && fs.existsSync(libraryRoot) && isStrictlyInsidePath(libraryRoot, resolvedPath))
 }
 
-async function getTrustedVersion(recordId, version) {
+async function getTrustedVersion(recordId, version, versionId) {
   if (!recordId) throw new Error('Missing record id')
-  const selectedVersion = await getVersionForRecord(recordId, version)
+  const selectedVersion = await getVersionForRecord(recordId, version, versionId)
   if (!selectedVersion) throw new Error('Version not found')
   if (!selectedVersion.isInstalled) throw new Error('Version is not installed or its paths are missing')
   return selectedVersion

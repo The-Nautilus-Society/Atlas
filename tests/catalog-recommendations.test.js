@@ -9,8 +9,9 @@ const accountStore = require_('../electron/accounts/accountStore')
 const tier = vi.spyOn(accountStore, 'hasGamesPlusAccess').mockReturnValue(false)
 const dbIndex = require_('../electron/db/index')
 const {getCatalogGames} = require_('../electron/db/versions')
-const {rebuildCatalogIndex, markCatalogIndexStale} = require_('../electron/db/catalogIndex')
-const {affinityWeight, normalizeCreator} = require_('../electron/db/catalogRecommendations')
+const {rebuildCatalogIndex, markCatalogIndexStale, queryCatalogIndex} = require_('../electron/db/catalogIndex')
+const {affinityWeight, normalizeCreator, getAffinityProfile} = require_('../electron/db/catalogRecommendations')
+const {requestRecommendationCache} = require_('../electron/db/catalogRecommendationCache')
 const {addBlacklistEntry} = require_('../electron/db/blacklist')
 const {addWishlistEntry, removeWishlistEntry} = require_('../electron/db/wishlist')
 
@@ -67,7 +68,11 @@ beforeAll(async () => {
 
 afterAll(async()=>{
   tier.mockRestore()
-  if(dbIndex.db)await new Promise(resolve=>dbIndex.db.close(resolve))
+  if(dbIndex.db){
+    const cache=await requestRecommendationCache(dbIndex.db)
+    await cache.refreshing
+    await new Promise(resolve=>dbIndex.db.close(resolve))
+  }
   fs.rmSync(dir,{recursive:true,force:true})
 })
 
@@ -108,11 +113,89 @@ test('same creator and similar are bounded and disjoint, unknown creators do not
   expect(keys(await related('similar',{catalogKey:'atlas:11'}))).toContain('atlas:12')
 })
 
+test('queue ranks once and exact next-key hydration rechecks blacklist/wishlist/acquisition',async()=>{
+  const opts={filters:{installState:'discovery',browseSort:'titleAsc'},limit:50,includeTotal:true,recommendedOrder:true,refreshAffinity:true}
+  const ranked=await getCatalogGames(dir,false,opts)
+  const queued=await getCatalogGames(dir,false,{...opts,discoveryQueue:true})
+  expect(queued.candidateKeys).toEqual(keys(ranked))
+  expect(keys(queued)).toEqual(queued.candidateKeys.slice(0,1))
+  const key=queued.candidateKeys[0]
+  expect(key).toBe('atlas:4')
+  const check=async key=>keys(await getCatalogGames(dir,false,{...opts,hydrateKeys:[key],includeTotal:false}))
+  expect(await check(key)).toEqual([key])
+  // Creator hide is strict in related titles and in live queued candidates,
+  // even when a suggestion is locally acquired.
+  await local(106,9,'Team A')
+  expect(keys(await related('creator',{recordId:101}))).toContain('atlas:9')
+  await addBlacklistEntry({kind:'creator',creator:'Team A'})
+  expect(await check(key)).toEqual([])
+  expect(keys(await related('creator',{recordId:101}))).toEqual([])
+  const simBefore=await related('similar',{recordId:101})
+  const simKey=keys(simBefore)[0]
+  if(simKey){
+    const id=Number(simKey.split(':')[1])
+    await addBlacklistEntry({atlas_id:id,title:'Hidden existing suggestion'})
+    expect(keys(await related('similar',{recordId:101}))).not.toContain(simKey)
+  }
+  await addWishlistEntry({atlas_id:6,title:'Wishlist while queue open'})
+  expect(await check('atlas:6')).toEqual([])
+  await removeWishlistEntry({atlas_id:6})
+  await local(104,7,'Other')
+  expect(await check('atlas:7')).toEqual([])
+  // Restore original fixture state for the fallback regression.
+  await run("DELETE FROM blacklist_entries WHERE identity_key='creator:team a' OR title='Hidden existing suggestion'")
+  await run('DELETE FROM games WHERE record_id IN (104,106)')
+  await run('DELETE FROM atlas_mappings WHERE record_id IN (104,106)')
+  await run('DELETE FROM versions WHERE record_id IN (104,106)')
+})
+
+test('blacklisted titles give gentle bounded tag penalties, deduped aliases; positive favorites win',async()=>{
+  await atlas(1000,'Dislike A','QA creator','gentle,extra1,extra2',JSON.stringify({steam_appid:771000}))
+  await atlas(1001,'Dislike B','QA creator','gentle,extra3,extra4')
+  await atlas(1002,'Positive','QA creator','gentle')
+  await atlas(1003,'Cold Candidate Neutral','QA other','neutral')
+  await atlas(1004,'Cold Candidate Negative','QA other','gentle')
+  await rebuildCatalogIndex()
+  const profile=()=>getAffinityProfile(dbIndex.db,true)
+  const baseline=await profile()
+  expect(baseline.tagWeights.gentle).toBeUndefined()
+  await addBlacklistEntry({atlas_id:1000,title:'Dislike A'})
+  const first=await getAffinityProfile(dbIndex.db)
+  expect(first.tagWeights.gentle).toBeLessThan(0)
+  await run("INSERT INTO blacklist_entries(identity_key, source, steam_id, title, blacklisted_at) VALUES('steam:771000','steam',771000,'Dislike A alias',1)")
+  expect((await profile()).tagWeights.gentle).toBe(first.tagWeights.gentle)
+  await addBlacklistEntry({atlas_id:1001,title:'Dislike B'})
+  const twice=await getAffinityProfile(dbIndex.db)
+  expect(twice.tagWeights.gentle).toBeLessThan(first.tagWeights.gentle)
+  expect(Math.abs(first.tagWeights.gentle)).toBeLessThan(Math.log1p(1))
+  // Cold positive-history test: neutral sorts ahead of matching negative tags
+  // without excluding a title, even though the latter's Browse sort comes first.
+  const cache=await requestRecommendationCache(dbIndex.db)
+  await cache.refreshing
+  await run('BEGIN')
+  try{
+    await run('DELETE FROM games')
+    await run('DELETE FROM wishlist_entries')
+    const search={text:'Cold Candidate'}
+    expect(keys(await browse({search}))).toEqual(['atlas:1004','atlas:1003'])
+    const coldProfile=await profile()
+    const cold=await queryCatalogIndex({search,filters:{installState:'discovery',browseSort:'titleAsc'},ranking:coldProfile})
+    expect(cold.keys).toEqual(['atlas:1003','atlas:1004'])
+    expect(coldProfile.tagWeights.gentle).toBeLessThan(0)
+    expect(Object.keys(coldProfile.creatorWeights)).toHaveLength(0)
+  }finally{await run('ROLLBACK')}
+  await local(105,1002,'QA creator',10,true)
+  expect((await profile()).tagWeights.gentle).toBeGreaterThan(0)
+})
+
 test('refresh reflects changed wishlist and a cold index never exposes an unrestricted related page',async()=>{
   await removeWishlistEntry({atlas_id:9})
   const result=await browse({recommendedOrder:true,refreshAffinity:true})
   expect(keys(result)).toContain('atlas:9')
+  const prior=await browse({recommendedOrder:true})
   await markCatalogIndexStale('fixture fallback')
   expect(keys(await related('creator',{recordId:101}))).toEqual([])
-  expect(keys(await browse({recommendedOrder:true}))).toEqual(keys(await browse()))
+  // The last complete cached score generation survives a catalog-index
+  // rebuild, while source eligibility is still evaluated by the live union.
+  expect(keys(await browse({recommendedOrder:true}))).toEqual(keys(prior))
 })

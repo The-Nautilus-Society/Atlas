@@ -8,7 +8,15 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
-- Optional Recommended for you Discovery Queue order uses local tag and creator affinities, boosting favorites and high personal ratings without sending preferences anywhere (#586).
+- Enable verified return from authenticated developer-only Windows test origins to a compatible official Nightly or Stable; keep test packages off the public update feed (#600).
+
+- Add a persistent, privacy-conscious notification history and unread Windows taskbar indicator (#593). Inspired by [adzzse/Atlas](https://github.com/adzzse/Atlas).
+- Add configurable global Browse exclusions without changing the synced catalog (#594), inspired by adzzse.
+- Allow opting collections out of the main Library gallery while keeping their titles available in the collection itself (#590, Stage 1), inspired by adzzse.
+- Cache F95 changelogs locally and refresh them with a cancellable, rate-limited background task (#596), inspired by adzzse.
+- Choose the exact runnable installed version from the Play picker and context menu (#595, Stage 1), inspired by adzzse.
+- Add read-only Client Check diagnostics, conservative generated-cache estimates and cancellation (#591, Stage 1), inspired by adzzse.
+- Optional Recommended for you sort in Browse and Discovery uses a shared, compact daily score cache, local tag/creator affinities, stronger favorites and personal ratings, gentle blacklist feedback, bounded community quality and newest-release bonuses, plus faster queued navigation (#586, #603).
 
 - Detail pages show other titles from the same creator or similar tags in a faster, movable detail-grid panel with banner sizing, horizontal/wrapping views, optional split rows and Back to the parent title (#588).
 

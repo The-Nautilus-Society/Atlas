@@ -1,11 +1,13 @@
 name: Browse discovery disposable packaged QA
 on:
   push:
-    branches: [dot/atlas-browse-discovery-test, dot/atlas-detail-discovery-queue, dot/atlas-preview-back, dot/atlas-recommendations-test]
+    branches: [dot/atlas-browse-discovery-test, dot/atlas-detail-discovery-queue, dot/atlas-preview-back, dot/atlas-fork-green-yellow, dot/atlas-test-origin, dot/atlas-recommendations-test]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   portable:
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/nightly' && startsWith(github.ref, 'refs/heads/')
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +31,10 @@ jobs:
           python-version: '3.11'
       - name: Install build dependencies
         run: npm ci
+      - name: Stamp unique Windows test version (never an official feed)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: npm version "$(node -p "require('./package.json').version.split('-')[0]")-test.${{ github.run_id }}.${{ github.run_attempt }}" --no-git-tag-version
       - name: Build unsigned unpacked application (never publish)
         shell: bash
         run: |

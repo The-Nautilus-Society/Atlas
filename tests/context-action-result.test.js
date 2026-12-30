@@ -19,6 +19,9 @@ let toggleWishlistCalls = []
 let blacklistBroadcasts = []
 let blacklistResult
 let blacklistCalls = []
+let collectionVisibilityCalls = []
+let collectionVisibilityResult
+let collectionBroadcastCount = 0
 let dialogResponse = 1
 
 beforeEach(() => {
@@ -30,6 +33,9 @@ beforeEach(() => {
   toggleWishlistResult = async () => ({ success: true })
   blacklistBroadcasts = []
   blacklistCalls = []
+  collectionVisibilityCalls = []
+  collectionVisibilityResult = { success: true }
+  collectionBroadcastCount = 0
   dialogResponse = 1
   blacklistResult = async () => ({ success: true, isBlacklisted: true, removedFromWishlist: false })
 
@@ -82,6 +88,17 @@ beforeEach(() => {
         },
       }
     }
+    if (request === '../db/collections') {
+      return {
+        setCollectionHiddenFromLibrary: async (...args) => {
+          collectionVisibilityCalls.push(args)
+          return collectionVisibilityResult
+        },
+      }
+    }
+    if (request === './collections') {
+      return { broadcastCollectionsChanged: () => { collectionBroadcastCount += 1 } }
+    }
     return originalLoad.call(this, request, parent, isMain)
   }
   restoreLoad = () => { Module._load = originalLoad }
@@ -107,6 +124,17 @@ const register = (over = {}) => {
 }
 
 describe('run-context-action', () => {
+  test('collection visibility writes and broadcasts only successful changes', async () => {
+    const run = register()
+    const action = { action: 'setCollectionHiddenFromLibrary', collectionId: 4, hideFromLibrary: true }
+    expect(await run({ sender: null }, action)).toEqual({ success: true })
+    expect(collectionVisibilityCalls).toEqual([[4, true]])
+    expect(collectionBroadcastCount).toBe(1)
+    collectionVisibilityResult = { success: false, error: 'Collection not found' }
+    expect(await run({ sender: null }, { ...action, hideFromLibrary: false })).toMatchObject(collectionVisibilityResult)
+    expect(collectionBroadcastCount).toBe(1)
+  })
+
   test('reports a launch failure rather than a premature success', async () => {
     const run = register()
     launchResult = async () => { throw new Error('Install umu-launcher to run this game.') }
@@ -204,6 +232,25 @@ describe('run-context-action', () => {
     })
     expect(await run({ sender: null }, { ...data, version: 'missing' }))
       .toMatchObject({ success: false, error: 'Version not found' })
+    expect(launchCalls).toHaveLength(1)
+  })
+
+  test('both launch routes pass the exact version id through and trust the chosen database row', async () => {
+    const lookup = async (recordId, version, versionId) => {
+      expect(recordId).toBe(7)
+      expect(version).toBe('same label')
+      if (versionId !== 2) throw new Error('Version not found')
+      return { version, exec_path: '', game_path: '/steam', source: 'steam', source_app_id: '620' }
+    }
+    const run = register({ getTrustedVersion: lookup })
+    const { launchTrustedVersion } = require('../electron/ipc/games')
+    const data = { action: 'launch', recordId: 7, version: 'same label', versionId: 2, sourceAppId: '999' }
+    const direct = []
+    await launchTrustedVersion(data, lookup, async (args) => direct.push(args))
+    await run({ sender: null }, data)
+    expect(direct[0]).toMatchObject({ source: 'steam', sourceAppId: '620', gamePath: '/steam' })
+    expect(launchCalls).toEqual(direct)
+    expect(await run({ sender: null }, { ...data, versionId: 3 })).toMatchObject({ success: false, error: 'Version not found' })
     expect(launchCalls).toHaveLength(1)
   })
 

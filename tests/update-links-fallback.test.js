@@ -27,7 +27,7 @@ const challengeResponse = () => ({
 
 let restoreLoad = null
 
-const installStubs = ({ windowHtml = null, withPartition = false, cookieHeader = COOKIES } = {}) => {
+const installStubs = ({ windowHtml = null, withPartition = false, cookieHeader = COOKIES, db = null } = {}) => {
   // Records every cookie seeded into the resolver partition's jar (name, value).
   const partitionSeeds = []
   const fakeSes = {
@@ -70,6 +70,7 @@ const installStubs = ({ windowHtml = null, withPartition = false, cookieHeader =
   const originalLoad = Module._load
   Module._load = function patched(request, parent, isMain) {
     if (request === 'electron') return electronStub
+    if (request === '../db/index') return { db }
     if (String(request).endsWith('accounts/accountStore')) return accountStub
     if (String(request).endsWith('downloads/forumWindowFetch')) return windowStub
     return originalLoad.call(this, request, parent, isMain)
@@ -222,5 +223,29 @@ describe('f95 challenge fallback', () => {
     expect(bzzhr.masked).toBe(true)
     expect(datanodes).toBeDefined()
     expect(datanodes.unsupported).toBe(true)
+  })
+})
+
+describe('local changelog snapshots', () => {
+  it('deduplicates in-flight refreshes, caches only text and stops on rate limiting', async () => {
+    const db = { run: vi.fn((_sql, _params, callback) => callback(null)) }
+    installStubs({ db })
+    const updateLinks = fresh('../electron/ipc/updateLinks.js')
+    const request = vi.fn(async () => ({
+      ok: true, status: 200,
+      text: async () => f95page('true', '<b>Changelog:</b><br>Fixed saves<br>' + bodyWithMega),
+    }))
+    vi.stubGlobal('fetch', request)
+    const results = await Promise.all([
+      updateLinks.getUpdateLinks('308445', { force: true }),
+      updateLinks.getUpdateLinks('308445', { force: true }),
+    ])
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(db.run).toHaveBeenCalledTimes(1)
+    expect(db.run.mock.calls[0][1]).toEqual(['308445', 'Fixed saves', expect.any(String), expect.any(Number)])
+    expect(results[0].changelogSaved).toBe(true)
+    request.mockResolvedValue({ ok: false, status: 429 })
+    await expect(updateLinks.getUpdateLinks('308445', { force: true })).rejects.toMatchObject({ code: 'RATE_LIMITED' })
+    expect(db.run).toHaveBeenCalledTimes(1)
   })
 })

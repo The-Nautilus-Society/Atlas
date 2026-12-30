@@ -771,11 +771,20 @@ const applyLocalSortAggregates = (game, allVersions = [], installedVersions = []
   };
 };
 
-const getVersionForRecord = (recordId, version) => {
+// The exact rowid is scoped to the title and uses the same trusted launch/path
+// checks as the legacy label lookup. A missing ID must never select a sibling.
+const getVersionForRecord = (recordId, version, versionId) => {
   return new Promise((resolve, reject) => {
     const params = [recordId];
     let versionClause = "";
-    if (version) {
+    if (versionId != null) {
+      if (!Number.isSafeInteger(Number(versionId)) || Number(versionId) <= 0) {
+        reject(new Error("Invalid version ID"));
+        return;
+      }
+      versionClause = " AND v.rowid = ?";
+      params.push(Number(versionId));
+    } else if (version) {
       versionClause = " AND v.version = ?";
       params.push(version);
     }
@@ -1345,13 +1354,24 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   // internal, never accepted from IPC options or a saved filter.
   const { getCatalogIndexStatus, queryCatalogIndex } = require('./catalogIndex')
   const relatedMode = ['creator', 'similar'].includes(resolved.relatedMode) ? resolved.relatedMode : null
-  const recommended = resolved.filters?.installState === 'discovery' && resolved.recommendedOrder === true
+  const discovery = resolved.filters?.installState === 'discovery'
+  const recommended = discovery && resolved.recommendedOrder === true
+  const recommendedBrowse = resolved.filters?.browseSort === 'recommended'
+  const useRecommendationCache = recommended || recommendedBrowse
+  // Return a bounded ordered key window but hydrate only the first card.
+  // Normal Browse/Discovery filters and scores still compute the full ordering.
+  const discoveryQueue = discovery && resolved.discoveryQueue === true && !resolved.hydrateKeys
+  const exactDiscoveryKeys = discovery && Array.isArray(resolved.hydrateKeys)
+    && resolved.hydrateKeys.length > 0 ? resolved.hydrateKeys : null
   const emptyRelated = { games: [], offset: 0, limit: 12, total: null, hasMore: false }
   const scopeRequired = needsCatalogScope(resolved.filters)
   const blacklistActive = !scopeRequired && await hasCatalogBlacklist(getDb())
   const loadScope = async (indexedAliases = false) => {
     const scope = await readCatalogLibraryScope(getDb(), {
-      validate: scopeRequired && resolved.filters?.installState !== 'discovery', indexedAliases,
+      validate: scopeRequired && !discovery, indexedAliases,
+      // Validating queued candidates needs only exact memberships and aliases
+      // for these keys. No whole-catalog external-id scan before each advance.
+      ...(exactDiscoveryKeys ? {keys: exactDiscoveryKeys} : {}),
       excludeWishlist: resolved.filters?.installState === 'discovery' || Boolean(relatedMode),
     })
     // Transient session decisions use exact bound catalog keys, not persisted
@@ -1371,34 +1391,46 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
         const rawOffset = Number.parseInt(options.offset, 10)
         const rawLimit = Number.parseInt(options.limit, 10)
         const offset = Number.isInteger(rawOffset) && rawOffset > 0 ? rawOffset : 0
-        const limit = relatedMode ? 12 : Number.isInteger(rawLimit) ? Math.min(1000, Math.max(50, rawLimit)) : 250
+        const limit = relatedMode ? 12 : discoveryQueue ? 50 : Number.isInteger(rawLimit) ? Math.min(1000, Math.max(50, rawLimit)) : 250
         const countOnly = options.countOnly === true
         const includeTotal = options.includeTotal === true
 
         const { getAffinityProfile, readRelatedProfile } = require('./catalogRecommendations')
         let ranking = null
+        let recommendationGeneration = 0
         if (relatedMode) {
           ranking = await readRelatedProfile(getDb(), scope, resolved.relatedTo, relatedMode)
           if (!ranking) return emptyRelated
-        } else if (recommended) {
-          const profile = await getAffinityProfile(getDb(), resolved.refreshAffinity === true)
-          if (Object.keys(profile.tagWeights).length || Object.keys(profile.creatorWeights).length) ranking = profile
+        } else if (useRecommendationCache) {
+          const { requestRecommendationCache } = require('./catalogRecommendationCache')
+          const cache = await requestRecommendationCache(getDb(), resolved.onRecommendationCacheReady)
+          recommendationGeneration = cache.generation
+          if (cache.generation) ranking = {mode:'cached', generation:cache.generation}
+          else if (recommended || discoveryQueue && recommendedBrowse) {
+            // A cold explicit Discovery queue still gets the real preference
+            // order rather than waiting for thousands of cache writes. Share
+            // its profile with the background job; the gallery is nonblocking.
+            const profile = await cache.profile || await getAffinityProfile(getDb(), false)
+            ranking = profile
+          }
         }
         const { keys, total } = await queryCatalogIndex({
-          search: options.search, filters: resolved.filters,
+          search: options.search, filters: useRecommendationCache && ranking && !relatedMode
+            ? {...resolved.filters, browseSort:'recommended'} : resolved.filters,
           offset, limit, includeTotal, countOnly, scope, ranking,
         })
         if (countOnly) {
           return { games: [], offset: 0, limit, total, hasMore: total > 0, countOnly: true }
         }
         if (keys.length === 0) {
-          return { games: [], offset, limit, total: includeTotal ? total : 0, hasMore: false }
+          return { games: [], offset, limit, total: includeTotal ? total : 0, hasMore: false, ...(recommendedBrowse ? {recommendationGeneration} : {}) }
         }
 
-        // Hydrate exactly these keys. Ordering is reapplied in JS from the index
-        // result, because restricting the branches drops the SQL ORDER BY.
+        // Hydrate only the first card for a Discovery queue. The succeeding
+        // keys are rechecked against live source metadata when displayed.
+        const hydrationKeys = discoveryQueue ? keys.slice(0, 1) : keys
         const hydrated = await getCatalogGamesFromUnion(appPath, isDev, {
-          ...resolved, hydrateKeys: keys, offset: 0, limit: keys.length,
+          ...resolved, hydrateKeys: hydrationKeys, offset: 0, limit: hydrationKeys.length,
           includeTotal: false, countOnly: false,
         }, scope)
         const byKey = new Map(
@@ -1407,8 +1439,10 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
           .map(game => relatedMode ? { ...game, isWishlisted: scope.wishlistKeys.has(game.catalogKey) } : game)
         return {
           games, offset, limit,
+          ...(discoveryQueue ? {candidateKeys: keys} : {}),
+          ...(recommendedBrowse ? {recommendationGeneration} : {}),
           total: includeTotal ? total : null,
-          hasMore: includeTotal ? offset + games.length < total : games.length >= limit,
+          hasMore: includeTotal ? offset + (discoveryQueue ? keys.length : games.length) < total : (discoveryQueue ? keys.length : games.length) >= limit,
         }
       }
     } catch (err) {
@@ -1424,10 +1458,23 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   // If the index is unavailable, use live source metadata rather than
   // trusting a stale alias projection. The update comparator uses this path.
   if ((scopeRequired || blacklistActive) && !scope) scope = await loadScope()
-  return getCatalogGamesFromUnion(appPath, isDev, resolved, scope)
+  let fallbackGeneration = 0
+  if (useRecommendationCache && !resolved.hydrateKeys) {
+    try {
+      const {requestRecommendationCache, readRecommendationGeneration} = require('./catalogRecommendationCache')
+      const status = await getCatalogIndexStatus()
+      fallbackGeneration = status.ready
+        ? (await requestRecommendationCache(getDb(), resolved.onRecommendationCacheReady)).generation
+        : await readRecommendationGeneration(getDb())
+    } catch { /* Cold or interrupted cache: retain live Browse order. */ }
+  }
+  const fallbackOptions = fallbackGeneration
+    ? {...resolved, filters:{...resolved.filters, browseSort:'recommended'}} : resolved
+  const result = await getCatalogGamesFromUnion(appPath, isDev, fallbackOptions, scope, fallbackGeneration)
+  return recommendedBrowse ? {...result, recommendationGeneration:fallbackGeneration} : result
 }
 
-const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null) => {
+const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null, recommendationGeneration = 0) => {
   return new Promise((resolve, reject) => {
     const rawOffset = Number.parseInt(options.offset, 10);
     const rawLimit = Number.parseInt(options.limit, 10);
@@ -1717,10 +1764,11 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null) =>
     // Same clause as buildIndexWhere in catalogIndex.js. Without it a blacklisted
     // title reappears whenever Browse falls back to this path (index not ready
     // yet, updateAvailable, or a fast-path error).
-    filterWhereParts.push(buildBlacklistExclusionSql('catalog', scope
+    const hideAllBlacklisted = filters.installState === 'discovery' || ['creator', 'similar'].includes(options.relatedMode)
+    filterWhereParts.push(buildBlacklistExclusionSql('catalog', hideAllBlacklisted ? '0' : scope
       ? 'catalog.catalogKey IN (SELECT value FROM json_each(?))'
       : 'catalog.is_installed = 1'));
-    if (scope) filterParams.push(JSON.stringify([...scope.recordsByKey.keys()]));
+    if (scope && !hideAllBlacklisted) filterParams.push(JSON.stringify([...scope.recordsByKey.keys()]));
     // Generated from ratingCategories.js. The previous literal version listed
     // the columns by hand, still counted fappability, and treated an explicit 0
     // as a real score, so rating one category 0 dragged the average down instead
@@ -1793,7 +1841,9 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null) =>
       releaseDateAsc: 'newReleaseAsc',
     };
     const browseSortValue = String(filters.browseSort || 'threadUpdatedDesc');
-    const browseSort = browseSortAliases[browseSortValue] || browseSortValue;
+    // A cold recommendation cache uses the normal recent-update order; a
+    // valid generation is joined below. Recommended is not a retired sort.
+    const browseSort = browseSortValue === 'recommended' ? 'threadUpdatedDesc' : (browseSortAliases[browseSortValue] || browseSortValue);
     const orderByParsedDate = (field, direction, dateExpr) => {
       if (dateExpr === undefined) dateExpr = dateMsExpression(field);
       const nowMs = Date.now();
@@ -1846,6 +1896,11 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null) =>
                                 : browseSort === 'f95LatestOrderAsc'
                                   ? orderByNullableNumber('catalog.f95_latest_order', 'ASC')
                                   : 'ORDER BY title COLLATE NOCASE ASC, catalogKey ASC';
+    // Updates-available uses the live union and local version comparator, but
+    // its surviving rows should retain the same cached preference ordering.
+    const rankedOrder = recommendationGeneration
+      ? orderByClause.replace('ORDER BY ', 'ORDER BY COALESCE(rs.score,0) DESC, ')
+      : orderByClause;
     getTableColumns('f95_zone_data').then((f95Columns) => {
       const hasThreadUpdated = f95Columns.has('thread_updated')
       const threadUpdatedSelect = hasThreadUpdated
@@ -2293,6 +2348,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null) =>
       const catalogJoins = `
         LEFT JOIN games AS local_games ON local_games.record_id = catalog.local_record_id
         LEFT JOIN game_personal_ratings AS local_ratings ON local_ratings.record_id = catalog.local_record_id
+        ${recommendationGeneration ? 'LEFT JOIN catalog_recommendation_scores rs ON rs.catalog_key = catalog.catalogKey AND rs.generation = '+Number(recommendationGeneration) : ''}
       `;
 
       // Hydration is already restricted to one page of keys and reordered in JS
@@ -2304,7 +2360,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null) =>
         FROM (${query}) catalog
         ${catalogJoins}
         ${whereClause}
-        ${hydrating ? '' : orderByClause}
+        ${hydrating ? '' : rankedOrder}
         LIMIT ? OFFSET ?
       `;
       const countQuery = `
@@ -2445,7 +2501,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null) =>
           FROM (${query}) catalog
           ${catalogJoins}
           ${whereClause}
-          ${orderByClause}
+          ${rankedOrder}
         `;
         getDb().all(candidateQuery, queryParams, (err, candidateRows) => {
           if (err) {

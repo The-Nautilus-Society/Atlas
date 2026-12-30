@@ -38,6 +38,7 @@ export function useGames() {
   // placeholder — but kept available for callers that want it.
   const [catalogLoadingMore, setCatalogLoadingMore] = useState(false)
   const [catalogTotal, setCatalogTotal] = useState(null)
+  const [recommendationGeneration, setRecommendationGeneration] = useState(0)
   // Browse filters and sorts against a prebuilt catalog index. Until that index
   // exists (first launch after upgrade, or after a manual rebuild) Browse falls
   // back to a full scan, which is correct but slow — so the UI needs to know the
@@ -78,6 +79,7 @@ export function useGames() {
   // writing stale data into the current catalogGames array.
   const catalogLoadTokenRef = useRef(0)
   const catalogTotalRef = useRef(null)
+  const recommendationGenerationRef = useRef(0)
   const catalogSearchRef = useRef({ text: '', type: 'all' })
   const catalogFiltersRef = useRef({})
   // Page-aligned (multiples of CATALOG_PAGE_SIZE) offsets that are fully
@@ -200,59 +202,6 @@ export function useGames() {
     return () => { if (typeof unsubscribe === 'function') unsubscribe() }
   }, [fetchGames])
 
-  // Fetches a single page-aligned offset and writes it into catalogGames
-  // at its absolute index position. No-ops if that offset is already
-  // loaded or already being fetched. `token` ties the result back to the
-  // reset "generation" it was requested under (see fetchCatalogGames) —
-  // if a reset happens while this is in flight, the stale result is
-  // dropped instead of corrupting the new catalogGames array.
-  const fetchCatalogPage = useCallback((offset, token) => {
-    if (
-      catalogLoadedOffsetsRef.current.has(offset) ||
-      catalogPendingOffsetsRef.current.has(offset)
-    ) {
-      return
-    }
-    // A reset replaces the set. Only release the offset in this request's set.
-    const pending = catalogPendingOffsetsRef.current
-    pending.add(offset)
-    setCatalogLoadingMore(true)
-    window.electronAPI
-      .getCatalogGames({
-        offset,
-        limit: CATALOG_PAGE_SIZE,
-        includeTotal: false,
-        search: catalogSearchRef.current,
-        filters: catalogFiltersRef.current,
-      })
-      .then((result) => {
-        if (catalogLoadTokenRef.current !== token) return
-        const rawRows = Array.isArray(result) ? result : result?.games || []
-        const gamesArray = normalizeCatalogRows(rawRows)
-        catalogLoadedOffsetsRef.current.add(offset)
-        setCatalogGames((prev) => {
-          const minLength = Math.max(prev.length, offset + gamesArray.length, catalogTotalRef.current || 0)
-          const next = prev.length < minLength
-            ? prev.concat(new Array(minLength - prev.length).fill(null))
-            : prev.slice()
-          gamesArray.forEach((game, i) => { next[offset + i] = game })
-          return next
-        })
-        console.log(`Fetched AtlasDB catalog page at offset ${offset} (${gamesArray.length} rows)`)
-      })
-      .catch((error) => {
-        if (catalogLoadTokenRef.current !== token) return
-        console.error(`Failed to fetch AtlasDB catalog page at offset ${offset}:`, error)
-        setCatalogLoadError(error?.message || String(error))
-      })
-      .finally(() => {
-        pending.delete(offset)
-        if (catalogLoadTokenRef.current === token) {
-          setCatalogLoadingMore(pending.size > 0)
-        }
-      })
-  }, [])
-
   // Resets the catalog (new search/filters, or any other "start over"
   // trigger) and loads page 0 WITH the total count, so the Grid can size
   // its scrollbar to the real catalog size before any other page loads.
@@ -295,6 +244,8 @@ export function useGames() {
         const gamesArray = normalizeCatalogRows(rawRows)
         const total = Array.isArray(result) ? gamesArray.length : Number(result?.total) || 0
         catalogTotalRef.current = total
+        recommendationGenerationRef.current = result?.recommendationGeneration || 0
+        setRecommendationGeneration(recommendationGenerationRef.current)
         catalogLoadedOffsetsRef.current.add(0)
         setCatalogTotal(total)
         setCatalogGames(() => {
@@ -315,6 +266,65 @@ export function useGames() {
         if (catalogLoadTokenRef.current === token) setCatalogLoading(false)
       })
   }, [])
+
+  // Fetches a single page-aligned offset and writes it into catalogGames
+  // at its absolute index position. No-ops if that offset is already
+  // loaded or already being fetched. `token` ties the result back to the
+  // reset "generation" it was requested under (see fetchCatalogGames) —
+  // if a reset happens while this is in flight, the stale result is
+  // dropped instead of corrupting the new catalogGames array.
+  const fetchCatalogPage = useCallback((offset, token) => {
+    if (
+      catalogLoadedOffsetsRef.current.has(offset) ||
+      catalogPendingOffsetsRef.current.has(offset)
+    ) {
+      return
+    }
+    // A reset replaces the set. Only release the offset in this request's set.
+    const pending = catalogPendingOffsetsRef.current
+    pending.add(offset)
+    setCatalogLoadingMore(true)
+    window.electronAPI
+      .getCatalogGames({
+        offset,
+        limit: CATALOG_PAGE_SIZE,
+        includeTotal: false,
+        search: catalogSearchRef.current,
+        filters: catalogFiltersRef.current,
+      })
+      .then((result) => {
+        if (catalogLoadTokenRef.current !== token) return
+        if (catalogFiltersRef.current.browseSort === 'recommended' &&
+            (result?.recommendationGeneration || 0) !== recommendationGenerationRef.current) {
+          // Do not combine absolute offsets from different ranking snapshots.
+          fetchCatalogGames({search:catalogSearchRef.current, filters:catalogFiltersRef.current})
+          return
+        }
+        const rawRows = Array.isArray(result) ? result : result?.games || []
+        const gamesArray = normalizeCatalogRows(rawRows)
+        catalogLoadedOffsetsRef.current.add(offset)
+        setCatalogGames((prev) => {
+          const minLength = Math.max(prev.length, offset + gamesArray.length, catalogTotalRef.current || 0)
+          const next = prev.length < minLength
+            ? prev.concat(new Array(minLength - prev.length).fill(null))
+            : prev.slice()
+          gamesArray.forEach((game, i) => { next[offset + i] = game })
+          return next
+        })
+        console.log(`Fetched AtlasDB catalog page at offset ${offset} (${gamesArray.length} rows)`)
+      })
+      .catch((error) => {
+        if (catalogLoadTokenRef.current !== token) return
+        console.error(`Failed to fetch AtlasDB catalog page at offset ${offset}:`, error)
+        setCatalogLoadError(error?.message || String(error))
+      })
+      .finally(() => {
+        pending.delete(offset)
+        if (catalogLoadTokenRef.current === token) {
+          setCatalogLoadingMore(pending.size > 0)
+        }
+      })
+  }, [fetchCatalogGames])
 
   // Called from the Grid's onSectionRendered — startIndex/stopIndex are
   // absolute item indices (row*columns based), exactly the range the Grid
@@ -483,6 +493,7 @@ export function useGames() {
     catalogLoading,
     catalogLoadingMore,
     catalogTotal,
+    recommendationGeneration,
     catalogLoadError,
     catalogIndexState,
     refreshCatalogIndexState,

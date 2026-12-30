@@ -24,6 +24,9 @@ with sqlite3.connect(db) as connection:
         (5, "QA Restricted", "QA Guest", "2.0"),
         (6, "QA Discovery Other", "QA Other", "2.0"),
     ])
+    connection.execute("UPDATE atlas_data SET engine = 'QA Special Engine' WHERE atlas_id = 4")
+    connection.execute("INSERT INTO f95_changelog_cache (f95_id,changelog,version,fetched_at) VALUES (?,?,?,?)",
+                       ("900001", "QA cached offline changelog", "2.0", 1700000000000))
     # Synthetic affinities: a favorited adventure title should rank its unseen
     # counterpart over an ordinary arcade acquisition, independent of Browse order.
     connection.execute("UPDATE atlas_data SET tags='adventure' WHERE atlas_id IN (1,5,6)")
@@ -50,8 +53,10 @@ with sqlite3.connect(db) as connection:
     connection.executemany("INSERT INTO versions (record_id,version,game_path,exec_path) VALUES (?,?,?,?)", [
         (101,"1.0",str(game_path),str(fake_exe)),
         (102,"2.0",str(game_path),str(fake_exe)),
+        (102,"1.5",str(game_path),str(fake_exe)),
         (103,"1.0",str(root / "missing"),""),
     ])
+    connection.execute("UPDATE games SET selected_version_id = (SELECT rowid FROM versions WHERE record_id = 102 AND version = '2.0') WHERE record_id = 102")
     connection.executemany("INSERT INTO f95_zone_data (f95_id,atlas_id) VALUES (?,?)", [(900001,4),(900002,6)])
     connection.executemany("INSERT INTO lewdcorner_data (lc_id,atlas_id,tier) VALUES (?,?,?)", [(900003,4,"Free"),(900004,5,"VIP")])
     connection.execute("INSERT INTO catalog_index_meta (key,value) VALUES ('stale','1') ON CONFLICT(key) DO UPDATE SET value='1'")

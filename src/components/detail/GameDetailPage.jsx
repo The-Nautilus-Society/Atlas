@@ -26,7 +26,7 @@ import VersionCard from './page/VersionCard.jsx'
 import RefreshMediaModal from '../ui/RefreshMediaModal.jsx'
 import {
   LAUNCH_STATE, filterOutBanner, formatPlaytime,
-  sortVersionsDesc, getInstalledVersions, getDefaultVersion, isVideoUrl, formatReleaseDate,
+  sortVersionsDesc, getRunnableVersions, getDefaultVersion, isVideoUrl, formatReleaseDate,
   isSteamGame, getMappedSteamAppId, getMappedGogId, resolveDeveloper, formatLanguages, getCategoryIcon, splitCsv,
   seasonLogoOverride, dedupePreviewsForDisplay,
 } from './page/gameDetailUtils.js'
@@ -34,6 +34,7 @@ import { buildGroupedGameLinks, gogStoreUrl } from './gameLinks.js'
 import { buildThreadUrl } from '../downloads/threadUrl.js'
 import { parseExternalIds } from './externalLinks.js'
 import InstallSourceModal from './page/InstallSourceModal.jsx'
+import PlayVersionModal from './page/PlayVersionModal.jsx'
 import { resolveInstallSources } from './page/installSources.js'
 import ExternalLinksSection from './ExternalLinksSection.jsx'
 import ExternalLinksEditor from './ExternalLinksEditor.jsx'
@@ -190,6 +191,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // starts out hiding a source it is merely uninformed about.
   const [metadataSourceOrder, setMetadataSourceOrder] = useState(null)
   const [installSourceModalOpen, setInstallSourceModalOpen] = useState(false)
+  const [playPickerRecordId, setPlayPickerRecordId] = useState(null)
+  const playPickerOpen = playPickerRecordId !== null && playPickerRecordId === game?.record_id
   const [linuxLaunchRecordId, setLinuxLaunchRecordId] = useState(null)
   const linuxLaunchOpen = linuxLaunchRecordId !== null && linuxLaunchRecordId === game?.record_id
   // Why a folder could not be opened. shell.openPath RESOLVES with an error
@@ -577,7 +580,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // Escape closes the page, but only when nothing else owns the key: the
   // lightbox closes itself and open modals keep focus.
   useEffect(() => {
-    const modalOpen = ratingModalOpen || refreshModalOpen || installSourceModalOpen || externalLinksModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
+    const modalOpen = ratingModalOpen || refreshModalOpen || installSourceModalOpen || playPickerOpen || externalLinksModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
     const onKey = (event) => {
       if (navigation && !navigation.discovery && !navigation.busy) {
         const direction = detailKeyDirection(event, { blocked: navigationBlocked || modalOpen || lightboxIndex !== null || editingLayout || wishlistBusy || blacklistBusy })
@@ -598,7 +601,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [lightboxIndex, ratingModalOpen, refreshModalOpen, installSourceModalOpen, externalLinksModalOpen, linuxLaunchOpen, folderError, dialog, onBack, navigation, navigationBlocked, editingLayout, wishlistBusy, blacklistBusy])
+  }, [lightboxIndex, ratingModalOpen, refreshModalOpen, installSourceModalOpen, playPickerOpen, externalLinksModalOpen, linuxLaunchOpen, folderError, dialog, onBack, navigation, navigationBlocked, editingLayout, wishlistBusy, blacklistBusy])
 
   // Authoritative launch state, driven by the main process: RUNNING is held for
   // the lifetime of the game process (tracked launches) and released on exit.
@@ -646,8 +649,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   }, [game?.record_id])
 
   // ── Derived state ─────────────────────────────────────────────────────────
-  const installedVersions = getInstalledVersions(game.versions || [])
-  const actionVersion = selectedVersion || getDefaultVersion(installedVersions)
+  const runnableVersions = getRunnableVersions(game)
+  const actionVersion = selectedVersion || getDefaultVersion(game.versions || [])
   const canManageLocalTitle = game.isMetadataOnly !== true && game.isCatalogEntry !== true
   // See src/utils/tagEditing.js for why Browse rows are read-only.
   const tagsEditable = canEditTagsFor(game)
@@ -676,14 +679,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // never hides an installed title, so the button is not offered for one.
   const canBlacklist = canManageWishlist && game.hasInstalledVersion !== true
   const gogId = getMappedGogId(game)
-  const canLaunch = Boolean(
-    actionVersion &&
-    actionVersion.isInstalled !== false &&
-    (actionVersion.exec_path ||
-      isSteamInstallPath(actionVersion.game_path) ||
-      (actionVersion.source === 'steam' && actionVersion.game_path) ||
-      (actionVersion.source === 'gog' && actionVersion.game_path && (actionVersion.source_app_id || gogId))),
-  )
+  const canLaunch = runnableVersions.length > 0
   const canInstallFromDetail = !canLaunch && (canManageWishlist || canManageLocalTitle || game.hasInstalledVersion === false)
   const importPanelMode = canManageWishlist ? 'catalog' : 'local'
   const latestVersion = game.latestVersion || game.latest_version || ''
@@ -812,12 +808,18 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   }, [canPollSteam, activeSteamAppId, canLaunch, game?.record_id, actionVersion?.version, onRefresh])
 
   // ── Handlers ──────────────────────────────────────────────────────────────
-  const launchSelectedGame = async () => {
-    if (!canLaunch || launchState !== LAUNCH_STATE.IDLE) return
+  const launchSelectedGame = async (version) => {
+    if (!version || launchState !== LAUNCH_STATE.IDLE) return
+    setPlayPickerRecordId(null)
+    if (version.version_id !== selectedVersion?.version_id) {
+      selectVersion(version).catch((err) => console.warn('Failed to save selected version:', err))
+    }
     closedDuringLaunchRef.current = false
     setLaunchState(LAUNCH_STATE.LAUNCHING)
     try {
-      const result = await window.electronAPI.launchGame({ recordId: game.record_id, version: actionVersion.version })
+      const result = await window.electronAPI.launchGame({
+        recordId: game.record_id, versionId: version.version_id, version: version.version,
+      })
       if (result?.success === false) throw new Error(result.error || 'Could not launch the game.')
       if (result?.warning) showAlert('Launch notice', result.warning)
       // If the process already exited (crash, instant-close launcher stub), the
@@ -831,6 +833,14 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       setLaunchState(LAUNCH_STATE.IDLE)
       isRunningRef.current = false
     }
+  }
+
+  // Avoid an extra click for one runnable build. A multi-version title needs
+  // an explicit choice, even if one build is currently selected for metadata.
+  const openPlay = () => {
+    if (launchState !== LAUNCH_STATE.IDLE || !canLaunch) return
+    if (runnableVersions.length === 1) launchSelectedGame(runnableVersions[0])
+    else setPlayPickerRecordId(game.record_id)
   }
 
   // Takes the version it was clicked on, not the selected one. versionId is
@@ -1351,7 +1361,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
 
       <ActionBar
         navigation={navigation}
-        navigationBlocked={navigationBlocked || wishlistBusy || blacklistBusy || discoveryDownloadBusy || editingLayout}
+        navigationBlocked={navigationBlocked || wishlistBusy || blacklistBusy || discoveryDownloadBusy || editingLayout || playPickerOpen}
         discoveryActions={navigation?.discovery ? { wishlist: toggleWishlist, blacklist: blacklistGame, download: openDiscoveryDownload,
           canWishlist: canManageWishlist && !isWishlisted, canBlacklist, canDownload: !!(game.f95_id || game.f95Id || game.lc_id || game.lcId || game.lewdCornerId) } : null}
         game={game}
@@ -1375,7 +1385,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         launchState={launchState}
         isRefreshingMedia={isRefreshingMedia}
         canManageLocalTitle={canManageLocalTitle}
-        onLaunch={launchSelectedGame}
+        onLaunch={openPlay}
         onOpenLinuxLaunchOptions={window.electronAPI?.isLinux?.() && canManageLocalTitle && actionVersion?.exec_path && actionVersion?.source !== 'steam'
           ? () => setLinuxLaunchRecordId(game.record_id) : null}
         onOpenProperties={() => openProperties()}
@@ -1746,9 +1756,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                   <div className="space-y-2">
                     {versionOptions.map((version) => (
                       <VersionCard
-                        key={`${version.version}-${version.game_path}`}
+                        key={version.version_id ?? `${version.version}-${version.game_path}`}
                         version={version}
-                        isSelected={selectedVersion?.version === version.version && selectedVersion?.game_path === version.game_path}
+                        isSelected={selectedVersion?.version_id != null
+                          ? selectedVersion.version_id === version.version_id
+                          : selectedVersion?.version === version.version && selectedVersion?.game_path === version.game_path}
                         canManageLocalTitle={canManageLocalTitle}
                         onSelect={() => selectVersion(version)}
                         onSetPlaystate={(next) => handleSetVersionPlaystate(version.version_id, next)}
@@ -1931,6 +1943,14 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         busy={isRefreshingMedia}
         onConfirm={doRefreshMedia}
         onClose={() => { if (!isRefreshingMedia) setRefreshModalOpen(false) }}
+      />
+
+      <PlayVersionModal
+        open={playPickerOpen}
+        versions={runnableVersions}
+        selectedVersionId={actionVersion?.version_id}
+        onSelect={launchSelectedGame}
+        onClose={() => setPlayPickerRecordId(null)}
       />
 
       <ExternalLinksEditor

@@ -7,6 +7,7 @@ const assert=require('node:assert/strict')
 const dbIndex=require('../electron/db/index')
 const {getCatalogGames}=require('../electron/db/versions')
 const {rebuildCatalogIndex}=require('../electron/db/catalogIndex')
+const {requestRecommendationCache}=require('../electron/db/catalogRecommendationCache')
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'atlas-recommendations-benchmark-'))
 const query=(sql,params=[])=>new Promise((resolve,reject)=>
   dbIndex.db.all(sql,params,(error,rows)=>error?reject(error):resolve(rows||[])))
@@ -46,11 +47,23 @@ const measure=async(name,fn)=>{
   const next=await measure('Recommended warm profile + Skip',()=>browse({recommendedOrder:true,discoveryExcludedKeys:[recommended.games[0].catalogKey]}))
   assert.equal(ordinary.total,recommended.total)
   assert.notEqual(next.games[0].catalogKey,recommended.games[0].catalogKey)
+  const window=await measure('Recommended cold profile + queued keys',()=>browse({recommendedOrder:true,refreshAffinity:true,discoveryQueue:true}))
+  assert.deepEqual(window.candidateKeys,recommended.games.map(game=>game.catalogKey))
+  assert.equal(window.games.length,1)
+  const queuedNext=await measure('Recommended queued Skip (exact live key)',()=>browse({hydrateKeys:[window.candidateKeys[1]],includeTotal:false}))
+  assert.equal(queuedNext.games[0].catalogKey,next.games[0].catalogKey)
+  const cache=await requestRecommendationCache(dbIndex.db)
+  await measure('Background score generation (remaining)',async()=>{await cache.refreshing;return {games:[]}})
+  const gallery=await measure('Cached Recommended gallery page',()=>browse({filters:{installState:'discovery',browseSort:'recommended'}}))
+  const warmQueue=await measure('Cached Recommended queue window',()=>browse({recommendedOrder:true,discoveryQueue:true}))
+  assert.deepEqual(warmQueue.candidateKeys,gallery.games.map(game=>game.catalogKey))
+  const cacheRows=(await query('SELECT COUNT(*) AS rows FROM catalog_recommendation_scores'))[0].rows
+  const cacheBytes=(await query("SELECT COALESCE(SUM(pgsize),0) AS bytes FROM dbstat WHERE name='catalog_recommendation_scores'").catch(()=>[{bytes:null}]))[0].bytes
   const same=await measure('Detail Same creator',()=>getCatalogGames(dir,false,{relatedTo:{recordId:13},relatedMode:'creator'}))
   const similar=await measure('Detail Similar titles',()=>getCatalogGames(dir,false,{relatedTo:{recordId:13},relatedMode:'similar'}))
   assert(same.games.length&&same.games.length<=12&&similar.games.length&&similar.games.length<=12)
   assert(same.games.every(a=>!similar.games.some(b=>b.catalogKey===a.catalogKey)))
-  const result={catalogTitles:75071,localTitles:5000,versions:9500,wishlist:250,indexBuildMs:indexed,samples,peakRssMiB:Math.round(process.resourceUsage().maxRSS/1024)}
+  const result={catalogTitles:75071,localTitles:5000,versions:9500,wishlist:250,indexBuildMs:indexed,cacheRows,cacheBytes,samples,peakRssMiB:Math.round(process.resourceUsage().maxRSS/1024)}
   console.log('BENCHMARK',JSON.stringify(result))
  }finally{
   if(dbIndex.db)await new Promise(resolve=>dbIndex.db.close(resolve))

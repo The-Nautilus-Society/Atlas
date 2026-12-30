@@ -46,9 +46,14 @@ describe("buzzheavier already-resolved CDN link", () => {
   });
 
   it("probe still resolves a genuine share link", async () => {
-    // No network hit: this only asserts the /d/ short-circuit does not swallow
-    // real share links. probe() returns fatal (no fetch stub) but NOT passthrough.
-    const result = await buzzheavier.probe("https://bzzhr.to/uld7h6izau9t");
-    expect(result.passthrough).not.toBe(true);
+    // Mock the gate response so this regression has no live network dependency.
+    const originalFetch = globalThis.fetch;
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 302, headers: { location: "https://ts.bzzhr.to/d/uld7h6izau9t" } }));
+    globalThis.fetch = fetch;
+    try {
+      const result = await buzzheavier.probe("https://bzzhr.to/uld7h6izau9t");
+      expect(fetch).toHaveBeenCalledWith("https://bzzhr.to/uld7h6izau9t/download", expect.any(Object));
+      expect(result.passthrough).not.toBe(true);
+    } finally { globalThis.fetch = originalFetch; }
   });
 });

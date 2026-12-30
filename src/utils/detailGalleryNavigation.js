@@ -40,23 +40,55 @@ export function detailKeyDirection(event, { blocked = false } = {}) {
   return event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
 }
 
-// A queue never uses a changing absolute offset: a successful wishlist or
-// blacklist immediately shrinks the live result set. Keep only reviewed keys,
-// ask the original Discovery query for the first remaining row, and let the
-// existing live eligibility/filter/ordering pipeline do the work.
+// Rank a small window of catalog keys at a time. The active card is hydrated
+// from live data; queued keys are not cached metadata, and no action uses a
+// changing absolute offset when a wishlist/blacklist shrinks the result set.
 export function createDiscoverySession(query, recommendedOrder = false) {
-  return { recommendedOrder, kind: 'discovery', query, seen: new Set(), game: null, index: 0, total: 0 }
+  return { recommendedOrder, kind: 'discovery', query, seen: new Set(), unavailable: new Set(),
+    queue: [], ranked: false, game: null, index: 0, total: 0 }
 }
 
 export async function loadDiscoveryStep(session, fetchPage) {
-  const result = await fetchPage({ ...session.query, offset: 0, limit: 50, includeTotal: true,
-    options: { discoveryExcludedKeys: [...session.seen],
-      recommendedOrder: session.recommendedOrder, refreshAffinity: session.seen.size === 0 } })
-  const rows = Array.isArray(result) ? result : result?.games || []
-  const row = rows.find(game => game?.catalogKey && !session.seen.has(game.catalogKey))
-  const game = row ? { ...normalizeGameForRenderer(row), isCatalogEntry: true, isMetadataOnly: true } : null
-  return { ...session, busy: false, advancePending: false, game, index: session.seen.size,
-    total: session.seen.size + (Number(result?.total) || rows.length) }
+  let queue = session.queue.filter(key => !session.seen.has(key))
+  const unavailable = new Set(session.unavailable)
+  let ranked = session.ranked
+  let total = session.total
+  const complete = row => ({ ...session, queue, unavailable, ranked, busy: false, advancePending: false,
+    game: row ? { ...normalizeGameForRenderer(row), isCatalogEntry: true, isMetadataOnly: true } : null,
+    index: session.seen.size, total })
+  const rowsOf = result => Array.isArray(result) ? result : result?.games || []
+
+  while (true) {
+    if (!queue.length) {
+      const result = await fetchPage({ ...session.query, offset: 0, limit: 50, includeTotal: true,
+        options: { discoveryQueue: true, discoveryExcludedKeys: [...session.seen, ...unavailable],
+          recommendedOrder: session.recommendedOrder, refreshAffinity: !ranked } })
+      ranked = true
+      const rows = rowsOf(result)
+      // A cold catalog index still uses the original Browse-order fallback.
+      const candidates = Array.isArray(result?.candidateKeys) ? result.candidateKeys : rows.map(game => game?.catalogKey)
+      queue = [...new Set(candidates)].filter(key => key && !session.seen.has(key) && !unavailable.has(key))
+      total = session.seen.size + (Number(result?.total) || queue.length)
+      if (!queue.length) return complete(null)
+      // The index path already hydrated the first candidate against live data
+      // in this request. Never re-use the other cards from a fallback page.
+      const first = rows.find(game => game?.catalogKey === queue[0])
+      if (first) {
+        queue.shift()
+        return complete(first)
+      }
+    }
+
+    // A title may have been acquired, wishlisted, blacklisted, removed or
+    // filtered out while a previous card was open. Recheck only this key.
+    const key = queue.shift()
+    const result = await fetchPage({ ...session.query, offset: 0, limit: 50, includeTotal: false,
+      options: { hydrateKeys: [key] } })
+    const row = rowsOf(result).find(game => game?.catalogKey === key)
+    if (row) return complete(row)
+    unavailable.add(key)
+    total = Math.max(session.seen.size, total - 1)
+  }
 }
 
 // Re-evaluate the actual current title with all of the original filters,
