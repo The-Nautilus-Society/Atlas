@@ -509,6 +509,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Returns its own unsubscriber rather than relying on removeAllListeners, so
   // a Settings window closing cannot tear down a listener the main library
   // window still holds for the same channel.
+  onRecommendationCacheReady: (callback) => {
+    const handler = (event, payload) => callback(payload);
+    ipcRenderer.on("recommendation-cache-ready", handler);
+    return () => ipcRenderer.removeListener("recommendation-cache-ready", handler);
+  },
   onCatalogIndexProgress: (callback) => {
     const handler = (event, payload) => callback(payload);
     ipcRenderer.on("catalog-index-progress", handler);

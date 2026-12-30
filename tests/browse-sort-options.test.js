@@ -28,8 +28,9 @@ test('the Browse sidebar no longer offers the removed releaseDate sort', () => {
   expect(arraySource).not.toContain('releaseDateDesc')
 })
 
-test('CATALOG_SORT_OPTIONS still has six entries', () => {
-  expect(arraySource.match(/\{ key: '/g)).toHaveLength(6)
+test('CATALOG_SORT_OPTIONS adds Recommended for you as the seventh sort', () => {
+  expect(arraySource.match(/\{ key: '/g)).toHaveLength(7)
+  expect(arraySource).toContain("label: 'Recommended for you'")
 })
 
 // The tooltip used to repeat the current direction and a click hint. Both

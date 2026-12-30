@@ -16,6 +16,9 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 - Cache F95 changelogs locally and refresh them with a cancellable, rate-limited background task (#596), inspired by adzzse.
 - Choose the exact runnable installed version from the Play picker and context menu (#595, Stage 1), inspired by adzzse.
 - Add read-only Client Check diagnostics, conservative generated-cache estimates and cancellation (#591, Stage 1), inspired by adzzse.
+- Optional Recommended for you sort in Browse and Discovery uses a shared, compact daily score cache, local tag/creator affinities, stronger favorites and personal ratings, gentle blacklist feedback, bounded community quality and newest-release bonuses, plus faster queued navigation (#586, #603).
+
+- Detail pages show other titles from the same creator or similar tags in a faster, movable detail-grid panel with banner sizing, horizontal/wrapping views, optional split rows and Back to the parent title (#588).
 
 - Move ordinary detail-gallery position into a compact counter beside Back, keeping Left/Right keyboard navigation and leaving Discovery Queue actions intact (#587).
 

@@ -284,6 +284,7 @@ const extractSteamAppIds = (rawExternalIds) => {
 // ── schema ───────────────────────────────────────────────────────────────────
 
 const CATALOG_INDEX_DDL = [
+  require('./catalogRecommendationCache').RECOMMENDATION_CACHE_DDL,
   `CREATE TABLE IF NOT EXISTS catalog_index (
      catalog_key      TEXT PRIMARY KEY,
      record_id        TEXT NOT NULL,
@@ -1136,7 +1137,7 @@ module.exports = {
 // projected into the index because they change on user action rather than on
 // catalog sync; they join in from games / game_personal_ratings /
 // wishlist_entries on local_record_id, which is indexed.
-const buildIndexWhere = (search = {}, filters = {}, scope = null) => {
+const buildIndexWhere = (search = {}, filters = {}, scope = null, strictBlacklist = false) => {
   const parts = []
 
   // ── LewdCorner free-tier gate ─────────────────────────────────────────────
@@ -1366,10 +1367,13 @@ const buildIndexWhere = (search = {}, filters = {}, scope = null) => {
   // which filters or saved filter is active. Mirrored in versions.js from the
   // same builder.
   // Blacklist exemption is about acquisition, not whether a path exists.
-  parts.push(buildBlacklistExclusionSql('ci', scope
+  // Related suggestions and Discovery should never suggest explicitly hidden
+  // titles/creators, even if the title was later added to the local library.
+  const hideAllBlacklisted = strictBlacklist || filters.installState === 'discovery'
+  parts.push(buildBlacklistExclusionSql('ci', hideAllBlacklisted ? '0' : scope
     ? 'ci.catalog_key IN (SELECT value FROM json_each(?))'
     : 'ci.is_installed = 1'))
-  if (scope) params.push(JSON.stringify([...scope.recordsByKey.keys()]))
+  if (scope && !hideAllBlacklisted) params.push(JSON.stringify([...scope.recordsByKey.keys()]))
 
   // Generated from ratingCategories.js. This was a second hand-written copy of
   // the same average, and it drifted from the one in versions.js: both still
@@ -1451,7 +1455,7 @@ const buildIndexWhere = (search = {}, filters = {}, scope = null) => {
 const buildIndexOrderBy = (filters = {}) => {
   const aliases = {
     name: 'titleAsc', nameAsc: 'titleAsc', nameDesc: 'titleDesc',
-    newest: 'threadUpdatedDesc', oldest: 'threadUpdatedAsc',
+    newest: 'threadUpdatedDesc', oldest: 'threadUpdatedAsc', recommended: 'threadUpdatedDesc',
     releaseDateDesc: 'newReleaseDesc',
     releaseDateAsc: 'newReleaseAsc',
   }
@@ -1489,7 +1493,7 @@ const CATALOG_INDEX_JOINS = `
 
 const queryCatalogIndex = async ({
   search = {}, filters = {}, offset = 0, limit = 250,
-  includeTotal = false, countOnly = false, scope = undefined,
+  includeTotal = false, countOnly = false, scope = undefined, ranking = null,
 } = {}) => {
   if (scope === undefined) {
     if (needsCatalogScope(filters)) {
@@ -1501,7 +1505,7 @@ const queryCatalogIndex = async ({
       scope = await readCatalogLibraryScope(getDb(), { validate: false, indexedAliases: true })
     }
   }
-  const { where, params } = buildIndexWhere(search, filters, scope)
+  const { where, params } = buildIndexWhere(search, filters, scope, ['creator', 'similar'].includes(ranking?.mode))
   let total = null
   if (includeTotal || countOnly) {
     const row = await dbGet(
@@ -1509,10 +1513,12 @@ const queryCatalogIndex = async ({
     total = Number(row?.total || 0)
   }
   if (countOnly) return { keys: [], total }
+  const rank = require('./catalogRecommendations').rankingSql(ranking)
+  const order = buildIndexOrderBy(filters).replace('ORDER BY ', 'ORDER BY ' + rank.order)
   const rows = await dbAll(
-    `SELECT ci.catalog_key FROM catalog_index ci ${CATALOG_INDEX_JOINS} ${where}
-     ${buildIndexOrderBy(filters)} LIMIT ? OFFSET ?`,
-    [...params, limit, offset])
+    `${rank.withSql} SELECT ci.catalog_key FROM catalog_index ci ${CATALOG_INDEX_JOINS} ${rank.joins}
+     ${where} ${rank.condition} ${order} LIMIT ? OFFSET ?`,
+    [...rank.params, ...params, ...rank.whereParams, limit, offset])
   return { keys: rows.map((r) => r.catalog_key), total }
 }
 

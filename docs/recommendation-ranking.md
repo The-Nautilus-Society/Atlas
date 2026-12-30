@@ -1,0 +1,11 @@
+# Local recommendation ranking
+
+Recommended for you is an optional Browse sort and Discovery Queue order. It does not replace selected filters, source access, explicit blacklists, or installed/wishlist eligibility. Related-title similarity stays based on the current title's tags; creator rows remain exact creator matches.
+
+- Local installed/wishlist affinity favors repeated creators and normalized tags. Personal favorites and high ratings receive stronger positive evidence; low ratings reduce it. Explicitly blacklisted titles contribute a gentle negative vote of 0.15 divided among their tags, with logarithmically damped per-tag negative weight capped at 0.5 before rarity scaling. A tag dislike does not become a hard exclusion.
+- Source quality adds up to 0.30 using the existing normalized 0–5 rating and likes as a bounded confidence proxy (35–100%); likes add up to 0.15 with saturation at the 100-like midpoint. Use the projected best metadata rather than counting the same mapped release multiple times. Missing ratings/likes are neutral.
+- Recent release/publication adds up to 0.20, decaying linearly over 180 days. An ordinary update is not treated as a new release, and missing/future release dates receive no boost. These three secondary bonuses total at most 0.65; personal affinity remains the main signal.
+- A local derived SQLite table stores only a catalog key, numeric score and generation. Refresh on next use after daily expiry, or after coalesced explicit preference/catalog changes; score changes are checked at a short lease, with a minimum two-minute interval between preference-triggered rebuilds. The background worker stages 500-row writes and atomically publishes complete generations; the prior generation stays available for in-flight pages. New pages always apply live hard eligibility.
+- Discovery keeps a bounded 50-key lookahead and rechecks the live next title, so a newly blacklisted, wished-for or installed title cannot be incorrectly presented. No catalog metadata is duplicated and no recommendations or preferences leave the device.
+
+Advanced numerical weight controls and explicit tag ratings are tracked separately in #601. The defaults are intentionally usable without configuration.
