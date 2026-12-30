@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import stableLog from '../../../CHANGELOG.md?raw'
 import nightlyLog from '../../../NIGHTLY.CHANGELOG.md?raw'
+import AboutContent from './AboutModal.jsx'
 import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 import {
   changelogChannel, fetchAppReleaseCards, fetchReleaseChangelog,
@@ -77,7 +78,8 @@ function BundledCard({ title, entries }) {
   )
 }
 
-export default function AppChangelog({ view, installed, onClose, onCheck }) {
+export default function AppChangelog({ view, installed, onClose, onCheck, onReplayTour, onShowReleaseNotes }) {
+  const [tab, setTab] = useState('changelog')
   const [channel, setChannel] = useState('all')
   const [fromInstalled, setFromInstalled] = useState(false)
   const [history, setHistory] = useState(null)
@@ -140,7 +142,21 @@ export default function AppChangelog({ view, installed, onClose, onCheck }) {
             <button type="button" autoFocus className="rounded px-2 py-1 text-xl leading-none text-muted hover:bg-tertiary hover:text-text"
               aria-label="Close changelog" onClick={onClose}>×</button>
           </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="mt-2 flex gap-1" role="tablist" aria-label="Atlas information">
+            {['changelog','about'].map(name=><button type="button" role="tab" key={name} id={`atlas-${name}-tab`}
+              aria-controls={`atlas-${name}-panel`} aria-selected={tab===name}
+              tabIndex={tab===name ? 0 : -1}
+              className={'rounded px-3 py-1.5 text-sm capitalize '+(tab===name?'bg-accent text-white':'bg-tertiary hover:bg-primary')}
+              onClick={()=>setTab(name)}
+              onKeyDown={event=>{
+                if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
+                event.preventDefault()
+                const next=event.key==='Home'?'changelog':event.key==='End'?'about':name==='changelog'?'about':'changelog'
+                setTab(next)
+                document.getElementById(`atlas-${next}-tab`)?.focus()
+              }}>{name}</button>)}
+          </div>
+          {tab==='changelog' && <><div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <p className="text-muted">{installedLabel && <><strong className="text-text">Installed: {installedLabel}</strong>{target && ' · '}</>}
               {target && 'Update: v' + versionText(target)}</p>
             {!target && usableHistory && (
@@ -158,9 +174,12 @@ export default function AppChangelog({ view, installed, onClose, onCheck }) {
                   onClick={() => setChannel(name)}>{name}</button>
               ))}
             </div>
-          )}
+          )}</>}
         </header>
-        <div className="min-h-0 space-y-2 overflow-y-auto px-4 py-3 text-sm">
+        {tab==='about' ? <div role="tabpanel" id="atlas-about-panel" aria-labelledby="atlas-about-tab" className="min-h-0 overflow-y-auto">
+          <AboutContent version={installed} onClose={onClose} onReplayTour={onReplayTour} onShowReleaseNotes={onShowReleaseNotes}/>
+        </div> : <>
+        <div role="tabpanel" id="atlas-changelog-panel" aria-labelledby="atlas-changelog-tab" className="min-h-0 space-y-2 overflow-y-auto px-4 py-3 text-sm">
           {loading && <p role="status" className="text-muted">Loading release notes…</p>}
           {!loading && !usableHistory && !target && <p role="status" className="text-muted">Couldn’t load release history. Showing bundled notes.</p>}
           {result?.error && <p role="status" className="text-muted">Couldn’t load notes for this update. You can still open its release page.</p>}
@@ -172,7 +191,7 @@ export default function AppChangelog({ view, installed, onClose, onCheck }) {
         <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-border px-4 py-3 text-sm">
           {target ? <ReleaseLink version={target}>Open release page</ReleaseLink>
             : <button type="button" className="rounded bg-tertiary px-3 py-1" onClick={onCheck}>Check for updates</button>}
-        </footer>
+        </footer></>}
       </section>
     </div>
   )

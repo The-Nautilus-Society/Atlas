@@ -4,7 +4,6 @@ import { buildGameContextMenu } from './components/library/gameContextMenu.js'
 import { AutoSizer, Grid } from 'react-virtualized'
 import Sidebar from './components/ui/Sidebar.jsx'
 import TopNav from './components/ui/TopNav.jsx'
-import AboutModal from './components/ui/AboutModal.jsx'
 import WelcomeTour from './components/ui/WelcomeTour.jsx'
 import WelcomePage, { WELCOME_SEEN_KEY } from './components/ui/WelcomePage.jsx'
 import ReleaseNotesModal from './components/ui/ReleaseNotesModal.jsx'
@@ -222,8 +221,7 @@ const App = () => {
   const [nsfwPromptOpen, setNsfwPromptOpen] = useState(false)
   // About modal + first-run interactive welcome tour. The tour is shown
   // once (persisted in localStorage under WELCOME_TOUR_SEEN_KEY) and can be
-  // re-launched from the About modal.
-  const [aboutOpen, setAboutOpen] = useState(false)
+  // re-launched from the Changelog About tab.
   // Passive audit banner: shows when the remote has removed catalog entries
   // that local games were mapped to (count > 0). Dismissable for the session.
   const [invalidMappingCount, setInvalidMappingCount] = useState(0)
@@ -1882,10 +1880,6 @@ const App = () => {
 
   // ── Actions ────────────────────────────────────────────────────────────────
 
-  // Opens the About modal (app description, community/help links,
-  // issue-reporting info, and a way to replay the welcome tour).
-  const openAbout = () => setAboutOpen(true)
-
   // Passively check for remote-removed mappings on mount so we can surface a
   // banner prompting the user to run a full audit in Settings → Database.
   useEffect(() => {
@@ -1962,21 +1956,21 @@ const App = () => {
       .catch((err) => console.error('Failed to persist release notes preference:', err))
   }, [])
 
-  // Reopen the running version's notes from the About modal. Does NOT clear the
+  // Reopen the running version's notes from the Changelog About tab. Does NOT clear the
   // seen marker: this is a deliberate re-read, not an unread notice, so it must
   // not cause the modal to reappear at the next launch.
   const handleShowReleaseNotes = useCallback(() => {
     const notes = getReleaseNotes(version)
     if (!notes) return
-    setAboutOpen(false)
+    setChangelogView(null)
     setReleaseNotes(notes)
     setReleaseNotesOpen(true)
   }, [version])
 
-  // Replay the welcome tour from the About modal.
+  // Replay the welcome tour from the Changelog About tab.
   const replayWelcomeTour = () => {
     firstRunTourRef.current = false
-    setAboutOpen(false)
+    setChangelogView(null)
     setShowWelcomeTour(true)
   }
 
@@ -2750,7 +2744,6 @@ const App = () => {
                     onBrowseCatalog={browseCatalog}
                     onOpenWishlist={openFavorites}
                     onToggleSearchSidebar={toggleSearchSidebar}
-                    onOpenAbout={openAbout}
                     onOpenCollections={openCollections}
                     showGameList={showGameList}
                     libraryMode={libraryMode}
@@ -2784,7 +2777,6 @@ const App = () => {
                     onBrowseCatalog={browseCatalog}
                     onOpenWishlist={openFavorites}
                     onToggleSearchSidebar={toggleSearchSidebar}
-                    onOpenAbout={openAbout}
                     onOpenCollections={openCollections}
                     showGameList={showGameList}
                     libraryMode={libraryMode}
@@ -2824,30 +2816,9 @@ const App = () => {
               <i className="fas fa-times text-text fa-sm"></i>
             </button>
           </div>
-          {/* Sidebar-mode version readout — topnav mode's version text now
-              lives inline next to the right TopNav group above instead, so
-              it isn't duplicated here. The About button is pinned here too
-              so that in BOTH layouts About lives in the header's top-right
-              corner (topnav mode renders it inside the right TopNav group
-              above); this keeps it in a single, predictable place whether
-              the nav is a top bar or the left rail. data-tour="About" is
-              kept so the welcome tour can still spotlight it. */}
+          {/* Sidebar-mode version readout; the version opens Changelog and About. */}
           {!isTopNav && (
             <div className="absolute mt-10 top-0 right-2 flex items-center h-[10px] -webkit-app-region-no-drag">
-              <button
-                type="button"
-                onClick={openAbout}
-                title="About"
-                aria-label="About"
-                data-tour="About"
-                className="group btn-shadow btn-glow w-7 h-7 mr-2 flex items-center justify-center rounded-buttonTheme text-text hover:bg-tertiary transition-colors"
-              >
-                <svg className="w-[18px] h-[18px] nav-icon-fx" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 2C6.477 2 2 6.477 2 12C2 17.523 6.477 22 12 22C17.523 22 22 17.523 22 12C22 6.477 17.523 2 12 2Z M 12 4C16.418 4 20 7.582 20 12C20 16.418 16.418 20 12 20C7.582 20 4 16.418 4 12C4 7.582 7.582 4 12 4Z" />
-                  <path d="M12 6.5C11.310 6.5 10.75 7.060 10.75 7.75C10.75 8.440 11.310 9 12 9C12.690 9 13.25 8.440 13.25 7.75C13.25 7.060 12.690 6.5 12 6.5Z" />
-                  <path d="M11 10.75C11 10.336 11.336 10 11.75 10L12.25 10C12.664 10 13 10.336 13 10.75L13 16.25C13 16.664 12.664 17 12.25 17L11.75 17C11.336 17 11 16.664 11 16.25L11 10.75Z" />
-                </svg>
-              </button>
               <NotificationCenter />
               {updateControls}
             </div>
@@ -2865,7 +2836,6 @@ const App = () => {
             onBrowseCatalog={browseCatalog}
             onOpenWishlist={openFavorites}
             onToggleSearchSidebar={toggleSearchSidebar}
-            onOpenAbout={openAbout}
             onOpenCollections={openCollections}
             onOpenDownloads={openDownloads}
             collectionsActive={collectionsActive}
@@ -3076,7 +3046,7 @@ const App = () => {
                 validate: () => validateDiscovery(detailGallery.game, detailGallery.query),
                 onExit: handleDetailBack,
               } : detailGallery ? { index: detailGallery.index, total: detailGallery.total, busy: detailGallery.busy, onMove: moveDetail } : null}
-              navigationBlocked={Boolean(updateModalGame) || updateAllOpen || refreshLibraryModalOpen || libraryUpdateModalOpen || aboutOpen || releaseNotesOpen}
+              navigationBlocked={Boolean(updateModalGame) || updateAllOpen || refreshLibraryModalOpen || libraryUpdateModalOpen || Boolean(changelogView) || releaseNotesOpen}
               onOpenUpdate={openUpdateModal}
               onOpenRelated={browseAvailable && detailGallery?.kind !== 'discovery' ? game => selectGame(game, false, false, true) : null}
               onBack={handleDetailBack}
@@ -3562,14 +3532,6 @@ const App = () => {
         version={version}
       />
 
-      <AboutModal
-        open={aboutOpen}
-        onClose={() => setAboutOpen(false)}
-        version={version}
-        onReplayTour={replayWelcomeTour}
-        onShowReleaseNotes={getReleaseNotes(version) ? handleShowReleaseNotes : undefined}
-      />
-
       <WelcomeTour
         open={showWelcomeTour}
         onClose={handleWelcomeTourClose}
@@ -3580,6 +3542,8 @@ const App = () => {
           view={changelogView}
           installed={version}
           onClose={() => setChangelogView(null)}
+          onReplayTour={replayWelcomeTour}
+          onShowReleaseNotes={getReleaseNotes(version) ? handleShowReleaseNotes : undefined}
           onCheck={() => { setChangelogView(null); checkAppUpdate() }}
         />
       )}
@@ -3637,7 +3601,7 @@ const App = () => {
         ref={installFlowRef}
         blocked={
           Boolean(updateModalGame) || refreshLibraryModalOpen || libraryUpdateModalOpen ||
-          updateAllOpen || aboutOpen || showWelcomeTour || showWelcome || nsfwPromptOpen ||
+          updateAllOpen || Boolean(changelogView) || showWelcomeTour || showWelcome || nsfwPromptOpen ||
           releaseNotesOpen ||
           Boolean(collectionModal) || Boolean(pendingCollectionDelete) || Boolean(bulkTagTarget)
         }

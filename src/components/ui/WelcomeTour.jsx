@@ -56,9 +56,9 @@ const DEFAULT_STEPS = [
     body: 'Customize themes, library paths, metadata sources, launchers, and everything else about how Atlas behaves.',
   },
   {
-    target: 'About',
+    target: 'Changelog',
     title: 'About & Help',
-    body: 'Find community links, help docs, and this tour again whenever you need it. That\u2019s the tour \u2014 enjoy Atlas!',
+    body: 'Click the version number to view release history. The About tab has community links, help docs, and this tour. That\u2019s the tour \u2014 enjoy Atlas!',
   },
 ]
 

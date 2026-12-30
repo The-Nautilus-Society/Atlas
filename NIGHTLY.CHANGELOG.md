@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Move About and its community links, license notices, and tour into an About tab in the client changelog; click the version number to open it. Remove the separate header information button (#606).
+
 - Add a New to me toggle on Similar Titles that excludes installed and wishlisted games before ranking, making room for genuinely new suggestions (#588).
 
 - Make preview and related-banner thumbnail widths responsive maximums, separate Same Creator and Similar Titles into independently movable panels with their own matching size presets and vertical scrolling, and move pencil controls below panel content (#606, #588).
