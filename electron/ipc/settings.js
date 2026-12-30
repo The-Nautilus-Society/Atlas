@@ -236,6 +236,8 @@ module.exports = function registerSettingsHandlers(ctx) {
       const current = ctx.appConfig || {}
       const nextSettings = { ...current }
       for (const section of Object.keys(incoming)) {
+        // Dedicated blacklist IPC edits live state atomically; stale Settings snapshots cannot overwrite it.
+        if (section === 'BrowseBlacklist') continue
         const value = incoming[section]
         nextSettings[section] =
           value && typeof value === 'object' && !Array.isArray(value)

@@ -21,6 +21,24 @@ export const sortVersionsDesc = (versions = []) =>
 export const getInstalledVersions = (versions = []) =>
   versions.filter((v) => v.isInstalled !== false)
 
+// A recorded folder alone is not a runnable local build. Keep Steam/GOG
+// provider handoffs, including legacy Steam paths, distinct from executables.
+export function getRunnableVersions(game = {}) {
+  return sortVersionsDesc(game.versions || []).filter((v) => {
+    if (v.isInstalled === false) return false
+    if (v.exec_path) return true
+    const providerId = v.source_app_id ?? v.sourceAppId
+    const steamPath = /(?:^|[\\/])steamapps[\\/]common(?:[\\/]|$)/i.test(String(v.game_path || ''))
+    if (v.source === 'steam' || (!v.source && steamPath)) {
+      return Boolean(v.game_path && (providerId || getMappedSteamAppId(game)))
+    }
+    if (v.source === 'gog' || (!v.source && /^GOG(?: \(\d+\))?$/i.test(v.version))) {
+      return Boolean(v.game_path && (providerId || getMappedGogId(game)))
+    }
+    return false
+  })
+}
+
 export const getDefaultVersion = (versions = []) => {
   const installed = sortVersionsDesc(getInstalledVersions(versions))
   if (installed[0]) return installed[0]

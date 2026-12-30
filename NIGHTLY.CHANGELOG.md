@@ -8,6 +8,13 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Add a persistent, privacy-conscious notification history and unread Windows taskbar indicator (#593). Inspired by [adzzse/Atlas](https://github.com/adzzse/Atlas).
+- Add configurable global Browse exclusions without changing the synced catalog (#594), inspired by adzzse.
+- Allow opting collections out of the main Library gallery while keeping their titles available in the collection itself (#590, Stage 1), inspired by adzzse.
+- Cache F95 changelogs locally and refresh them with a cancellable, rate-limited background task (#596), inspired by adzzse.
+- Choose the exact runnable installed version from the Play picker and context menu (#595, Stage 1), inspired by adzzse.
+- Add read-only Client Check diagnostics, conservative generated-cache estimates and cancellation (#591, Stage 1), inspired by adzzse.
+
 - Move ordinary detail-gallery position into a compact counter beside Back, keeping Left/Right keyboard navigation and leaving Discovery Queue actions intact (#587).
 
 - Fix Navigate Back so a mapped middle mouse click, side button or keyboard shortcut closes the preview viewer before a second action leaves the title (#583).

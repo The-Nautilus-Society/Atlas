@@ -1,6 +1,7 @@
 import { buildCollectionMenuItems } from '../collections/collectionMenu.js'
-import { sortVersionsDesc } from '../detail/page/gameDetailUtils.js'
+import { getRunnableVersions, sortVersionsDesc } from '../detail/page/gameDetailUtils.js'
 import { linkableGameLinks } from '../detail/gameLinks.js'
+import { splitTagSources } from '../../utils/tagTokens.js'
 import { buildWishlistPayload } from '../../utils/wishlistPayload.js'
 
 // Item tree for a game's context menu.
@@ -52,11 +53,7 @@ export function buildGameContextMenu({ game, collections = [], collectionIdsByRe
   //   Folder  a path recorded, whether or not it is currently there. Missing ones
   //           are listed and disabled, because a row that silently vanishes tells
   //           the user nothing.
-  const launchableVersions = allVersions.filter(
-    (version) =>
-      version?.isInstalled !== false &&
-      (version?.exec_path || version?.source === 'steam' || version?.source === 'gog'),
-  )
+  const launchableVersions = getRunnableVersions(game)
   const folderVersions = allVersions.filter((version) => Boolean(version?.game_path))
 
   // An explicit selection still wins; otherwise the default is now the newest
@@ -202,6 +199,22 @@ export function buildGameContextMenu({ game, collections = [], collectionIdsByRe
       label: 'Hide creator from Browse',
       icon: 'fa-ban',
       data: { action: 'blacklistGame', kind: 'creator', creator },
+    })
+  }
+
+  if (game.isCatalogEntry === true && !isLocal) {
+    // Show the actual catalog metadata instead of inventing new filter values.
+    const rules = [
+      ...['engine', 'category', 'status'].flatMap(kind => typeof game[kind] === 'string' && game[kind].trim() ? [{ kind, value: game[kind] }] : []),
+      ...splitTagSources(game.f95_tags, game.tags, game.lewdcornerTags, game.lewdcornerPrefixes).map(value => ({ kind: 'tag', value })),
+    ]
+    if (rules.length) items.push({
+      label: 'Globally hide from Browse',
+      icon: 'fa-ban',
+      submenu: rules.map(rule => ({
+        label: `${rule.kind}: ${rule.value}`,
+        data: { action: 'addBrowseBlacklistRule', rule },
+      })),
     })
   }
 

@@ -771,11 +771,20 @@ const applyLocalSortAggregates = (game, allVersions = [], installedVersions = []
   };
 };
 
-const getVersionForRecord = (recordId, version) => {
+// The exact rowid is scoped to the title and uses the same trusted launch/path
+// checks as the legacy label lookup. A missing ID must never select a sibling.
+const getVersionForRecord = (recordId, version, versionId) => {
   return new Promise((resolve, reject) => {
     const params = [recordId];
     let versionClause = "";
-    if (version) {
+    if (versionId != null) {
+      if (!Number.isSafeInteger(Number(versionId)) || Number(versionId) <= 0) {
+        reject(new Error("Invalid version ID"));
+        return;
+      }
+      versionClause = " AND v.rowid = ?";
+      params.push(Number(versionId));
+    } else if (version) {
       versionClause = " AND v.version = ?";
       params.push(version);
     }

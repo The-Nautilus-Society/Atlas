@@ -18,6 +18,12 @@ import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 
 const ACTIONS = [
   {
+    id: 'changelogs',
+    icon: 'fa-list',
+    title: 'Refresh F95 changelogs',
+    body: 'Refresh the saved changelogs for F95-linked library titles in the background. Requires sign-in; can be stopped.',
+  },
+  {
     id: 'metadata',
     icon: 'fa-rotate',
     title: 'Refresh library metadata',
