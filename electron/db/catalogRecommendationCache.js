@@ -11,7 +11,7 @@ const CHECK_INTERVAL = 30_000
 const MIN_REFRESH_INTERVAL = 2 * 60_000
 const CHUNK = 500
 const META_KEY = 'recommendation_cache_v1'
-const RANKING_VERSION = 2
+const RANKING_VERSION = 3
 const states = new WeakMap()
 
 // Derived, local-only scores, never title metadata. Retain the immediately
@@ -69,6 +69,9 @@ const cleanup = async (db, generation, previous) => {
     await yieldTurn()
   }
 }
+
+const usableGeneration = state =>
+  state.metadata?.rankingVersion === RANKING_VERSION ? state.metadata.generation : 0
 
 const getState = db => {
   let state = states.get(db)
@@ -141,7 +144,7 @@ async function requestRecommendationCache(db, onReady) {
       .catch(err => console.warn('Recommendation cache refresh failed:', err.message))
       .finally(() => { state.job = null; state.profile = null })
   }
-  return {generation:state.metadata?.generation || 0, profile:state.profile, refreshing:state.job}
+  return {generation:usableGeneration(state), profile:state.profile, refreshing:state.job}
 }
 
 // The live-source fallback (e.g. while a catalog index rebuilds) may
@@ -149,7 +152,7 @@ async function requestRecommendationCache(db, onReady) {
 async function readRecommendationGeneration(db) {
   const state = getState(db)
   await state.loaded
-  return state.metadata?.generation || 0
+  return usableGeneration(state)
 }
 
 module.exports = {RECOMMENDATION_CACHE_DDL, requestRecommendationCache, readRecommendationGeneration}
