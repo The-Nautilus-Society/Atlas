@@ -24,7 +24,7 @@ export default function ActionBar({
   onLaunch, onOpenProperties, onToggleWishlist, onRefreshMedia, onOpenLinuxLaunchOptions = null,
   onOpenWebsite, onOpenSteam, onOpenGog, onUninstallSteam, onToggleFavorite, onToggleLocalImport,
   onRemoveTitle, onDeleteTitle, onBack, onToggleEditLayout, editingLayout = false,
-  onToggleInfo, showInfo = false, showBack = false,
+  onToggleInfo, showInfo = false, showBack = false, onOpenChangelog = null,
   // Opens the mirror picker. Falls back to the old behaviour when the
   // caller has not wired it, so the button is never dead.
   onOpenUpdate = null,
@@ -389,6 +389,12 @@ export default function ActionBar({
           >
             <i className="fas fa-table-cells-large" style={{ fontSize: 13 }}></i>
           </button>
+          {onOpenChangelog && (
+            <button type="button" onClick={onOpenChangelog} title="Title changelog" aria-label="Title changelog"
+              style={iconBtn(false)} className="hover:bg-secondary hover:border-border">
+              <i className="fas fa-list-alt" style={{ fontSize: 14 }} aria-hidden="true"></i>
+            </button>
+          )}
           <button
             onClick={onToggleInfo}
             title="About & Description"

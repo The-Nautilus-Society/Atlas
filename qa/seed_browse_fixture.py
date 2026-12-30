@@ -27,6 +27,8 @@ with sqlite3.connect(db) as connection:
     connection.execute("UPDATE atlas_data SET engine = 'QA Special Engine' WHERE atlas_id = 4")
     connection.execute("INSERT INTO f95_changelog_cache (f95_id,changelog,version,fetched_at) VALUES (?,?,?,?)",
                        ("900001", "QA cached offline changelog", "2.0", 1700000000000))
+    connection.execute("INSERT INTO f95_changelog_cache (f95_id,changelog,version,fetched_at) VALUES (?,?,?,?)",
+                       ("900005", "v2.0\nNew menu\n\nv1.0\nFixed saves\n\nv0.5\nFirst release", "2.0", 1700000000000))
     # Synthetic affinities: a favorited adventure title should rank its unseen
     # counterpart over an ordinary arcade acquisition, independent of Browse order.
     connection.execute("UPDATE atlas_data SET tags='adventure' WHERE atlas_id IN (1,5,6)")
@@ -60,6 +62,7 @@ with sqlite3.connect(db) as connection:
     # An unrelated perfect-rated title with many likes must still lose to a
     # coherent favorite match. Neither forum rating has verified vote counts.
     connection.executemany("INSERT INTO f95_zone_data (f95_id,atlas_id,rating,likes) VALUES (?,?,?,?)",
-                           [(900001,4,"5","100000"),(900002,6,"0.5","2")])
+                           [(900001,4,"5","100000"),(900002,6,"0.5","2"),(900005,1,"0","0")])
+    connection.execute("UPDATE games SET last_played_version = '0.5' WHERE record_id = 101")
     connection.executemany("INSERT INTO lewdcorner_data (lc_id,atlas_id,tier) VALUES (?,?,?)", [(900003,4,"Free"),(900004,5,"VIP")])
     connection.execute("INSERT INTO catalog_index_meta (key,value) VALUES ('stale','1') ON CONFLICT(key) DO UPDATE SET value='1'")
