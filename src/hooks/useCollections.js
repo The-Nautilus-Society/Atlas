@@ -74,6 +74,11 @@ export function useCollections({ enabled = true } = {}) {
     return map
   }, [state.memberships])
 
+  const hiddenCollectionIds = useMemo(
+    () => new Set(state.collections.filter((collection) => collection.hideFromLibrary === true).map((collection) => Number(collection.id))),
+    [state.collections],
+  )
+
   const getCollectionsForRecord = useCallback(
     (recordId) => collectionIdsByRecord.get(Number(recordId)) || [],
     [collectionIdsByRecord],
@@ -89,12 +94,21 @@ export function useCollections({ enabled = true } = {}) {
     artRecordIds: state.artRecordIds,
     collectionIdsByRecord,
     recordIdsByCollection,
+    hiddenCollectionIds,
     getCollectionsForRecord,
     isUncategorized,
     loading,
     error,
     refresh,
   }
+}
+
+// A title in any hidden collection is excluded only from the main Library.
+// Explicit collection views and Favorites independently use their normal filters.
+export function filterHiddenCollectionGames(games, collectionIdsByRecord, hiddenCollectionIds) {
+  if (!hiddenCollectionIds.size) return games
+  return games.filter((game) => !(collectionIdsByRecord.get(Number(game.record_id)) || [])
+    .some((id) => hiddenCollectionIds.has(id)))
 }
 
 /**

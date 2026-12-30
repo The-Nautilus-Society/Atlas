@@ -21,7 +21,7 @@ import GameTree from './components/library/GameTree.jsx'
 import CollectionsView from './components/collections/CollectionsView.jsx'
 import CollectionModal from './components/collections/CollectionModal.jsx'
 import BulkTagModal from './components/collections/BulkTagModal.jsx'
-import { useCollections } from './hooks/useCollections.js'
+import { useCollections, filterHiddenCollectionGames } from './hooks/useCollections.js'
 import { useEscapeKey } from './hooks/useEscapeKey.js'
 import { retainImage } from './utils/imageRetention.js'
 import { toMediaSrc } from './utils/mediaSrc.js'
@@ -34,8 +34,10 @@ import UpdateModal from './components/downloads/UpdateModal.jsx'
 import UpdateAllSession from './components/downloads/UpdateAllSession.jsx'
 import InstallFlowHost from './components/downloads/InstallFlowHost.jsx'
 import LibraryUpdateModal from './components/ui/LibraryUpdateModal.jsx'
+import useF95ChangelogRefresh from './hooks/useF95ChangelogRefresh.js'
 import DownloadsStatus from './components/downloads/DownloadsStatus.jsx'
 import { useToast } from './components/ui/toast/ToastContext.jsx'
+import NotificationCenter from './components/ui/toast/NotificationCenter.jsx'
 import { useGames } from './hooks/useGames.js'
 import {
   defaultFilters, filterGamesWithState, normalizeFilterState, useFilters,
@@ -341,7 +343,7 @@ const App = () => {
   const {
     games, catalogGames, wishlistGames, totalVersions, fetchGames, fetchCatalogGames,
     requestCatalogRange, catalogLoading, catalogLoadingMore,
-    catalogTotal, catalogLoadError, catalogIndexState,
+    catalogTotal, catalogLoadError, catalogIndexState, recommendationGeneration,
     gamesLoading, wishlistLoading, libraryStats, libraryStatsStale,
     fetchWishlistGames, replaceGameInState,
     removeGameFromState, refreshGame, includeUninstalledRef, lastSeenRef,
@@ -352,7 +354,7 @@ const App = () => {
   // hang membership off, so the collections button and grouping are hidden in
   // those modes and Browse keeps the list it already had.
   const {
-    collections, artRecordIds, collectionIdsByRecord, recordIdsByCollection,
+    collections, artRecordIds, collectionIdsByRecord, recordIdsByCollection, hiddenCollectionIds,
     loading: collectionsLoading, refresh: refreshCollections,
   } = useCollections({ enabled: true })
   // 'grid' is the normal library; 'collections' is the tile screen.
@@ -367,6 +369,15 @@ const App = () => {
     activeFilters, handleFilterChange,
     filteredGames: localFilteredGames, installedGameCount, uninstalledGameCount,
   } = useFilters(games, includeUninstalledRef, fetchGames, setSelectedGame, { collectionIdsByRecord })
+
+  const mainLibraryView = libraryMode === 'local' && libraryView === 'grid'
+    && activeSavedFilterId !== 'builtin-favorites' && !activeFilters.collectionIds.length
+  const visibleLocalGames = useMemo(() => {
+    if (collectionsLoading) return []
+    return mainLibraryView
+      ? filterHiddenCollectionGames(localFilteredGames, collectionIdsByRecord, hiddenCollectionIds)
+      : localFilteredGames
+  }, [collectionsLoading, mainLibraryView, localFilteredGames, collectionIdsByRecord, hiddenCollectionIds])
 
   const rememberGrid = libraryView === 'grid' && !activeSavedFilterId && !activeFilters.collectionIds.length
   const filtersForView = useViewFilterMemory(rememberGrid ? libraryMode : null, activeFilters)
@@ -616,7 +627,7 @@ const App = () => {
       ? catalogWithWishlist
       : libraryMode === 'wishlist'
         ? wishlistFilteredGames
-        : localFilteredGames
+        : visibleLocalGames
   // The library grid must not claim to be empty while data is still arriving, nor
   // when the database reports records that are not in state yet. get-games has to
   // resolve every record's version list before it returns, so on a large library
@@ -625,7 +636,7 @@ const App = () => {
   // well before get-games, so the real total is usually known on first render.
   const expectedLibraryCount = libraryStats?.games || 0
   const libraryIsLoading =
-    libraryMode === 'wishlist' ? wishlistLoading || gamesLoading : libraryMode === 'local' && gamesLoading
+    libraryMode === 'wishlist' ? wishlistLoading || gamesLoading : libraryMode === 'local' && (gamesLoading || collectionsLoading)
   // The fetch finished, returned nothing, and yet the database reports records.
   // Deliberately NOT folded into the spinner condition above: that would spin
   // forever on a failed fetch. This is a genuine anomaly, so it gets its own
@@ -678,8 +689,27 @@ const App = () => {
     (libraryView === 'collections' || (activeFilters?.collectionIds?.length || 0) > 0)
 
   const toast = useToast()
+  const { progress: changelogProgress, refresh: refreshF95Changelogs, stop: stopF95Changelogs } = useF95ChangelogRefresh(toast)
   const { appUpdateNotice, appUpdateActionBusy, checkAppUpdate, handleUpdateStatus, handleAppUpdateAction } = useAppUpdate(setDbUpdateStatus)
   const [changelogView, setChangelogView] = useState(null)
+  const updateHistoryId = useRef('app-update-status')
+  useEffect(() => {
+    const status = appUpdateNotice.status
+    const notices = {
+      available: ['info', 'Atlas update available', 'Open the update controls in the header.'],
+      downloading: ['info', 'Downloading Atlas update', 'Watch the update controls in the header.'],
+      downloaded: ['success', 'Atlas update ready', 'Open the update controls to install.'],
+      installing: ['info', 'Installing Atlas update', 'Atlas will restart when installation finishes.'],
+      manual_required: ['warning', 'Manual Atlas update required', 'Open the update controls for instructions.'],
+      package_not_ready: ['warning', 'Atlas update package not ready', 'Try checking again later.'],
+      error: ['error', 'Atlas update failed', 'Open the update controls to retry.'],
+    }
+    if (!notices[status]) return
+    const [variant, title, actionLabel] = notices[status]
+    const version = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-nightly\.\d{1,9})?$/.test(appUpdateNotice.version) ? appUpdateNotice.version : ''
+    if (version) updateHistoryId.current = `app-update-status-${version}`
+    toast.record({ id: updateHistoryId.current, variant, history: { title, message: version ? `Version ${version}` : '', actionLabel } })
+  }, [appUpdateNotice.status, appUpdateNotice.version, toast])
   const updateControls = (
     <AppUpdateControls
       version={version}
@@ -705,6 +735,7 @@ const App = () => {
         : ''
       toast.warning('Image downloads paused', {
         id: `rate-limit-${source}`,
+        history: { title: 'Image downloads paused', message: 'A source is rate-limiting requests; other sources continue.' },
         message: `${pretty} is rate-limiting image downloads, so they've been paused for this run. Other sources continue.${retryNote}`,
         duration: 0,
       })
@@ -755,6 +786,7 @@ const App = () => {
 
         toast.success('Library data repaired', {
           id: 'startup-metadata-repair',
+          history: { title: 'Library data repaired', message: `Fixed ${n(repairedFields)} fields across ${n(titleCount)} titles.` },
           message:
             `Fixed ${n(repairedFields)} ${plural(repairedFields, 'field', 'fields')} ${scope} ` +
             `that had been saved as custom values by mistake. ${details.join('; ')}.`,
@@ -955,7 +987,7 @@ const App = () => {
     if (!collection) return
     const result = await window.electronAPI.deleteCollection(collection.id)
     if (!result?.success) {
-      toast.error('Could not delete collection', { message: result?.error || 'Unknown error' })
+      toast.error('Could not delete collection', { history: true, message: result?.error || 'Unknown error' })
       return
     }
     // Titles in a deleted collection fall back to Uncategorized rather than
@@ -963,6 +995,7 @@ const App = () => {
     // deleting games.
     toast.success(`Deleted "${collection.name}"`, {
       message: 'Its titles are now uncategorized.',
+      history: { title: 'Collection deleted', message: 'Its titles are now uncategorized.' },
     })
     if (activeFilters.collectionIds?.includes(String(collection.id))) clearCollectionFilter()
     refreshCollections()
@@ -981,6 +1014,16 @@ const App = () => {
           collectionId: collection.id,
           name: collection.name,
           color: collection.color,
+        },
+      },
+      {
+        label: 'Hide Games from Main Library',
+        type: 'checkbox',
+        checked: collection.hideFromLibrary === true,
+        data: {
+          action: 'setCollectionHiddenFromLibrary',
+          collectionId: collection.id,
+          hideFromLibrary: collection.hideFromLibrary !== true,
         },
       },
       {
@@ -1042,6 +1085,11 @@ const App = () => {
         return { ...prev, isWishlisted: !prev.isWishlisted }
       })
     }
+    if (data.action === 'addBrowseBlacklistRule') {
+      window.electronAPI.editBrowseBlacklistRules({ type: 'add', rule: data.rule })
+        .catch(err => toast.error('Could not add Browse blacklist rule', { message: err.message }))
+      return
+    }
     if (data.action === 'blacklistGame') {
       // The success path needs nothing here: the main process broadcasts
       // blacklist-updated and handleBlacklistUpdated refetches Browse. Only a
@@ -1049,7 +1097,7 @@ const App = () => {
       // otherwise just stay put with no explanation.
       window.electronAPI.runContextAction?.(data).then((result) => {
         if (result?.success === false) {
-          toast.error(data.kind === 'creator' ? 'Could not hide this creator' : 'Could not blacklist this game', { message: result.error || 'Unknown error' })
+          toast.error(data.kind === 'creator' ? 'Could not hide this creator' : 'Could not blacklist this game', { history: true, message: result.error || 'Unknown error' })
         }
       })
       return
@@ -1057,11 +1105,11 @@ const App = () => {
     if (data.action === 'launch') {
       window.electronAPI.runContextAction?.(data).then((result) => {
         if (result?.success === false) {
-          toast.error('Could not launch this game', { message: result.error || 'Unknown error' })
+          toast.error('Could not launch this game', { history: true, message: result.error || 'Unknown error' })
         } else if (result?.warning) {
-          toast.warning('Launch notice', { message: result.warning })
+          toast.warning('Launch notice', { history: true, message: result.warning })
         }
-      }).catch((err) => toast.error('Could not launch this game', { message: err.message }))
+      }).catch((err) => toast.error('Could not launch this game', { history: true, message: err.message }))
       return
     }
     window.electronAPI.runContextAction?.(data)
@@ -1133,7 +1181,7 @@ const App = () => {
       if (!next) {
         setDetailGallery(session)
         if (session.index + direction >= 0 && session.index + direction < session.total) {
-          toast.info('Browse results changed', { message: 'Return to the gallery to reopen the current results.' })
+          toast.info('Browse results changed', { history: true, message: 'Return to the gallery to reopen the current results.' })
         }
         return
       }
@@ -1142,11 +1190,11 @@ const App = () => {
     } catch (error) {
       if (detailGalleryRef.current !== pending) return
       setDetailGallery(session)
-      toast.error('Could not open adjacent title', { message: error.message })
+      toast.error('Could not open adjacent title', { history: true, message: error.message })
     }
   }, [selectGame, setDetailGallery, toast])
 
-  // Fetch only the next eligible title from the existing Discovery pipeline.
+  // Advance through a bounded key window, rechecking the next candidate live.
   // Its result and any action completion are invalid once the session exits.
   const showDiscoveryStep = useCallback(async (session, starting = false) => {
     const pending = { ...session, busy: true, advancePending: !starting }
@@ -1161,7 +1209,7 @@ const App = () => {
       if (!next.game) {
         setDetailGallery(null)
         if (!starting) handleDetailBack()
-        toast.success('Discovery Queue complete', { message: `${session.seen.size} titles reviewed.` })
+        toast.success('Discovery Queue complete', { history: true, message: `${session.seen.size} titles reviewed.` })
         return
       }
       setDetailGallery(next)
@@ -1171,7 +1219,7 @@ const App = () => {
       // A successful decision must never be repeated merely because fetching
       // its successor failed. Leave a Retry Next control, not action buttons.
       setDetailGallery(starting ? null : { ...pending, busy: false })
-      toast.error('Could not load Discovery title', { message: error.message })
+      toast.error('Could not load Discovery title', { history: true, message: error.message })
     }
   }, [setDetailGallery, selectGame, handleDetailBack, toast])
 
@@ -1185,8 +1233,8 @@ const App = () => {
   // The seen Set is session-only; no database record is written for skipping.
   const advanceDiscovery = useCallback((game, sessionId) => {
     const session = detailGalleryRef.current
-    if (!session || session.kind !== 'discovery' || session.busy || session.query !== sessionId ||
-        detailGalleryKey(session.game) !== detailGalleryKey(game)) return false
+    if (!session || session.kind !== 'discovery' || session.busy || session.advancePending || session.query !== sessionId ||
+        detailGalleryKey(session.game) !== detailGalleryKey(game) || session.seen.has(session.game?.catalogKey)) return false
     const seen = new Set(session.seen)
     seen.add(session.game.catalogKey)
     showDiscoveryStep({ ...session, seen })
@@ -1201,7 +1249,7 @@ const App = () => {
     const valid = await discoveryCandidateEligible(session, args => window.electronAPI.getCatalogGames(args))
     if (detailGalleryRef.current !== session) return false
     if (!valid) {
-      toast.info('Discovery title no longer matches', { message: 'Moving to the next eligible title.' })
+      toast.info('Discovery title no longer matches', { history: true, message: 'Moving to the next eligible title.' })
       advanceDiscovery(game, sessionId)
     }
     return valid
@@ -1242,7 +1290,7 @@ const App = () => {
         setLibraryView('grid')
         selectGame(game)
       } catch (err) {
-        toast.error('Open in Atlas', { message: err.message })
+        toast.error('Open in Atlas', { history: true, message: err.message })
       }
     }
     const unsubscribe = window.electronAPI.onExtensionThreadAvailable(openThread)
@@ -1595,18 +1643,18 @@ const App = () => {
   const handleSortChange = (changes) => {
     const next = { ...activeFilters, ...changes }
     if (!rememberDefaultSort(viewDefaultMode, favoritesActive ? '' : activeSavedFilterId, next)) {
-      toast.error('Could not remember the default sort')
+      toast.error('Could not remember the default sort', { history: true })
     }
     handleFilterChange(changes)
   }
 
   const handleSaveViewDefault = (filters) => {
     if (!saveViewDefault(viewDefaultMode, filters)) {
-      toast.error('Could not save the default filter')
+      toast.error('Could not save the default filter', { history: true })
       return false
     }
     resetFilters()
-    toast.success(filters ? 'Default filter saved' : 'Default filter criteria cleared')
+    toast.success(filters ? 'Default filter saved' : 'Default filter criteria cleared', { history: true })
     return true
   }
 
@@ -1781,7 +1829,8 @@ const App = () => {
       return
     }
     if (choice === 'games') setUpdateAllOpen(true)
-  }, [checkAppUpdate])
+    if (choice === 'changelogs') refreshF95Changelogs()
+  }, [checkAppUpdate, refreshF95Changelogs])
 
   const confirmLibraryRefresh = useCallback(async (mode) => {
     if (refreshLibraryBusy) return
@@ -2294,6 +2343,12 @@ const App = () => {
       window.electronAPI.onWishlistUpdated?.(handleWishlistUpdated)
     const removeBlacklistUpdatedListener =
       window.electronAPI.onBlacklistUpdated?.(handleBlacklistUpdated)
+    const removeRecommendationCacheReadyListener = window.electronAPI.onRecommendationCacheReady?.(() => {
+      if (libraryModeRef.current === 'catalog' && browseAvailableRef.current &&
+          catalogQueryFiltersRef.current.browseSort === 'recommended') {
+        fetchCatalogGames({search:catalogSearchRef.current, filters:catalogQueryFiltersRef.current})
+      }
+    })
     const removeLastTrackedClearedListener =
       window.electronAPI.onLastTrackedCleared?.(handleLastTrackedCleared)
     window.electronAPI.onDbUpdateProgress(handleDbUpdateProgress)
@@ -2311,6 +2366,7 @@ const App = () => {
       const errors = Array.isArray(payload?.errors) ? payload.errors : []
       toast.error(`${count} import${count === 1 ? '' : 's'} failed`, {
         message: errors.join('\n') || 'Unknown import failure',
+        history: { title: `${Number(count)} import(s) failed`, message: 'See the import results for details.' },
         duration: 12000,
       })
     })
@@ -2386,6 +2442,7 @@ const App = () => {
       if (typeof removeRateTitleListener === 'function') removeRateTitleListener()
       if (typeof removeWishlistUpdatedListener === 'function') removeWishlistUpdatedListener()
       if (typeof removeBlacklistUpdatedListener === 'function') removeBlacklistUpdatedListener()
+      if (typeof removeRecommendationCacheReadyListener === 'function') removeRecommendationCacheReadyListener()
       if (typeof removeLastTrackedClearedListener === 'function') removeLastTrackedClearedListener()
       window.removeEventListener('resize', debounceResize)
       ;[
@@ -2735,6 +2792,7 @@ const App = () => {
                     onOpenDownloads={openDownloads}
                     downloadsActive={libraryView === 'downloads'}
                   />
+                  <NotificationCenter />
                   {updateControls}
                 </div>
               </>
@@ -2788,6 +2846,7 @@ const App = () => {
                   <path d="M11 10.75C11 10.336 11.336 10 11.75 10L12.25 10C12.664 10 13 10.336 13 10.75L13 16.25C13 16.664 12.664 17 12.25 17L11.75 17C11.336 17 11 16.664 11 16.25L11 10.75Z" />
                 </svg>
               </button>
+              <NotificationCenter />
               {updateControls}
             </div>
           )}
@@ -2910,10 +2969,14 @@ const App = () => {
           // below them is the only thing that scrolls.
           style={{ overflowX: 'hidden', overflowY: 'hidden' }}
         >
+          {!selectedGame && libraryMode === 'catalog' && libraryView === 'grid' &&
+            activeFilters.browseSort === 'recommended' && !catalogLoading && !recommendationGeneration && (
+            <div className="px-3 py-1 text-xs text-muted" role="status">Preparing recommendations. Showing recent titles until the score cache is ready.</div>
+          )}
           {!selectedGame && libraryMode === 'catalog' && libraryView === 'grid' && activeFilters.installState === 'discovery' && (
             <div className="flex items-center justify-center gap-2 flex-wrap mx-3 mt-2 px-3 py-2 border border-border rounded bg-secondary text-sm">
               <label className="flex items-center gap-2">Queue order
-                <select aria-label="Discovery queue order" value={discoveryOrder} onChange={event => setDiscoveryOrder(event.target.value)} className="bg-primary text-text border border-border rounded px-2 py-1" title="Recommendations use local library and wishlist features; Browse order is used if there is no preference data">
+                <select aria-label="Discovery queue order" value={discoveryOrder} onChange={event => setDiscoveryOrder(event.target.value)} className="bg-primary text-text border border-border rounded px-2 py-1" title="Recommendations use local library, wishlist, ratings, popularity and release dates">
                   <option value="browse">Browse sort</option>
                   <option value="recommended">Recommended for you</option>
                 </select>
@@ -3136,7 +3199,9 @@ const App = () => {
                     ? 'No wishlist entries yet.'
                     : hasActiveLibraryFilters
                       ? 'No games match these filters.'
-                      : 'No games available'}
+                      : mainLibraryView && localFilteredGames.length > 0
+                        ? 'No games visible here. Open Collections to see hidden titles.'
+                        : 'No games available'}
               </div>
             )
           ) : (
@@ -3378,6 +3443,14 @@ const App = () => {
         </div>
       )}
 
+      {changelogProgress && (
+        <div role="status" className={`absolute ${importProgress.text ? 'bottom-[112px]' : 'bottom-[60px]'} left-1/2 -translate-x-1/2 max-w-[90%] bg-primary flex items-center gap-3 p-2 z-[1500] border border-border text-xs`}>
+          <span>{changelogProgress.text}</span>
+          <progress max={changelogProgress.total || 1} value={changelogProgress.progress} />
+          <span>{changelogProgress.progress}/{changelogProgress.total}</span>
+          {changelogProgress.canCancel && <button type="button" onClick={stopF95Changelogs} className="px-2 py-1 bg-danger text-white rounded">Stop</button>}
+        </div>
+      )}
       {importProgress.text && (
         <div className="absolute bottom-[60px] left-1/2 transform -translate-x-1/2 w-[900px] bg-primary flex items-center justify-center p-2 z-[1500] border border-border opacity-95">
           <div className="flex items-center w-[880px] gap-2">

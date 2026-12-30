@@ -24,6 +24,7 @@
 
 const fs = require('fs')
 const path = require('path')
+const { fileURLToPath } = require('url')
 const dbModule = require('./index')
 const getDb = () => dbModule.db
 const { withWriteLock, withTransaction } = require('./writeLock')
@@ -47,6 +48,14 @@ const dbRun = (sql, params = []) =>
   })
 
 const yieldToLoop = () => new Promise((resolve) => setImmediate(resolve))
+
+// Cancellation is cooperative: never interrupt SQLite or a filesystem call
+// in progress, and never return a partially scanned report as complete.
+const auditCheckpoint = async (ctx) => {
+  ctx?.signal?.throwIfAborted()
+  await yieldToLoop()
+  ctx?.signal?.throwIfAborted()
+}
 
 // Child tables keyed on record_id. A row here whose record_id is not in `games`
 // is unreachable: record_id is an INTEGER PRIMARY KEY without AUTOINCREMENT, so
@@ -197,7 +206,7 @@ const auditBrowseIndex = async () => {
     'Verifies the Browse catalog index exists, matches this version of Atlas, and covers the whole catalog.')
   try {
     const { getCatalogIndexStatus } = require('./catalogIndex')
-    const status = await getCatalogIndexStatus()
+    const status = await getCatalogIndexStatus({ readOnly: true })
 
     if (!status.ready) {
       addFinding(result, 'Browse index needs rebuilding', 1,
@@ -252,9 +261,46 @@ const auditBrowseIndex = async () => {
   return result
 }
 
+// The index's is_installed bit historically means Library acquisition. Current
+// Browse uses live path checks for installed filters (#568); a saved path on
+// an unavailable volume is not a stale ownership flag. Compare only the
+// projected acquisition/mapping against the authoritative live mapping.
+const auditBrowseInstall = async (ctx) => {
+  const result = section('browseInstall', 'Browse install indicators',
+    'Compares cached Library associations with live Library mappings; no physical install state is changed.')
+  try {
+    if (!(await tableExists('catalog_index'))) return result
+    const { readCatalogLibraryScope } = require('./catalogLibraryScope')
+    const scope = await readCatalogLibraryScope(getDb(), { validate: false })
+    const rows = await dbAll('SELECT catalog_key, title, local_record_id, is_installed FROM catalog_index')
+    let count = 0
+    const samples = []
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]
+      const records = scope.recordsByKey.get(row.catalog_key)
+      const linked = Boolean(records?.size)
+      const validRecord = row.local_record_id == null ? !linked : records?.has(row.local_record_id)
+      if (!validRecord || row.is_installed !== Number(linked)) {
+        count++
+        if (samples.length < 10) samples.push(
+          `${row.title || row.catalog_key}: cached record ${row.local_record_id ?? 'none'}, flag ${row.is_installed}; live records ${[...(records || [])].join(', ') || 'none'}`)
+      }
+      if (i % 200 === 0) await auditCheckpoint(ctx)
+    }
+    addFinding(result, 'Browse tiles with stale Library associations or flags', count,
+      'Diagnostic only. Index flags represent acquisition, not proof that files exist. ' +
+      'Offline or intentionally uninstalled Library records are not automatically changed.', samples)
+    if (!count) result.findings.push({ label: 'Cached Library associations agree with the live mappings', count: 0 })
+  } catch (err) {
+    result.status = 'error'
+    result.error = err.message
+  }
+  return result
+}
+
 // ── 3. database integrity ────────────────────────────────────────────────────
 
-const auditDatabaseIntegrity = async () => {
+const auditDatabaseIntegrity = async (ctx) => {
   const result = section('database', 'Database integrity',
     'Looks for rows left behind by deleted games and for links pointing at catalog entries that no longer exist.')
   try {
@@ -273,10 +319,16 @@ const auditDatabaseIntegrity = async () => {
         `SELECT COUNT(*) AS c FROM ${table}
           WHERE record_id IS NOT NULL
             AND record_id NOT IN (SELECT record_id FROM games)`)
-      addFinding(result, `Orphaned rows in ${table}`, row?.c || 0,
-        'Left behind by a deleted game. Because record ids can be reused, these ' +
-        'can attach themselves to an unrelated game later.')
-      await yieldToLoop()
+      if (row?.c) {
+        const samples = await dbAll(`SELECT record_id, COUNT(*) AS c FROM ${table}
+          WHERE record_id IS NOT NULL AND record_id NOT IN (SELECT record_id FROM games)
+          GROUP BY record_id ORDER BY record_id LIMIT 10`)
+        addFinding(result, `Orphaned rows in ${table}`, row.c,
+          'Possible incomplete deletion: child rows have no corresponding Library record. ' +
+          'Report and review these IDs before choosing the existing orphan-row repair.',
+          samples.map((sample) => `Record ${sample.record_id} (${sample.c} row(s))`))
+      }
+      await auditCheckpoint(ctx)
     }
 
     const badAtlas = await dbGet(
@@ -326,39 +378,62 @@ const auditDatabaseIntegrity = async () => {
 
 // ── 4. library files ─────────────────────────────────────────────────────────
 
-const auditLibraryFiles = async () => {
+// A failed existsSync() cannot distinguish ENOENT from permissions, an
+// unavailable disk, or an invalid/foreign path. A missing item is only a
+// dangling *candidate* when its immediate parent can be read.
+const createPathProbe = (ctx) => {
+  const parents = new Map()
+  return async (file, kind = 'file') => {
+    ctx?.signal?.throwIfAborted()
+    if (!file || !path.isAbsolute(file) || file.includes('\0')) return 'unavailable'
+    try {
+      const stat = await fs.promises.stat(file)
+      return (kind === 'directory' ? stat.isDirectory() : stat.isFile()) ? 'present' : 'unavailable'
+    } catch (err) {
+      if (err.code !== 'ENOENT') return 'unavailable'
+      const parent = path.dirname(file)
+      if (parent === file) return 'unavailable'
+      if (!parents.has(parent)) parents.set(parent,
+        fs.promises.stat(parent).then((stat) => stat.isDirectory(), () => false))
+      return await parents.get(parent) ? 'missing' : 'unavailable'
+    }
+  }
+}
+
+const auditLibraryFiles = async (ctx) => {
   const result = section('files', 'Library files',
-    'Checks that installed versions still point at folders and launchers that exist on disk.')
+    'Checks saved version and launcher paths without treating unavailable drives as deleted files.')
   try {
     const rows = await dbAll(
       `SELECT v.rowid AS rowid, v.record_id, v.version, v.game_path, v.exec_path, g.title
          FROM versions v LEFT JOIN games g ON g.record_id = v.record_id
         WHERE v.game_path IS NOT NULL AND v.game_path != ''`)
-
+    const probe = createPathProbe(ctx)
     const missingPaths = []
     const missingExes = []
+    const unavailable = []
     let checked = 0
     for (const row of rows) {
-      if (!fs.existsSync(row.game_path)) {
-        missingPaths.push(`${row.title || `record ${row.record_id}`} - ${row.version || '(no version)'}`)
-      } else if (row.exec_path && !fs.existsSync(row.exec_path)) {
-        missingExes.push(`${row.title || `record ${row.record_id}`} - ${row.version || '(no version)'}`)
+      const label = `${row.title || `record ${row.record_id}`} - ${row.version || '(no version)'}`
+      const state = await probe(row.game_path, 'directory')
+      if (state === 'missing') missingPaths.push(label)
+      else if (state === 'unavailable') unavailable.push(label)
+      else if (row.exec_path) {
+        const launcher = await probe(row.exec_path)
+        if (launcher === 'missing') missingExes.push(label)
+        else if (launcher === 'unavailable') unavailable.push(label)
       }
-      checked += 1
-      // Yield periodically: existsSync is synchronous, and a large library would
-      // otherwise block the main process for the whole sweep.
-      if (checked % 200 === 0) await yieldToLoop()
+      if (++checked % 100 === 0) await auditCheckpoint(ctx)
     }
 
-    addFinding(result, 'Installed versions whose folder is missing', missingPaths.length,
-      'The folder recorded for these versions no longer exists — moved, renamed, ' +
-      'or on a drive that is not connected. Reported only: if a drive is simply ' +
-      'offline, clearing these would lose the paths.',
+    addFinding(result, 'Installed versions whose folder is missing at a reachable parent', missingPaths.length,
+      'The saved folder is absent at a currently reachable parent. Reported only; this is not proof of deletion.',
       missingPaths.slice(0, 10))
-
+    addFinding(result, 'Versions or launchers with unavailable or unverifiable paths', unavailable.length,
+      'An offline drive, missing parent, inaccessible or invalid path can look like this. No state is changed.',
+      unavailable.slice(0, 10))
     addFinding(result, 'Versions whose launcher is missing', missingExes.length,
-      'The folder exists but the recorded executable does not. Repair re-scans ' +
-      'the folder for a launcher.',
+      'The folder exists but the recorded executable does not. The existing repair re-scans for a launcher.',
       missingExes.slice(0, 10))
 
     if (result.count === 0) {
@@ -367,7 +442,9 @@ const auditLibraryFiles = async () => {
         count: 0, detail: null, samples: null,
       })
     }
-    if (missingExes.length > 0) {
+    // Preserve the existing launcher repair and do not expand it to
+    // unavailable paths identified by Stage 1.
+    if (missingExes.length > 0 && unavailable.length === 0) {
       result.repairable = true
       result.repairLabel = 'Re-scan for missing launchers'
       result.willChange = [
@@ -385,116 +462,94 @@ const auditLibraryFiles = async () => {
 
 // ── 5. images and media ──────────────────────────────────────────────────────
 
+const pathKey = (value) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
+const imagesRoot = (ctx) => ctx?.imagesDir || (ctx?.dataDir ? path.join(ctx.dataDir, 'images') : null)
+
+// Modern local paths are relative to the asset base (data/images/...). Older
+// databases also use paths relative to imagesDir, absolute paths and file URLs.
+// Resolve only these understood layouts; do not follow malformed URI schemes
+// or reinterpret a foreign drive path as a relative folder.
+const mediaReference = (raw, ctx) => {
+  if (typeof raw !== 'string' || !raw.trim()) return { kind: 'empty' }
+  const value = raw.trim()
+  if (/^(https?:|data:|blob:)/i.test(value)) return { kind: 'remote' }
+  let file = value
+  const root = imagesRoot(ctx)
+  try {
+    if (/^file:/i.test(file)) file = fileURLToPath(file)
+    else if (/^[a-z][a-z0-9+.-]*:/i.test(file) && !/^[a-z]:[\\/]/i.test(file)) return { kind: 'unknown', value }
+    if (file.includes('\0') || (path.win32.isAbsolute(file) && !path.isAbsolute(file))) return { kind: 'unknown', value }
+    if (path.isAbsolute(file)) return { kind: 'local', file: path.resolve(file) }
+    const normalized = file.replace(/\\/g, '/')
+    if (!root || normalized.split('/').some((part) => part === '..' || part === '.')) return { kind: 'unknown', value }
+    if (/^data\/images\//i.test(normalized)) {
+      const base = ctx?.getAssetBasePath?.() || path.dirname(path.dirname(root))
+      return { kind: 'local', file: path.resolve(base, normalized) }
+    }
+    if (normalized.startsWith('images/')) return { kind: 'local', file: path.resolve(path.dirname(root), normalized) }
+    return { kind: 'local', file: path.resolve(root, normalized) }
+  } catch {
+    return { kind: 'unknown', value }
+  }
+}
+
 const auditMedia = async (ctx) => {
   const result = section('media', 'Images and previews',
-    'Verifies that stored banner and preview references still resolve, and finds image files no longer referenced by any game.')
+    'Verifies local artwork references, distinguishing missing files from unavailable or unverifiable paths.')
   try {
-    const imagesDir = ctx?.imagesDir || (ctx?.dataDir ? path.join(ctx.dataDir, 'images') : null)
-
-    let missingBanners = 0
-    const missingBannerSamples = []
-    if (await tableExists('banners')) {
-      // Only locally-stored art can be verified; streamed art is a remote URL by
-      // design and its absence is not a fault.
-      const rows = await dbAll(
-        `SELECT b.record_id, b.path, g.title FROM banners b
-           LEFT JOIN games g ON g.record_id = b.record_id
-          WHERE b.path IS NOT NULL AND b.path != ''
-            AND b.path NOT LIKE 'http%'`)
-      let n = 0
-      for (const row of rows) {
-        const full = path.isAbsolute(row.path) || !imagesDir
-          ? row.path
-          : path.join(imagesDir, row.path)
-        if (!fs.existsSync(full)) {
-          missingBanners += 1
-          if (missingBannerSamples.length < 10) {
-            missingBannerSamples.push(row.title || `record ${row.record_id}`)
-          }
+    const root = imagesRoot(ctx)
+    const probe = createPathProbe(ctx)
+    let legacyRepairSafe = true
+    let clearable = 0
+    for (const [table, label] of [
+      ['banners', 'Banner'], ['previews', 'Preview'], ['media_assets', 'Media asset'], ['f95_wishlist_artwork', 'Wishlist artwork'],
+    ]) {
+      if (!(await tableExists(table))) continue
+      const rows = await dbAll(`SELECT path FROM ${table} WHERE path IS NOT NULL AND path != ''`)
+      let missing = 0
+      let unavailable = 0
+      const missingSamples = []
+      const unavailableSamples = []
+      // The existing repair can only clear references from these first three
+      // tables and uses its original path resolver. Never offer it if the
+      // evidence here would disagree or if a path is not safely verifiable.
+      const legacyTable = table !== 'f95_wishlist_artwork'
+      for (let i = 0; i < rows.length; i++) {
+        if (i % 200 === 0) await auditCheckpoint(ctx)
+        const raw = rows[i].path
+        const ref = mediaReference(raw, ctx)
+        if (ref.kind === 'remote' || ref.kind === 'empty') {
+          if (legacyTable && ref.kind === 'remote' && !/^http/i.test(raw)) legacyRepairSafe = false
+          continue
         }
-        if ((n += 1) % 200 === 0) await yieldToLoop()
-      }
-    }
-    addFinding(result, 'Banner references with no file on disk', missingBanners,
-      'The database points at a banner image that is not there. Repair clears the ' +
-      'dead reference so Atlas falls back to streaming or re-downloading.',
-      missingBannerSamples)
-
-    let missingAssets = 0
-    if (await tableExists('media_assets')) {
-      const rows = await dbAll(
-        `SELECT path FROM media_assets
-          WHERE path IS NOT NULL AND path != '' AND path NOT LIKE 'http%'`)
-      let n = 0
-      for (const row of rows) {
-        const full = path.isAbsolute(row.path) || !imagesDir
-          ? row.path
-          : path.join(imagesDir, row.path)
-        if (!fs.existsSync(full)) missingAssets += 1
-        if ((n += 1) % 200 === 0) await yieldToLoop()
-      }
-    }
-    addFinding(result, 'Preview references with no file on disk', missingAssets,
-      'Repair clears these dead references.')
-
-    if (await tableExists('media_assets')) {
-      const orphanRows = await dbGet(
-        `SELECT COUNT(*) AS c FROM media_assets
-          WHERE record_id IS NOT NULL
-            AND record_id NOT IN (SELECT record_id FROM games)`)
-      addFinding(result, 'Media rows for deleted games', orphanRows?.c || 0,
-        'Image records kept for games that no longer exist.')
-    }
-
-    // Unreferenced files on disk are reported with their total size but never
-    // deleted here — matching a file back to a record by filename alone is not
-    // reliable enough to justify removing a user's images.
-    if (imagesDir && fs.existsSync(imagesDir)) {
-      const referenced = new Set()
-      for (const table of ['banners', 'media_assets', 'previews']) {
-        if (!(await tableExists(table))) continue
-        const rows = await dbAll(
-          `SELECT path FROM ${table} WHERE path IS NOT NULL AND path != ''`)
-        for (const row of rows) referenced.add(path.basename(String(row.path)))
-      }
-      let orphanFiles = 0
-      let orphanBytes = 0
-      const walk = async (dir, depth = 0) => {
-        if (depth > 4) return
-        let entries = []
-        try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
-        for (const entry of entries) {
-          const full = path.join(dir, entry.name)
-          if (entry.isDirectory()) { await walk(full, depth + 1); continue }
-          if (!/\.(webp|jpg|jpeg|png|gif|mp4|webm)$/i.test(entry.name)) continue
-          if (referenced.has(entry.name)) continue
-          orphanFiles += 1
-          try { orphanBytes += fs.statSync(full).size } catch { /* vanished */ }
-          if (orphanFiles % 200 === 0) await yieldToLoop()
+        const state = ref.kind === 'local' ? await probe(ref.file) : 'unavailable'
+        if (state === 'missing') {
+          missing++
+          if (missingSamples.length < 10) missingSamples.push(raw)
+        } else if (state === 'unavailable') {
+          unavailable++
+          if (unavailableSamples.length < 10) unavailableSamples.push(raw)
+        }
+        if (legacyTable) {
+          const oldPath = path.isAbsolute(raw) || !root ? raw : path.join(root, raw)
+          if (state === 'unavailable' || !ref.file || pathKey(oldPath) !== pathKey(ref.file)) legacyRepairSafe = false
         }
       }
-      await walk(imagesDir)
-      if (orphanFiles > 0) {
-        const mb = (orphanBytes / 1024 / 1024).toFixed(1)
-        result.findings.push({
-          label: 'Image files not referenced by any game',
-          count: orphanFiles,
-          detail: `About ${mb} MB in ${path.basename(imagesDir)}. Reported only — ` +
-                  'Atlas will not delete image files automatically. Remove them yourself ' +
-                  'if you want the space back.',
-          samples: null,
-        })
-        result.status = 'issues'
-        result.count += orphanFiles
-      }
+      addFinding(result, `${label} references with no file at a reachable parent`, missing,
+        'A dangling-reference candidate, not proof that media was deleted.', missingSamples)
+      addFinding(result, `${label} references with unavailable or unverifiable paths`, unavailable,
+        'An inaccessible volume, missing parent or ambiguous path may be temporary. Left untouched.', unavailableSamples)
+      if (legacyTable) clearable += missing
     }
 
-    if (result.count === 0) {
-      result.findings.push({ label: 'All image references resolve', count: 0, detail: null, samples: null })
+    if (await tableExists('media_assets')) {
+      const orphan = await dbGet(`SELECT COUNT(*) AS c FROM media_assets
+        WHERE record_id IS NOT NULL AND record_id NOT IN (SELECT record_id FROM games)`)
+      addFinding(result, 'Media rows for deleted games', orphan?.c || 0,
+        'Image records whose Library parent is absent. These paths still protect files in the cache report.')
     }
-
-    const clearable = missingBanners + missingAssets
-    if (clearable > 0) {
+    if (!result.count) result.findings.push({ label: 'All inspected local image references resolve', count: 0 })
+    if (clearable && legacyRepairSafe) {
       result.repairable = true
       result.repairLabel = 'Clear dead image references'
       result.willChange = [
@@ -503,8 +558,162 @@ const auditMedia = async (ctx) => {
         'Affected games fall back to streaming or re-downloading their art.',
         'Unreferenced files on disk are left alone.',
       ]
+    } else if (clearable) {
+      result.findings.push({ label: 'Reported only in this check', count: 0,
+        detail: 'The existing repair cannot safely distinguish the observed path layouts or unavailable storage. No repair is offered.' })
     }
   } catch (err) {
+    result.status = 'error'
+    result.error = err.message
+  }
+  return result
+}
+
+// Explicit media-bearing schema fields, including independent Wishlist
+// artwork, ordering aliases, custom previews, catalog/provider URLs and
+// downloads. Every recorded path protects the file even if its owner row
+// itself appears orphaned; a reporting pass does not decide which row to keep.
+const CACHE_REFERENCE_FIELDS = {
+  banners: ['path', 'remote_url'],
+  previews: ['path', 'remote_url'],
+  media_assets: ['path', 'original_url'],
+  f95_wishlist_artwork: ['path', 'remote_url'],
+  media_source_cache: ['original_url'],
+  preview_sort: ['identifier'],
+  f95_artwork_order: ['groups_json'],
+  wishlist_entries: ['banner_url', 'preview_urls'],
+  blacklist_entries: ['banner_url'],
+  atlas_data: ['banner', 'banner_wide', 'cover', 'logo', 'wallpaper', 'previews'],
+  atlas_previews: ['preview_url'],
+  f95_zone_data: ['banner_url', 'screens'],
+  f95_zone_screens: ['screen_url'],
+  lewdcorner_data: ['banner_url', 'screens'],
+  steam_data: ['header', 'library_hero', 'library_capsule', 'logo'],
+  steam_screens: ['screen_url'],
+  steam_movies: ['movie_url', 'thumbnail'],
+  gog_data: ['header', 'library_hero', 'library_capsule', 'logo'],
+  gog_screens: ['screen_url'],
+  gog_movies: ['movie_url', 'thumbnail'],
+  downloads: ['file_path'],
+}
+
+// These three catalog fields carry comma-separated media URLs; artwork order
+// is JSON arrays of aliases. Keep the whole string too so a literal comma in
+// a local path cannot accidentally make an existing reference disappear.
+const referenceValues = (value, column) => {
+  if (!value) return []
+  if (column === 'groups_json') {
+    try {
+      const parsed = JSON.parse(value)
+      return Array.isArray(parsed) ? parsed.flat(Infinity).filter((v) => typeof v === 'string') : [value]
+    } catch { return [value] }
+  }
+  if (['preview_urls', 'previews', 'screens'].includes(column)) return [value, ...String(value).split(',')]
+  return [value]
+}
+
+const collectCacheReferences = async (ctx) => {
+  const keys = new Set()
+  const ambiguousNames = new Set()
+  const seen = new Set()
+  let uncertain = false
+  for (const [table, requested] of Object.entries(CACHE_REFERENCE_FIELDS)) {
+    if (!(await tableExists(table))) continue
+    const columns = new Set((await dbAll(`PRAGMA table_info(${table})`)).map((column) => column.name))
+    const fields = requested.filter((name) => columns.has(name))
+    if (!fields.length) continue
+    const rows = await dbAll(`SELECT ${fields.join(', ')} FROM ${table}`)
+    for (let i = 0; i < rows.length; i++) {
+      for (const field of fields) {
+        for (const value of referenceValues(rows[i][field], field)) {
+          const raw = typeof value === 'string' ? value.trim() : value
+          const ref = mediaReference(raw, ctx)
+          if (ref.kind === 'remote' || ref.kind === 'empty' || seen.has(raw)) continue
+          seen.add(raw)
+          if (ref.kind === 'local') {
+            keys.add(pathKey(ref.file))
+            // A symlinked/shared reference may have a different spelling from
+            // the actual cache candidate. Protect both lexical and real paths.
+            try { keys.add(pathKey(await fs.promises.realpath(ref.file))) } catch { /* unavailable spelling is still protected */ }
+          } else if (ref.kind === 'unknown') {
+            const base = path.win32.basename(String(ref.value).replace(/\//g, '\\'))
+            if (/\.(?:webp|avif|jpe?g|png|gif|mp4|webm|m4v)$/i.test(base)) ambiguousNames.add(base.toLowerCase())
+            else uncertain = true
+          }
+        }
+      }
+      if (i % 200 === 0) await auditCheckpoint(ctx)
+    }
+  }
+  return { keys, ambiguousNames, uncertain }
+}
+
+// Inspired by adzzse/Atlas commit 23e3f71 (GPLv3); Stage 1 is report-only.
+// Count only the narrow, recognisable derivative names written by
+// imageUtils.downloadImages. Custom uploads, generic image names, recovery/
+// staging files and unknown folder layouts cannot be inferred to be cache.
+const generatedCacheName = (name) =>
+  /^(?:banner_(?:f95|lewdcorner|steam|gog|atlas)(?:_mc|_sc|_animated)?|preview_(?:f95|lewdcorner|steam|gog|atlas)_\d{3,}(?:_pr|_animated)?|preview_f95_live_[a-f0-9]{64}_pr|(?:f95|lewdcorner|steam|gog|atlas)_(?:banner(?:_wide)?|header|hero|cover|logo|wallpaper|preview_\d+|screen_\d+))\.(?:webp|avif|jpe?g|png|gif|mp4|webm|m4v)$/i.test(name)
+
+const auditImageCache = async (ctx) => {
+  const result = section('imageCache', 'Image cache (report only)',
+    'Estimates potentially unreferenced generated media in retired Library artwork folders. No cleanup is performed.')
+  try {
+    const root = imagesRoot(ctx)
+    if (!root) return result
+    const realRoot = await fs.promises.realpath(root).catch(() => null)
+    // Do not enumerate a relocated/symlinked media root or follow child links.
+    if (!realRoot || pathKey(realRoot) !== pathKey(root) || !(await fs.promises.lstat(root)).isDirectory()) {
+      addFinding(result, 'Artwork cache location unavailable or ambiguous', 1, 'No cache size estimate was made.')
+      return result
+    }
+    const references = await collectCacheReferences(ctx)
+    if (references.uncertain) {
+      addFinding(result, 'Unverifiable artwork reference prevents a reliable reclaim estimate', 1,
+        'Unknown media path formats must be reviewed first; no files are counted for reclamation.')
+      return result
+    }
+    const ids = new Set((await dbAll('SELECT record_id FROM games')).map((row) => String(row.record_id)))
+    let count = 0
+    let bytes = 0
+    let held = 0
+    const samples = []
+    const folders = await fs.promises.readdir(realRoot, { withFileTypes: true })
+    for (const folder of folders) {
+      await auditCheckpoint(ctx)
+      // Wishlist IDs have their own wishlist_N directory; do not treat those
+      // or unknown, active, or staging directories as retired Library folders.
+      if (!folder.isDirectory() || !/^[1-9]\d*$/.test(folder.name) || ids.has(folder.name)) continue
+      const dir = path.join(realRoot, folder.name)
+      if (!(await fs.promises.lstat(dir).catch(() => null))?.isDirectory() ||
+          pathKey(await fs.promises.realpath(dir).catch(() => root)) !== pathKey(dir)) { held++; continue }
+      const entries = await fs.promises.readdir(dir, { withFileTypes: true })
+      for (const entry of entries) {
+        await auditCheckpoint(ctx)
+        const file = path.join(dir, entry.name)
+        if (!entry.isFile() || !generatedCacheName(entry.name) ||
+            references.keys.has(pathKey(file)) || references.ambiguousNames.has(entry.name.toLowerCase())) {
+          held++
+          continue
+        }
+        // lstat excludes symlinks and ignores a file that vanished since the
+        // enumeration. Multiple hard links may have no reclaimable disk space.
+        const stat = await fs.promises.lstat(file).catch(() => null)
+        if (!stat?.isFile() || stat.nlink !== 1) { held++; continue }
+        count++
+        bytes += stat.size
+        if (samples.length < 10) samples.push(`${folder.name}/${entry.name} (${stat.size.toLocaleString()} bytes)`)
+      }
+    }
+    result.candidateBytes = bytes
+    addFinding(result, 'Potentially unreferenced generated cache files', count,
+      `Possible reclaim estimate: ${bytes.toLocaleString()} bytes (${(bytes / 1024 / 1024).toFixed(1)} MiB). ` +
+      'Diagnostic candidates only, not approved for removal. Existing media may still have an unrecorded owner.', samples)
+    if (held) result.findings.push({ label: 'Referenced, custom or ambiguous entries left out', count: 0,
+      detail: `${held.toLocaleString()} entries excluded from the estimate.` })
+    if (!count) result.findings.push({ label: 'No eligible unreferenced cache candidates found in inspected retired folders', count: 0 })
+  } catch (err) {
+    // A failed/incomplete scan cannot provide a reliable size estimate.
     result.status = 'error'
     result.error = err.message
   }
@@ -570,12 +779,15 @@ const runClientAudit = async (ctx = {}) => {
   const checks = [
     () => auditConfig(ctx),
     () => auditBrowseIndex(),
-    () => auditDatabaseIntegrity(),
-    () => auditLibraryFiles(),
+    () => auditBrowseInstall(ctx),
+    () => auditDatabaseIntegrity(ctx),
+    () => auditLibraryFiles(ctx),
     () => auditMedia(ctx),
+    () => auditImageCache(ctx),
     () => auditMaintenance(),
   ]
   for (const check of checks) {
+    ctx?.signal?.throwIfAborted()
     try {
       sections.push(await check())
     } catch (err) {
@@ -584,7 +796,7 @@ const runClientAudit = async (ctx = {}) => {
       failed.error = err.message
       sections.push(failed)
     }
-    await yieldToLoop()
+    await auditCheckpoint(ctx)
   }
   return {
     sections,

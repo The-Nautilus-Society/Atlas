@@ -136,6 +136,7 @@ const buildDefaultConfig = (dataDir = '') => ({
     stableVersion: '',
     nightlyVersion: '',
   },
+  BrowseBlacklist: { enabled: true, rules: '[]' },
   Library: {
     rootPath: dataDir,
     gameFolder: '',

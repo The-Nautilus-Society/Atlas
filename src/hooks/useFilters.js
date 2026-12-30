@@ -58,6 +58,7 @@ export const BROWSE_SORT_VALUES = [
   'newReleaseAsc',
   'f95LatestOrderDesc',
   'f95LatestOrderAsc',
+  'recommended',
 ]
 
 export const DEFAULT_BROWSE_SORT = 'threadUpdatedDesc'

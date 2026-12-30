@@ -6,11 +6,10 @@ import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
-const { prepareStagedUpdate } = require('../electron/update/stagedWindowsUpdate')
+const { prepareStagedUpdate, runtimeChannel: channel } = require('../electron/update/stagedWindowsUpdate')
 const { readRequest, scheduleRequest, acknowledgeHealthy } = require('../electron/update/windowsUpdateRequest')
 const { prepareHelper, runHelper, prepareRecovery } = require('../electron/update/windowsUpdateHelper')
 const sha = content => crypto.createHash('sha256').update(content).digest('hex')
-const channel = version => version.includes('-nightly.') ? 'nightly' : 'stable'
 
 async function fixture(currentVersion, nextVersion, baseline, run, protocol = 1) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-helper-test-')))
@@ -23,7 +22,7 @@ async function fixture(currentVersion, nextVersion, baseline, run, protocol = 1)
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519')
     const pin = publicKey.export({ type: 'spki', format: 'pem' })
     const manifest = (version, files, activationProtocol) => {
-      const bytes = Buffer.from(JSON.stringify({ schema: 1, product: 'Atlas', platform: 'win32', arch: 'x64', version, channel: channel(version), activationProtocol, files: Object.entries(files).map(([name, content]) => ({ path: name, size: Buffer.byteLength(content), sha256: sha(content) })) }))
+      const bytes = Buffer.from(JSON.stringify({ schema: channel(version) === 'test' ? 2 : 1, ...(channel(version) === 'test' ? { archive: { name: `Atlas-${version}-windows-x64.zip`, size: 1, sha256: sha('x') } } : { testOriginProtocol: 1 }), product: 'Atlas', platform: 'win32', arch: 'x64', version, channel: channel(version), activationProtocol, files: Object.entries(files).map(([name, content]) => ({ path: name, size: Buffer.byteLength(content), sha256: sha(content) })) }))
       return { bytes, signature: crypto.sign(null, bytes, privateKey) }
     }
     const currentManifest = manifest(currentVersion, old, 1), nextManifest = manifest(nextVersion, next, protocol)
@@ -42,6 +41,8 @@ async function fixture(currentVersion, nextVersion, baseline, run, protocol = 1)
 
 test.each([
   ['0.9.19', '0.9.30', '0.9.19'],
+  ['0.9.19-test.100.1', '0.9.30', '0.9.30'],
+  ['0.9.19-test.100.1', '0.9.30-nightly.900', '0.9.30-nightly.900'],
   ['0.9.19-nightly.1', '0.9.30-nightly.900', '0.9.19-nightly.1'],
   ['0.9.19', '0.9.19-nightly.900', '0.9.18-nightly.2'],
   ['0.9.30-nightly.900', '0.9.19', '0.9.18'],
@@ -66,7 +67,7 @@ test.each([
   f.assertUnchanged()
 }))
 
-test('failed launch probe restores signed original runtime without touching either library', async () => fixture('0.9.19', '0.9.20', '0.9.19', async f => {
+test.each(['0.9.19', '0.9.19-test.100.1'])('failed launch probe restores signed original runtime %s without touching either library', async old => fixture(old, '0.9.20', '0.9.19', async f => {
   prepareHelper(scheduleRequest(f.request), f.pin, f.backup)
   const restart = vi.fn()
   const result = await runHelper({ install: f.install, publicKey: f.pin, wait: async () => {}, probe: async () => { throw Error('probe failed') }, restart })

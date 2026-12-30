@@ -95,3 +95,27 @@ test('hidden creator is distinctly labelled and can be removed by stored identit
   expect(screen.queryByText('Hidden creator')).toBeNull()
   expect(screen.getByText('Unwanted')).toBeTruthy()
 })
+
+test('global rules can be added, reviewed, disabled and removed without editing title entries', async () => {
+  let rules = { enabled: true, rules: [] }
+  window.electronAPI.getBrowseBlacklistRules = async () => rules
+  window.electronAPI.editBrowseBlacklistRules = async action => {
+    if (action.type === 'add') rules = { ...rules, rules: [...rules.rules, action.rule] }
+    if (action.type === 'remove') rules = { ...rules, rules: rules.rules.filter(rule => rule.value !== action.rule.value) }
+    if (action.type === 'enable') rules = { ...rules, enabled: action.enabled }
+    return rules
+  }
+  await renderSettled(<BlacklistSettings />)
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Rule type'), { target: { value: 'engine' } })
+    fireEvent.change(screen.getByLabelText('Rule value'), { target: { value: 'RenPy' } })
+  })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add rule' })) })
+  expect(rules.rules).toEqual([{ kind: 'engine', value: 'RenPy' }])
+  await act(async () => { fireEvent.click(screen.getByLabelText('Enable global Browse exclusions')) })
+  expect(rules.enabled).toBe(false)
+  expect(screen.getByRole('button', { name: 'Remove rule' })).toBeTruthy()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remove rule' })) })
+  expect(rules.rules).toEqual([])
+  expect(screen.getByText('Unwanted')).toBeTruthy()
+})

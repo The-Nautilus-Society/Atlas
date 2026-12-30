@@ -284,6 +284,7 @@ const extractSteamAppIds = (rawExternalIds) => {
 // ── schema ───────────────────────────────────────────────────────────────────
 
 const CATALOG_INDEX_DDL = [
+  require('./catalogRecommendationCache').RECOMMENDATION_CACHE_DDL,
   `CREATE TABLE IF NOT EXISTS catalog_index (
      catalog_key      TEXT PRIMARY KEY,
      record_id        TEXT NOT NULL,
@@ -536,9 +537,10 @@ const markCatalogIndexStale = async (reason = 'unspecified') => {
 // mismatch, an explicit stale flag, or an empty table on a non-empty catalog all
 // report not-ready so the UI shows build progress rather than an empty grid that
 // reads as "no results".
-const getCatalogIndexStatus = async () => {
+const getCatalogIndexStatus = async ({ readOnly = false } = {}) => {
   try {
-    await ensureCatalogIndexSchema()
+    // Full client check must report a missing/stale schema without creating it.
+    if (!readOnly) await ensureCatalogIndexSchema()
     const [versionRaw, builtAt, staleRaw, staleReason] = await Promise.all([
       getMeta('version'), getMeta('built_at'), getMeta('stale'), getMeta('stale_reason'),
     ])
@@ -1135,7 +1137,7 @@ module.exports = {
 // projected into the index because they change on user action rather than on
 // catalog sync; they join in from games / game_personal_ratings /
 // wishlist_entries on local_record_id, which is indexed.
-const buildIndexWhere = (search = {}, filters = {}, scope = null) => {
+const buildIndexWhere = (search = {}, filters = {}, scope = null, strictBlacklist = false) => {
   const parts = []
 
   // ── LewdCorner free-tier gate ─────────────────────────────────────────────
@@ -1365,10 +1367,13 @@ const buildIndexWhere = (search = {}, filters = {}, scope = null) => {
   // which filters or saved filter is active. Mirrored in versions.js from the
   // same builder.
   // Blacklist exemption is about acquisition, not whether a path exists.
-  parts.push(buildBlacklistExclusionSql('ci', scope
+  // Related suggestions and Discovery should never suggest explicitly hidden
+  // titles/creators, even if the title was later added to the local library.
+  const hideAllBlacklisted = strictBlacklist || filters.installState === 'discovery'
+  parts.push(buildBlacklistExclusionSql('ci', hideAllBlacklisted ? '0' : scope
     ? 'ci.catalog_key IN (SELECT value FROM json_each(?))'
     : 'ci.is_installed = 1'))
-  if (scope) params.push(JSON.stringify([...scope.recordsByKey.keys()]))
+  if (scope && !hideAllBlacklisted) params.push(JSON.stringify([...scope.recordsByKey.keys()]))
 
   // Generated from ratingCategories.js. This was a second hand-written copy of
   // the same average, and it drifted from the one in versions.js: both still
@@ -1450,7 +1455,7 @@ const buildIndexWhere = (search = {}, filters = {}, scope = null) => {
 const buildIndexOrderBy = (filters = {}) => {
   const aliases = {
     name: 'titleAsc', nameAsc: 'titleAsc', nameDesc: 'titleDesc',
-    newest: 'threadUpdatedDesc', oldest: 'threadUpdatedAsc',
+    newest: 'threadUpdatedDesc', oldest: 'threadUpdatedAsc', recommended: 'threadUpdatedDesc',
     releaseDateDesc: 'newReleaseDesc',
     releaseDateAsc: 'newReleaseAsc',
   }
@@ -1500,7 +1505,7 @@ const queryCatalogIndex = async ({
       scope = await readCatalogLibraryScope(getDb(), { validate: false, indexedAliases: true })
     }
   }
-  const { where, params } = buildIndexWhere(search, filters, scope)
+  const { where, params } = buildIndexWhere(search, filters, scope, ['creator', 'similar'].includes(ranking?.mode))
   let total = null
   if (includeTotal || countOnly) {
     const row = await dbGet(

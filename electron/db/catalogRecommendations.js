@@ -2,7 +2,8 @@
 
 const { readCatalogLibraryScope } = require('./catalogLibraryScope')
 const { splitTagSources } = require('./tagTokens')
-const { buildRatingAverageSql } = require('./ratingCategories')
+const { buildRatingAverageSql, COMMUNITY_RATING_SCALE } = require('./ratingCategories')
+const { BLACKLIST_ID_COLUMNS } = require('./blacklistSql')
 
 const all = (db, sql, params = []) => new Promise((resolve, reject) =>
   db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || [])))
@@ -43,6 +44,29 @@ const features = (row, local) => ({
   tags: splitTagSources(row?.tags_filter, local?.local_tags, local?.override_tags),
 })
 
+// Resolve explicitly blacklisted titles to one current catalog tile per
+// identity (prefer Atlas; collapse aliases across entries). Creator hides are
+// hard filters, not votes against every title/tag made by that creator.
+const readBlacklistedFeatures = async db => {
+  const exists = await all(db, "SELECT EXISTS(SELECT 1 FROM blacklist_entries WHERE identity_key NOT LIKE 'creator:%') AS present")
+  if (!exists[0]?.present) return []
+  const matches = BLACKLIST_ID_COLUMNS.map(column => `
+    SELECT b.identity_key, ci.catalog_key FROM blacklist_entries b
+      JOIN catalog_index ci ON ci.${column}=b.${column}
+      WHERE b.identity_key NOT LIKE 'creator:%'`)
+  // Older provider-only entries may now resolve through a linked Steam season.
+  matches.push(`SELECT b.identity_key, ci.catalog_key FROM blacklist_entries b
+    JOIN atlas_external_steam a ON a.steam_appid=b.steam_id AND a.is_dlc=0
+    JOIN catalog_index ci ON ci.catalog_key='atlas:' || a.atlas_id
+    WHERE b.identity_key NOT LIKE 'creator:%'`)
+  return all(db, `WITH matches AS (${matches.join(' UNION ')}),
+    chosen AS (SELECT catalog_key, ROW_NUMBER() OVER (PARTITION BY identity_key
+      ORDER BY CASE WHEN catalog_key LIKE 'atlas:%' THEN 0 ELSE 1 END, catalog_key) AS preference
+      FROM matches)
+    SELECT DISTINCT ci.catalog_key, ci.tags_filter FROM chosen
+      JOIN catalog_index ci ON ci.catalog_key=chosen.catalog_key WHERE chosen.preference=1`)
+}
+
 // A local title votes once, even when it is installed through multiple stores
 // or also in the wishlist. Prefer the canonical Atlas tile when linked aliases
 // exist; imported local titles may supply their own tags and creator.
@@ -53,7 +77,7 @@ const readAffinity = async db => {
   const local = new Map((await localFeatures(db)).map(row => [row.record_id, row]))
   const rows = await projectedFeatures(db, new Set([...scope.recordsByKey.keys(), ...scope.wishlistKeys]))
   const seen = new Set()
-  const weights = { tags: new Map(), creators: new Map() }
+  const weights = { tags: new Map(), creators: new Map(), negativeTags: new Map() }
   const add = (item, weight) => {
     if (item.creator) weights.creators.set(item.creator, (weights.creators.get(item.creator) || 0) + weight)
     for (const tag of item.tags) weights.tags.set(tag, (weights.tags.get(tag) || 0) + weight)
@@ -82,17 +106,28 @@ const readAffinity = async db => {
       add(features(null, row), affinityWeight(row.is_favorite, row.personal_rating))
     }
   }
+  for (const row of await readBlacklistedFeatures(db)) {
+    const tags = splitTagSources(row.tags_filter)
+    // A gentle tap per title, divided among its tags. Repeated dislikes
+    // accumulate, but a large tag list never counts as many separate votes.
+    for (const tag of tags) {
+      weights.negativeTags.set(tag, (weights.negativeTags.get(tag) || 0) + 0.15 / tags.length)
+    }
+  }
   return weightProfile(db, weights)
 }
 
 // Rarity is derived from the existing inverted index. The logarithm dampens
-// generic tags and prolific creators without a learned model or score table.
-const weightProfile = async (db, {tags, creators}) => {
+// generic tags and prolific creators without a learned model.
+const weightProfile = async (db, {tags, creators, negativeTags = new Map()}) => {
   const [{total}] = await all(db, 'SELECT COUNT(*) AS total FROM catalog_index')
   const counts = await all(db, `SELECT cit.tag, COUNT(*) AS frequency FROM json_each(?) w
-    JOIN catalog_index_tags cit ON cit.tag=w.value GROUP BY cit.tag`, [JSON.stringify([...tags.keys()])])
+    JOIN catalog_index_tags cit ON cit.tag=w.value GROUP BY cit.tag`, [JSON.stringify([...new Set([...tags.keys(), ...negativeTags.keys()])])])
   const tagWeights = Object.fromEntries(counts.map(({tag, frequency}) => [
-    tag, Math.log1p(tags.get(tag)) * Math.log1p(total / (1 + frequency)),
+    // Less than the positive vote of even one ordinary acquisition.
+    // A blacklist can down-rank other titles, never make a tag ineligible.
+    tag, (Math.log1p(tags.get(tag) || 0) - Math.min(0.5, Math.log1p(negativeTags.get(tag) || 0)))
+      * Math.log1p(total / (1 + frequency)),
   ]))
   const creatorWeights = Object.fromEntries([...creators].map(([creator, weight]) => [
     creator, 3 * Math.log1p(weight),
@@ -103,6 +138,9 @@ const weightProfile = async (db, {tags, creators}) => {
 // Keep only the compact feature weights in this process. Rebuild at each
 // new queue and after a short lease if review continues for a long time.
 const profiles = new WeakMap()
+// A newly blacklisted/unblacklisted title should influence the next ranked
+// window even if the ordinary affinity lease has not expired.
+const invalidateAffinityProfile = db => profiles.delete(db)
 const getAffinityProfile = async (db, refresh = false) => {
   const old = profiles.get(db)
   if (!refresh && old && old.expires > Date.now()) return old.promise
@@ -148,6 +186,10 @@ const readRelatedProfile = async (db, scope, identity, mode) => {
 // remain on the original catalog WHERE path. The temporary CTE is query-local.
 const rankingSql = ranking => {
   if (!ranking) return {withSql: '', joins: '', condition: '', params: [], whereParams: [], order: ''}
+  if (ranking.mode === 'cached') return {
+    withSql: '', joins: ' LEFT JOIN catalog_recommendation_scores rs ON rs.generation=? AND rs.catalog_key=ci.catalog_key',
+    condition: '', params: [ranking.generation], whereParams: [], order: 'COALESCE(rs.score,0) DESC, ',
+  }
   const {mode, creator, excludeKeys, tagWeights = {}, creatorWeights = {}} = ranking
   const conditions = []
   const whereParams = []
@@ -178,15 +220,28 @@ const rankingSql = ranking => {
       params: [JSON.stringify(tagWeights)], whereParams, order: tagScore + ' DESC, ',
     }
   }
-  const score = "(" + tagScore + " + COALESCE(cw.weight,0))"
+  // Catalog projection already takes the best score/likes across F95 and LC
+  // (both have the same 0-5 scale). Never double-count cross-site entries.
+  // Engagement is a confidence proxy, not a review count; saturating bonuses
+  // ensure large raw popularity numbers cannot overwhelm personal affinity.
+  const likes = 'MAX(0, COALESCE(ci.likes_best,0))'
+  const normalized = `MAX(0, MIN(1, (COALESCE(ci.rating_best,0) - ${COMMUNITY_RATING_SCALE/2}) / ${COMMUNITY_RATING_SCALE/2}))`
+  const now = Date.now()
+  const release = `CASE WHEN ci.release_date_ms > ${now} THEN NULL
+    WHEN ci.release_date_ms BETWEEN 1 AND ${now} THEN ci.release_date_ms
+    WHEN ci.thread_publish_ms BETWEEN 1 AND ${now} THEN ci.thread_publish_ms ELSE NULL END`
+  const recency = `COALESCE(MAX(0, 1.0 - (${now} - (${release})) / ${180*24*60*60*1000}.0),0)`
+  const publicBonus = `(0.30 * ${normalized} * (0.35 + 0.65 * ${likes}/(${likes}+50.0))
+    + 0.15 * ${likes}/(${likes}+100.0) + 0.20 * ${recency})`
+  const score = `(${tagScore} + COALESCE(cw.weight,0) + ${publicBonus})`
   return {
     withSql: `WITH ${tagCtes},
       cw AS MATERIALIZED (SELECT key AS creator, CAST(value AS REAL) AS weight FROM json_each(?))`,
     joins: ` LEFT JOIN ts ON ts.catalog_key=ci.catalog_key LEFT JOIN cw ON cw.creator=${creatorExpr}`,
     condition: conditions.map(c => ' AND '+c).join(''),
     params: [JSON.stringify(tagWeights), JSON.stringify(creatorWeights)],
-    whereParams, order: score + ' DESC, ',
+    whereParams, scoreSql: score, order: score + ' DESC, ',
   }
 }
 
-module.exports = {normalizeCreator, affinityWeight, getAffinityProfile, readRelatedProfile, rankingSql}
+module.exports = {normalizeCreator, affinityWeight, getAffinityProfile, invalidateAffinityProfile, readRelatedProfile, rankingSql}

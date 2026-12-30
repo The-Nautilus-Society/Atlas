@@ -3,7 +3,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
-const { checkedName, signedManifest, verifySignedArchive } = require('../electron/update/stagedWindowsUpdate')
+const { TEST_VERSION, checkedName, signedManifest, verifySignedArchive } = require('../electron/update/stagedWindowsUpdate')
 
 function fingerprint(file) {
   const before = fs.lstatSync(file)
@@ -57,6 +57,7 @@ function signWindowsPackage({ runtimeDir, archivePath, version, channel, private
   const bytes = Buffer.from(JSON.stringify({
     schema: 2, product: 'Atlas', platform: 'win32', arch: 'x64', version, channel,
     activationProtocol: 1,
+    ...(channel === 'test' ? {} : { testOriginProtocol: 1 }),
     archive: { name: path.basename(archivePath), ...fingerprint(archivePath) },
     files: inventory(runtimeDir),
   }) + '\n')
@@ -67,10 +68,34 @@ function signWindowsPackage({ runtimeDir, archivePath, version, channel, private
   return manifest
 }
 
+function verifyTestOriginMetadata(runtimeDir, version, pin) {
+  // Reject symlinks, hardlinks and unknown paths before parsing candidate metadata.
+  inventory(runtimeDir)
+  const asar = require('@electron/asar')
+  const archive = path.join(runtimeDir, 'resources', 'app.asar')
+  // Do not load the candidate's module code or use its dependencies.
+  const read = name => {
+    const info = asar.statFile(archive, name, false)
+    if (!info || info.link || info.unpacked || !Number.isSafeInteger(info.size) || info.size > 65536) {
+      throw Error('Invalid test metadata in application archive: ' + name)
+    }
+    return asar.extractFile(archive, name)
+  }
+  if (JSON.parse(read('package.json')).version !== version ||
+      !read('build/atlas-windows-update-public.pem').equals(fs.readFileSync(pin))) {
+    throw Error('Test build version or packaged signing key does not match trusted inputs')
+  }
+}
+
 if (require.main === module) {
   try {
-    const [runtimeDir, archivePath, version, channel] = process.argv.slice(2)
+    const [runtimeDir, archivePath, version, channel, authorization] = process.argv.slice(2)
+    if (channel === 'test' && (authorization !== '--test-origin' || !TEST_VERSION.test(version))) {
+      throw Error('Test origin signing requires explicit --test-origin and a unique test version')
+    }
+    if (channel !== 'test' && authorization) throw Error('Unexpected signing option')
     const pin = path.join(__dirname, '..', 'build', 'atlas-windows-update-public.pem')
+    if (channel === 'test') verifyTestOriginMetadata(runtimeDir, version, pin)
     const manifest = signWindowsPackage({
       runtimeDir, archivePath, version, channel,
       privateKey: process.env.ATLAS_WINDOWS_SIGNING_PRIVATE_KEY,
@@ -85,4 +110,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { signWindowsPackage }
+module.exports = { signWindowsPackage, verifyTestOriginMetadata }
