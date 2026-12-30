@@ -125,7 +125,8 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
       await expectedKeys({installState:'installed',updateAvailable:true},['atlas:1'])
       await expectedKeys({installState:'discovery'},['atlas:4','atlas:6'])
       await expectedKeys({browseSource:'lewdcorner'},['atlas:4'])
-      await expectedKeys({browseSource:'f95'},['atlas:4','atlas:6'])
+      await expectedKeys({browseSource:'f95'},['atlas:1','atlas:4','atlas:6'])
+      await expectedKeys({browseSource:'f95',installState:'discovery'},['atlas:4','atlas:6'])
     })
     await check('Packaged Browse rule and cached changelog IPC',async()=>{
       const rule={kind:'engine',value:'QA Special Engine'}
