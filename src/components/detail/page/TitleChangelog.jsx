@@ -1,0 +1,163 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEscapeKey } from '../../../hooks/useEscapeKey.js'
+import { PREVIEW_BACK_EVENT } from '../../../lib/keyboardShortcuts.js'
+import { htmlToText, compareVersions, sortVersionsDesc } from './gameDetailUtils.js'
+
+// Group the already-sanitized text at display time so old cache rows need no
+// migration or network refresh. Only standalone versions count as headings;
+// ordinary notes (including version numbers mid-sentence) remain untouched.
+function changelogSections(text, version) {
+  const sections = []
+  let section = { title: 'Version history', lines: [] }
+  for (const line of text.split(/\r?\n/)) {
+    const heading = line.trim()
+    if (/^(?:(?:changelog\s+)?v(?:ersion)?\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)(?:[a-z]\d*)?(?:[-+][\w.-]+)?\s*:?$/i.test(heading)) {
+      if (section.lines.some(line => line.trim()) || section.title !== 'Version history') sections.push(section)
+      section = { title: heading, lines: [] }
+    } else {
+      section.lines.push(line)
+    }
+  }
+  sections.push(section)
+  if (sections.length === 1 && section.title === 'Version history' && version) section.title += ` · ${version}`
+  return sections
+}
+
+// Only compare recognised numeric version cores; incomparable labels and
+// different suffixes on the same core stay visible rather than hiding notes.
+function changelogVersionOrder(title, baseline) {
+  const parse = value => /^(?:changelog\s+)?(?:v(?:ersion)?\s*)?(\d+(?:\.\d+)*)([a-z]\d*|[-+][\w.-]+)?\s*:?$/i.exec(String(value || '').trim())
+  const left = parse(title), right = parse(baseline)
+  if (!left || !right) return null
+  const order = compareVersions(left[1], right[1])
+  return order || ((left[2] || '').toLowerCase() === (right[2] || '').toLowerCase() ? 0 : null)
+}
+
+// Use the same modal geometry and release-card style as Atlas's own changelog.
+export default function TitleChangelog({ game, selectedVersion, onClose }) {
+  const closeButton = useRef(null)
+  useEscapeKey(onClose)
+  // Spend a Back shortcut on the overlay before it can navigate the title.
+  useEffect(() => {
+    const back = event => {
+      if (event.defaultPrevented) return
+      event.preventDefault()
+      onClose?.()
+    }
+    window.addEventListener(PREVIEW_BACK_EVENT, back)
+    return () => window.removeEventListener(PREVIEW_BACK_EVENT, back)
+  }, [onClose])
+  useLayoutEffect(() => {
+    const previous = document.activeElement
+    closeButton.current?.focus()
+    return () => previous?.focus()
+  }, [])
+  const threadId = String(game.f95_id || game.f95Id || '')
+  const hasThread = /^[1-9]\d*$/.test(threadId)
+  const [result, setResult] = useState(null)
+  const [mode, setMode] = useState('all')
+  const installed = sortVersionsDesc((game.versions || []).filter(v => v.isInstalled === true && v.installState !== 'pending'))
+  const activeInstall = installed.find(v => v.version_id != null && v.version_id === selectedVersion?.version_id) || installed[0]
+  const installedVersion = activeInstall?.version
+  const playedVersion = game.last_played_version
+  const baseline = mode === 'installed' ? installedVersion : mode === 'played' ? playedVersion : null
+  const effectiveMode = baseline ? mode : 'all'
+  const current = result?.threadId === threadId ? result : null
+  const changelog = current?.changelog || htmlToText(game.changelog)
+  const sections = changelog ? changelogSections(changelog, current?.version) : []
+  const visibleSections = baseline ? sections.filter(section => {
+    const order = changelogVersionOrder(section.title, baseline)
+    return order === null || order > 0
+  }) : sections
+  // Cache reads are local; navigating through Browse never starts a network batch.
+  useEffect(() => {
+    if (!hasThread) return
+    let stale = false
+    const load = async () => {
+      const cached = await window.electronAPI?.getCachedF95Changelog?.({ threadId }).catch(() => null)
+      if (!stale && cached) setResult(previous => ({ ...previous, threadId, ...cached }))
+    }
+    const onSaved = event => { if (event.detail === threadId) load() }
+    load()
+    window.addEventListener('f95-changelog-saved', onSaved)
+    return () => {
+      stale = true
+      window.removeEventListener('f95-changelog-saved', onSaved)
+    }
+  }, [hasThread, threadId])
+
+  // An explicit refresh uses the normal authenticated thread fetch, retaining any
+  // saved history if the server fails or the author has temporarily hidden it.
+  const refresh = async () => {
+    setResult({ ...current, threadId, busy: true, status: '' })
+    try {
+      const response = await window.electronAPI.updateLinksGet({ threadId, force: true })
+      if (!response?.ok) throw new Error(response?.error || 'Could not fetch changelog')
+      const saved = await window.electronAPI.getCachedF95Changelog({ threadId })
+      setResult(previous => previous?.threadId === threadId ? {
+        threadId, ...saved, status: response.changelogSaved ? (response.changelog ? '' : 'No changelog found in this thread.') : 'Could not save changelog.',
+      } : previous)
+    } catch (error) {
+      setResult(previous => previous?.threadId === threadId ? {
+        ...previous, busy: false, status: error.message || 'Could not refresh changelog.',
+      } : previous)
+    }
+  }
+
+
+  return (
+    <div className="fixed inset-0 z-[2810] flex items-center justify-center bg-black/60 p-3 sm:p-4" onClick={onClose} role="presentation">
+      <section role="dialog" aria-modal="true" aria-labelledby="title-changelog-heading" onClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          if (event.key !== 'Tab') return
+          const controls = event.currentTarget.querySelectorAll('button:not(:disabled), select:not(:disabled), summary')
+          const first = controls[0], last = controls[controls.length - 1]
+          if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+          else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+        }}
+        className="flex max-h-[90vh] w-full max-w-[52rem] flex-col rounded-cardTheme border border-border bg-secondary text-text shadow-2xl">
+        <header className="border-b border-border px-4 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="title-changelog-heading" className="text-lg font-semibold">{game.title || 'Title'} · Changelog</h2>
+            <button ref={closeButton} type="button" className="rounded px-2 py-1 text-xl leading-none text-muted hover:bg-tertiary hover:text-text"
+              aria-label="Close changelog" onClick={onClose}>×</button>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+            <label htmlFor="title-changelog-filter">Changelog filter</label>
+            <select id="title-changelog-filter" className="bg-primary border border-border rounded px-2 py-1 text-text"
+              value={effectiveMode} onChange={event => setMode(event.target.value)}>
+              <option value="all">All versions</option>
+              {installedVersion && <option value="installed">Since installed ({installedVersion})</option>}
+              {playedVersion && <option value="played">Since last played ({playedVersion})</option>}
+            </select>
+            {baseline && visibleSections.some(section => changelogVersionOrder(section.title, baseline) === null) &&
+              <span>Unclear version entries are kept.</span>}
+            {hasThread && (
+              <button type="button" disabled={current?.busy} onClick={refresh}
+                className="ml-auto rounded bg-tertiary px-3 py-1 disabled:opacity-50">
+                {current?.busy ? 'Refreshing…' : 'Refresh from F95zone'}
+              </button>
+            )}
+          </div>
+          {current?.status && <p role="status" className="mt-2 text-xs text-muted">{current.status}</p>}
+        </header>
+        <div className="min-h-0 space-y-2 overflow-y-auto px-4 py-3 text-sm">
+          {visibleSections.map((section, index) => (
+            <details key={`${effectiveMode}:${index}:${section.title}`} open={index === 0}
+              className="rounded-cardTheme border border-border bg-canvas px-4 py-3">
+              <summary className="cursor-pointer font-semibold">{section.title}</summary>
+              <div className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted">
+                {section.lines.join('\n').trim()}
+              </div>
+            </details>
+          ))}
+          {!changelog && <p className="text-muted">No saved changelog.</p>}
+          {changelog && !visibleSections.length && <p className="text-muted">No newer version notes in the saved changelog.</p>}
+        </div>
+        <footer className="border-t border-border px-4 py-3 text-xs text-muted">
+          {current?.fetchedAt ? `F95zone · Saved ${new Date(current.fetchedAt).toLocaleString()}` : 'Saved title changelog'}
+        </footer>
+      </section>
+    </div>
+  )
+}
