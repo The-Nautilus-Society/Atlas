@@ -61,7 +61,7 @@ test('#603 publishes a compact generation in the background; identical gallery a
   expect(scores['atlas:2']).toBeGreaterThan(scores['atlas:4']) // strong personal affinity wins over hype
   expect(scores['atlas:4']).toBeGreaterThan(scores['atlas:3']) // comparable popular new beats old
   expect(scores['atlas:4']).toBeCloseTo(scores['atlas:6'],5) // cross-source mirror not doubled
-  expect(scores['atlas:4']).toBeLessThanOrEqual(0.65)
+  expect(scores['atlas:4']).toBeLessThanOrEqual(1.30)
   expect(scores['atlas:8']).toBeGreaterThan(0)
   expect(scores['atlas:5']).toBeUndefined() // missing metadata neutral
   expect(scores['atlas:7']).toBeUndefined() // update isn't a new release
@@ -93,9 +93,9 @@ test('#603 publishes a compact generation in the background; identical gallery a
   expect(live.recommendationGeneration).toBe(generation)
   expect(keys(live)).not.toContain('atlas:4')
   expect((await browse({filters:{installState:'discovery',browseSort:'recommended',tags:['rare']}})).games.map(g=>g.catalogKey)).toEqual(['atlas:2'])
-  // A restart reuses its current published generation without building on the
-  // caller's critical path; expire it and stage again, retaining previous.
-  await all("UPDATE catalog_index_meta SET value=json_set(value,'$.builtAt',0) WHERE key='recommendation_cache_v1'")
+  // A score-algorithm upgrade refreshes even a just-built prior generation,
+  // while retaining it for in-flight pages.
+  await all("UPDATE catalog_index_meta SET value=json_remove(value,'$.rankingVersion') WHERE key='recommendation_cache_v1'")
   await all("INSERT INTO catalog_recommendation_scores(generation,catalog_key,score) VALUES(1,'atlas:8',123)")
   await close()
   dbIndex.initializeDatabase(dir)
