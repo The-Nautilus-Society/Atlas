@@ -1356,20 +1356,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     onSetPlaystate: canManageLocalTitle ? (v,next) => handleSetVersionPlaystate(v.version_id,next) : null,
     titlePlaystate, onSetTitlePlaystate: canManageLocalTitle ? handleSetTitlePlaystate : null, onOpenChange:setVersionPickerOpen,
   }
-  // AtlasDB sends store IDs and DLC parents, but not admin-authored labels.
-  // Reuse an exact local provider version name where available; otherwise show
-  // the actual provider ID rather than guess a title.
-  const titleForLink = link => {
-    const source = ['steam_appid','steam_id'].includes(link.key) ? 'steam'
-      : ['gog_id','gog_appid'].includes(link.key) ? 'gog' : null
-    if (!source) return link
-    const version = versionOptions.find(v=>v.source===source && String(v.source_app_id ?? v.sourceAppId)===String(link.value))
-    return version?.version ? {...link,title:version.version} : link
-  }
-  const titledLinks = externalLinkGroups.map(group=>({...titleForLink(group),dlc:(group.dlc || []).map(titleForLink)}))
+  // Keep the exported provider IDs until AtlasDB supplies curated link labels.
   const bannerLinks = websiteUrl && !externalLinkGroups.some(g=>g.url===websiteUrl)
-    ? [...titledLinks,{key:'website',label:'Website',value:websiteUrl,url:websiteUrl,dlc:[]}]
-    : titledLinks
+    ? [...externalLinkGroups,{key:'website',label:'Website',value:websiteUrl,url:websiteUrl,dlc:[]}]
+    : externalLinkGroups
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (

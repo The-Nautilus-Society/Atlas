@@ -79,3 +79,15 @@ test('same provider has one hoverable icon with distinct season links and mapped
   expect(screen.queryByRole('region',{name:'Steam links'})).toBeNull()
   unmount();delete window.electronAPI
 })
+
+test('provider dropdown keeps exact exported IDs until curated labels are available',()=>{
+  const groups=buildGroupedGameLinks({external_ids:{steam_appids:['100','200','300'],steam_dlc_appids:['300'],steam_dlc_parents:{steam:{'100':['300']}}}})
+  const {unmount}=render(<ExternalLinksBar groups={groups}/>)
+  fireEvent.mouseEnter(screen.getByRole('button',{name:'Steam links'}))
+  const menu=screen.getByRole('region',{name:'Steam links'})
+  expect(menu.textContent).toContain('Steam 100')
+  expect(menu.textContent).toContain('Steam 200')
+  expect(menu.textContent).toContain('Steam 300 · DLC')
+  expect(menu.textContent).toContain('Part of Steam 100')
+  unmount()
+})
