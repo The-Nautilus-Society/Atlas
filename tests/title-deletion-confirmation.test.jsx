@@ -32,9 +32,12 @@ test.each([
   const page = where === 'page'
   render(page ? <GameDetailPage game={game} onBack={onBack} /> : <GameDetailsWindow />)
   await act(async () => {})
-  const open = () => fireEvent.click(page
-    ? screen.getByTitle(deleteFiles ? 'Delete Title and Files' : 'Remove Title from Library')
-    : screen.getByRole('button', { name: deleteFiles ? 'Delete Title' : 'Remove Title' }))
+  const open = () => {
+    if (page) {
+      fireEvent.click(screen.getByRole('button',{name:'Advanced actions'}))
+      fireEvent.click(screen.getByRole('button',{name:deleteFiles ? 'Delete Title and Files' : 'Remove Title from Library'}))
+    } else fireEvent.click(screen.getByRole('button', { name: deleteFiles ? 'Delete Title' : 'Remove Title' }))
+  }
   const confirm = () => {
     const buttons = screen.getAllByRole('button', { name: deleteFiles ? 'Delete Everything' : 'Remove Title' })
     fireEvent.click(buttons.at(-1))

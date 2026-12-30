@@ -1,27 +1,114 @@
+import { useLayoutEffect, useRef, useState } from 'react'
 import useImageFallback from '../../../hooks/useImageFallback.js'
 import SafeImage from '../../ui/SafeImage.jsx'
 import { getSteamAppId, selectedSteamAppId, isGogGame, htmlToText } from './gameDetailUtils.js'
 
-// About / description panel shown directly beneath the action bar. Hidden by
-// default; toggled by the info button in the action bar. Steam-style: the
-// description is clamped to a few lines with an inline "Read More" that expands
-// it in place. For Steam/GOG games it also shows the portrait box art on the left.
-export default function InfoPanel({ game, selectedVersion, latestVersion, isUpdateAvailable }) {
+// A selected Steam season must not inherit another season's capsule. Only
+// known provider IDs and stored artwork are eligible for a probe.
+function coverCandidates(game = {}, selectedVersion) {
   const primaryAppId = getSteamAppId(game)
-  const seasonAppId = selectedSteamAppId(selectedVersion)
+  const selectedAppId = String(selectedSteamAppId(selectedVersion) || '').trim()
+  const seasonAppId = /^\d+$/.test(selectedAppId) ? selectedAppId : null
   const appid = seasonAppId || primaryAppId
-  const useRecordArt = !seasonAppId || String(seasonAppId) === String(primaryAppId)
+  const useRecordArt = !seasonAppId || seasonAppId === String(primaryAppId)
   const gog = isGogGame(game)
-
-  const capsuleChain = [
-    useRecordArt && game.steam_library_capsule,
+  return [
+    appid && useRecordArt && game.steam_library_capsule,
     seasonAppId && selectedVersion.steam_library_capsule,
+    // Known record artwork precedes derived CDN URLs, but never crosses seasons.
+    gog && useRecordArt && game.gog_library_capsule,
+    useRecordArt && game.atlas_cover,
     appid && `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/library_600x900.jpg`,
-    // GOG box art (portrait) lives in gog_library_capsule.
-    useRecordArt && game.gog_library_capsule,
   ].filter(Boolean)
-  const { src: capsuleUrl, failed: capsuleFailed } = useImageFallback(capsuleChain)
-  const showCapsule = (appid || gog) && capsuleUrl && !capsuleFailed
+}
+
+// Omit an empty cover while exposing it in layout edit mode.
+export const hasCoverArt = (game, selectedVersion) => coverCandidates(game, selectedVersion).length > 0
+
+// Cap portrait sizes regardless of column width so text can breathe.
+function CoverArtwork({ game, src }) {
+  return (
+    <SafeImage
+      src={src}
+      alt={`${game.title || 'Game'} box art`}
+      fallbackLabel="Box art unavailable"
+      placeholderStyle={{ minHeight: 80 }}
+      style={{ width: '100%', maxWidth: 200, maxHeight: 300, aspectRatio: '2 / 3', objectFit: 'contain', objectPosition: 'top', display: 'block', margin: '0 auto', borderRadius: 4 }}
+    />
+  )
+}
+
+// A standalone cover can live in any detail grid column.
+export function CoverPanel({ game = {}, selectedVersion, hideHeading = false }) {
+  const { src, failed } = useImageFallback(coverCandidates(game, selectedVersion))
+  return (
+    <section aria-label="Cover" className="bg-secondary border border-border p-2">
+      {!hideHeading && <h2 className="mb-2 text-lg font-semibold">Cover</h2>}
+      <CoverArtwork game={game} src={failed ? null : src} />
+    </section>
+  )
+}
+
+// Actual wrapped height, not character count, decides whether a disclosure
+// is needed in the current column.
+function DescriptionText({ description }) {
+  const text = useRef(null)
+  const [expanded, setExpanded] = useState(false)
+  const [canExpand, setCanExpand] = useState(false)
+  useLayoutEffect(() => {
+    const body = text.current
+    if (!body || expanded) return
+    const measure = () => setCanExpand(body.scrollHeight > body.clientHeight + 1)
+    measure()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
+    observer?.observe(body)
+    return () => observer?.disconnect()
+  }, [description, expanded])
+  if (!description) return <div className="text-xs text-muted">No description available</div>
+  return (
+    <>
+      <div
+        ref={text}
+        style={{
+          fontSize: 13,
+          lineHeight: 1.55,
+          color: 'var(--color-text)',
+          whiteSpace: 'pre-wrap',
+          overflowWrap: 'anywhere',
+          ...(expanded ? {} : { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 5, overflow: 'hidden' }),
+        }}
+      >
+        {description}
+      </div>
+      {(canExpand || expanded) && (
+        <button
+          type="button"
+          onClick={() => setExpanded(value => !value)}
+          aria-expanded={expanded}
+          className="mt-2 text-xs text-accent underline underline-offset-2 hover:text-text"
+        >
+          {expanded ? 'Show less' : 'Read more'}
+        </button>
+      )}
+    </>
+  )
+}
+
+// Standalone description preserves access to the complete overview.
+export function DescriptionPanel({ game = {}, hideHeading = false }) {
+  return (
+    <section aria-label="Description" className="bg-secondary border border-border p-2">
+      {!hideHeading && <h2 className="mb-2 text-lg font-semibold">Description</h2>}
+      <DescriptionText description={htmlToText(game.overview)} />
+    </section>
+  )
+}
+
+// Keep the legacy About composition compatible while the separate panels can
+// be placed independently.
+export default function InfoPanel({ game, selectedVersion, latestVersion, isUpdateAvailable }) {
+  const { src: capsuleUrl, failed: capsuleFailed } = useImageFallback(coverCandidates(game, selectedVersion))
+  const showCapsule = capsuleUrl && !capsuleFailed
 
   const description = htmlToText(game.overview)
   const threadId = String(game.f95_id || game.f95Id || '')
@@ -41,12 +128,7 @@ export default function InfoPanel({ game, selectedVersion, latestVersion, isUpda
       <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         {showCapsule && (
           <div style={{ flexShrink: 0, width: 200, maxWidth: '100%' }}>
-            <SafeImage
-              src={capsuleUrl}
-              alt={`${game.title || 'Game'} box art`}
-              fallbackLabel="Box art unavailable"
-              style={{ width: '100%', height: 'auto', maxHeight: 300, objectFit: 'contain', objectPosition: 'top', display: 'block', borderRadius: 4 }}
-            />
+            <CoverArtwork game={game} src={capsuleUrl} />
           </div>
         )}
 
@@ -54,23 +136,7 @@ export default function InfoPanel({ game, selectedVersion, latestVersion, isUpda
           <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--color-muted)', textTransform: 'uppercase', marginBottom: 8 }}>
             About
           </div>
-          {description ? (
-            <div
-              style={{
-                fontSize: 13,
-                lineHeight: 1.55,
-                color: 'var(--color-text)',
-                whiteSpace: 'pre-wrap',
-                overflowWrap: 'anywhere',
-              }}
-            >
-              {description}
-            </div>
-          ) : (
-            <div style={{ color: 'var(--color-muted)', fontSize: 13 }}>No description available</div>
-          )}
-
-
+          <DescriptionText description={description} />
         </div>
       </div>
     </div>

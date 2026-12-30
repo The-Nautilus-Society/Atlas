@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import GogIcon from '../ui/GogIcon.jsx'
+import { useState, useEffect, useRef } from 'react'
+import { PREVIEW_BACK_EVENT } from '../../lib/keyboardShortcuts.js'
+import ProviderIcon from './ProviderIcon.jsx'
 
 // External links for the details page, with DLC folded under the game they
 // belong to and COLLAPSED by default.
@@ -15,9 +16,7 @@ import GogIcon from '../ui/GogIcon.jsx'
 // Hiding it would lose a real store page, and an admin who typed it as DLC
 // still told us something worth showing, so it keeps its badge.
 
-const iconFor = (link) => (link.iconImage
-  ? <GogIcon size={16} style={{ width: 18, color: 'var(--color-muted)' }} />
-  : <i className={link.icon} style={{ width: 18, textAlign: 'center', color: 'var(--color-muted)' }} aria-hidden="true"></i>)
+const iconFor = (link) => <ProviderIcon link={link} />
 
 // key/value collide across rows -- several Steam appids all carry the key
 // "steam_appid" -- so the value is part of the React key. With only one appid
@@ -132,3 +131,39 @@ const ExternalLinksSection = ({ groups = [], onEditLinks }) => {
 }
 
 export default ExternalLinksSection
+
+// The compact banner uses only bundled icons. The overflow keeps every URL
+// and DLC child accessible even if there are more links than fit in the row.
+export function ExternalLinksBar({ groups = [], onEditLinks, onOpenChange }) {
+  const [expanded, setExpanded] = useState(false)
+  const host = useRef(null)
+  useEffect(() => {
+    if (!expanded) return
+    onOpenChange?.(true)
+    const dismiss = () => setExpanded(false)
+    const back = event => { if (!event.defaultPrevented) { event.preventDefault(); dismiss() } }
+    const key = event => { if (event.key === 'Escape') back(event) }
+    const pointer = event => { if (!host.current?.contains(event.target)) dismiss() }
+    window.addEventListener(PREVIEW_BACK_EVENT, back)
+    window.addEventListener('keydown', key)
+    window.addEventListener('pointerdown', pointer)
+    return () => {
+      window.removeEventListener(PREVIEW_BACK_EVENT, back)
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('pointerdown', pointer)
+      onOpenChange?.(false)
+    }
+  }, [expanded, onOpenChange])
+  const featured = groups.filter(group => group.url).slice(0, 7)
+  const showMore = featured.length !== groups.length || groups.some(group => group.dlc?.length)
+  if (!groups.length && !onEditLinks) return null
+  return <div ref={host} className="relative flex flex-wrap justify-end gap-1" aria-label="External links">
+    {featured.map(link => <button key={rowKey(link)} type="button" title={link.label} aria-label={`Open ${link.label} ${link.value}`}
+      className="grid h-8 min-w-8 place-items-center rounded border border-border bg-primary/90 px-1 hover:bg-selected"
+      onClick={() => window.electronAPI?.openExternalUrl?.(link.url)}>{iconFor(link)}</button>)}
+    {showMore && <button type="button" title="More external links" aria-label="More external links" aria-expanded={expanded}
+      className="grid h-8 min-w-8 place-items-center rounded border border-border bg-primary/90 px-1 hover:bg-selected" onClick={() => setExpanded(!expanded)}>⋯</button>}
+    {onEditLinks && <button type="button" title="Edit external links" aria-label="Edit external links" className="grid h-8 min-w-8 place-items-center rounded border border-border bg-primary/90 px-1 hover:bg-selected" onClick={onEditLinks}><i className="fas fa-pen" aria-hidden="true"/></button>}
+    {expanded && <div className="absolute top-full right-0 mt-1 z-40 max-h-60 max-w-sm overflow-auto rounded border border-border bg-secondary p-2 shadow-lg"><ExternalLinksSection groups={groups}/></div>}
+  </div>
+}

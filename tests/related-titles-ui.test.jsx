@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {test, expect, vi, afterEach} from 'vitest'
-import {render, screen, cleanup, fireEvent, act, waitFor} from '@testing-library/react'
+import {render, screen, cleanup, fireEvent, act, waitFor, within} from '@testing-library/react'
 import RelatedTitlesPanel, { useRelatedTitles } from '../src/components/detail/page/RelatedTitles.jsx'
 import GameDetailPage from '../src/components/detail/GameDetailPage.jsx'
 import { DEFAULT_DETAIL_LAYOUT, normalizeDetailLayout } from '../src/components/detail/page/DetailPanelGrid.jsx'
@@ -50,6 +50,7 @@ test('real detail layout editor persists split mode; active Discovery never load
   await screen.findByRole('button',{name:'Open Creator fixture'})
   expect(screen.getAllByTestId('related-banner-row')).toHaveLength(2)
   fireEvent.click(screen.getByTitle('Edit panel layout'))
+  fireEvent.click(screen.getByRole('button',{name:'Related titles settings'}))
   const split=screen.getByLabelText('Split related title rows')
   expect(split.checked).toBe(true)
   await act(async()=>fireEvent.click(split))
@@ -112,6 +113,7 @@ test('related block participates in native drag-drop editor and size changes pre
   const related=screen.getByTestId('related-titles')
   const drag=related.parentElement.parentElement.querySelector('[title="Drag to move this panel"]')
   expect(drag).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Related titles settings'}))
   await act(async()=>fireEvent.change(screen.getByLabelText('Related banner size'),{target:{value:'small'}}))
   expect(screen.getByRole('button',{name:'Open Creator fixture'}).style.zoom).toBe('0.6')
   expect(config.Appearance.detailRelatedBannerSize).toBe('small')
@@ -119,6 +121,7 @@ test('related block participates in native drag-drop editor and size changes pre
   expect(screen.getByTestId('related-banner-row').classList.contains('flex-wrap')).toBe(true)
   expect(config.Appearance.detailRelatedDisplay).toBe('grid')
   expect(getCatalogGames).toHaveBeenCalledTimes(2)
+  fireEvent.click(within(screen.getByRole('dialog',{name:'Related titles settings'})).getByRole('button',{name:'Done'}))
   fireEvent.dragStart(drag)
   await act(async()=>fireEvent.drop(screen.getByText('Drop here for a full-width row (top)')))
   const saved=JSON.parse(config.Appearance.detailLayout)
@@ -131,8 +134,10 @@ test('related block participates in native drag-drop editor and size changes pre
   await screen.findByRole('button',{name:'Open Creator fixture'})
   expect(screen.getByRole('button',{name:'Open Creator fixture'}).style.zoom).toBe('0.6')
   fireEvent.click(screen.getByTitle('Edit panel layout'))
+  fireEvent.click(screen.getByRole('button',{name:'Related titles settings'}))
   expect(screen.getByLabelText('Related banner size').value).toBe('small')
   expect(screen.getByLabelText('Related display').value).toBe('grid')
+  fireEvent.click(within(screen.getByRole('dialog',{name:'Related titles settings'})).getByRole('button',{name:'Done'}))
   await act(async()=>fireEvent.click(screen.getByText('Reset to defaults')))
   expect(config.Appearance.detailRelatedBannerSize).toBe('normal')
   expect(config.Appearance.detailRelatedDisplay).toBe('row')

@@ -45,7 +45,7 @@ export function useRelatedTitles(game, enabled = true) {
   return {identity, groups}
 }
 
-export default function RelatedTitles({groups, split = false, editing = false, bannerSize = 'normal', display = 'row', onSelect}) {
+export default function RelatedTitles({groups, split = false, editing = false, bannerSize = 'normal', display = 'row', hideHeading = false, onSelect}) {
   const [selected, setSelected] = useState('creator')
   const pending = groups.creator === null || groups.similar === null
   const names = {creator:'Same creator', similar:'Similar titles'}
@@ -58,7 +58,7 @@ export default function RelatedTitles({groups, split = false, editing = false, b
   return <div className="space-y-3 min-w-0" data-testid="related-titles">
     {modes.map(mode => <section key={mode} aria-label={names[mode]} className="border border-border bg-secondary p-2 min-w-0">
       <div className="flex items-center gap-2 mb-2 flex-wrap">
-        {split ? <h2 className="text-lg font-semibold">{names[mode]}</h2>
+        {split ? !hideHeading && <h2 className="text-lg font-semibold">{names[mode]}</h2>
           : Object.entries(names).map(([key,label]) => <button key={key} type="button"
             aria-pressed={mode === key} disabled={!groups[key]?.length}
             className={'rounded border border-border px-3 py-1 text-sm disabled:opacity-40 '+(mode === key ? 'bg-selected' : 'bg-primary hover:bg-selected')}

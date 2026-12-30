@@ -689,7 +689,7 @@ const App = () => {
     (libraryView === 'collections' || (activeFilters?.collectionIds?.length || 0) > 0)
 
   const toast = useToast()
-  const { progress: changelogProgress, refresh: refreshF95Changelogs, stop: stopF95Changelogs } = useF95ChangelogRefresh(toast)
+  const { progress: changelogProgress, refresh: refreshF95Changelogs, refreshDetected: refreshDetectedF95Changelogs, stop: stopF95Changelogs } = useF95ChangelogRefresh(toast)
   const { appUpdateNotice, appUpdateActionBusy, checkAppUpdate, handleUpdateStatus, handleAppUpdateAction } = useAppUpdate(setDbUpdateStatus)
   const [changelogView, setChangelogView] = useState(null)
   const updateHistoryId = useRef('app-update-status')
@@ -1777,6 +1777,7 @@ const App = () => {
     setDbUpdateStatus({ text: 'Checking database updates...', progress: 0, total: 0 })
     try {
       const result = await window.electronAPI.checkDbUpdates()
+      if (result.success) refreshDetectedF95Changelogs(result.updatedF95Threads)
       if (!result.success) {
         setDbUpdateStatus({ text: `Error: ${result.error}`, progress: 0, total: 100 })
       } else if (result.total === 0) {
@@ -1796,7 +1797,7 @@ const App = () => {
     } finally {
       dbUpdateRunningRef.current = false
     }
-  }, [clearDbUpdateStatusSoon])
+  }, [clearDbUpdateStatusSoon, refreshDetectedF95Changelogs])
 
   // The nav "Updates" button opens a CHOOSER now. Refreshing library metadata is
   // still what one of its entries does — and still runs the online DB catalog
@@ -1853,7 +1854,8 @@ const App = () => {
     ;(async () => {
       try {
         try {
-          await window.electronAPI.checkDbUpdates()
+          const updates = await window.electronAPI.checkDbUpdates()
+          if (updates.success) refreshDetectedF95Changelogs(updates.updatedF95Threads)
         } catch (e) {
           console.error('DB update during library refresh failed:', e)
         }
@@ -1876,7 +1878,7 @@ const App = () => {
         setRefreshLibraryBusy(false)
       }
     })()
-  }, [refreshLibraryBusy, fetchGames])
+  }, [refreshLibraryBusy, fetchGames, refreshDetectedF95Changelogs])
 
   // ── Actions ────────────────────────────────────────────────────────────────
 

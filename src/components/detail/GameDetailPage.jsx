@@ -2,7 +2,7 @@ import LinuxLaunchOptions from './LinuxLaunchOptions.jsx'
 import { useState, useEffect, useRef } from 'react'
 import RatingModal from './RatingModal.jsx'
 import {
-  PERSONAL_RATING_CATEGORIES, RATING_MAX,
+  PERSONAL_RATING_CATEGORIES,
   computeOnlineRating, computeRatingAverage, readRatingsFromGame,
 } from '../../utils/ratingCategories.js'
 import { canEditTags as canEditTagsFor } from '../../utils/tagEditing.js'
@@ -11,14 +11,14 @@ import HeroBanner from './page/HeroBanner.jsx'
 import { detailKeyDirection } from '../../utils/detailGalleryNavigation.js'
 import ActionBar from './page/ActionBar.jsx'
 import LatestVersionToggle from './page/LatestVersionToggle.jsx'
-import InfoPanel from './page/InfoPanel.jsx'
+import { CoverPanel, DescriptionPanel, hasCoverArt } from './page/InfoPanel.jsx'
 import TitleChangelog from './page/TitleChangelog.jsx'
 import PreviewLightbox from './page/PreviewLightbox.jsx'
 import HoverVideo from './page/HoverVideo.jsx'
 import DetailPanelGrid, { DEFAULT_DETAIL_LAYOUT } from './page/DetailPanelGrid.jsx'
 import DetailTagsPanel from './page/DetailTagsPanel.jsx'
 import RelatedTitles, { normalizeRelatedBannerSize, normalizeRelatedDisplay, useRelatedTitles } from './page/RelatedTitles.jsx'
-import SearchableDetailValue from './page/SearchableDetailValue.jsx'
+import DetailMetadataPanel, { DetailMetadataFieldsControl, DEFAULT_DETAIL_METADATA_FIELDS, normalizeDetailMetadataFields } from './page/DetailMetadataPanel.jsx'
 import { isSecondaryModeClick, detailFieldForLabel, escClosesDetail } from '../../utils/metadataSearch.js'
 import SafeImage from '../ui/SafeImage.jsx'
 import ConfirmModal from '../ui/ConfirmModal.jsx'
@@ -28,7 +28,7 @@ import RefreshMediaModal from '../ui/RefreshMediaModal.jsx'
 import {
   LAUNCH_STATE, filterOutBanner, formatPlaytime,
   sortVersionsDesc, getRunnableVersions, getDefaultVersion, isVideoUrl, formatReleaseDate,
-  isSteamGame, getMappedSteamAppId, getMappedGogId, resolveDeveloper, formatLanguages, getCategoryIcon, splitCsv,
+  isSteamGame, getMappedSteamAppId, getMappedGogId, resolveDeveloper, formatLanguages, splitCsv,
   seasonLogoOverride, dedupePreviewsForDisplay,
 } from './page/gameDetailUtils.js'
 import { buildGroupedGameLinks, gogStoreUrl } from './gameLinks.js'
@@ -37,7 +37,7 @@ import { parseExternalIds } from './externalLinks.js'
 import InstallSourceModal from './page/InstallSourceModal.jsx'
 import PlayVersionModal from './page/PlayVersionModal.jsx'
 import { resolveInstallSources } from './page/installSources.js'
-import ExternalLinksSection from './ExternalLinksSection.jsx'
+import { ExternalLinksBar } from './ExternalLinksSection.jsx'
 import ExternalLinksEditor from './ExternalLinksEditor.jsx'
 import PlaystatePicker from '../ui/PlaystatePicker.jsx'
 import { effectiveTitlePlaystate } from '../../utils/playstates.js'
@@ -254,7 +254,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const [editingLayout, setEditingLayout] = useState(false)
   // The About/description panel is hidden by default; toggled by the info
   // button in the action bar. Its Read More expansion is internal to the panel.
-  const [showInfo, setShowInfo] = useState(false)
+  const [panelPrefs, setPanelPrefs] = useState({})
+  const [detailFields, setDetailFields] = useState(DEFAULT_DETAIL_METADATA_FIELDS)
+  const [versionPickerOpen, setVersionPickerOpen] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const panelSaveQueue = useRef(Promise.resolve())
   const [changelogOpen, setChangelogOpen] = useState(false)
   // True once the sticky ActionBar has "stuck" (user scrolled past the hero).
   // Drives moving the Back button from the hero into the ActionBar.
@@ -411,7 +415,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   }, [game?.record_id, game?.isCatalogEntry, selectedVersion?.version_id, selectedVersion?.source_app_id])
 
   useEffect(() => {
-    setShowInfo(false)
+    setVersionPickerOpen(false)
+    setAdvancedOpen(false)
     setLightboxIndex(null)
     // Seed synchronously from the derived flag so the panel renders the correct
     // state immediately — and, when the game prop changes on an already-mounted
@@ -479,6 +484,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         if (!canceled) setMetadataSourceOrder(config?.Metadata?.sourceOrder ?? null)
         // Load the shared detail-panel layout.
         if (!canceled) {
+          try { setPanelPrefs(JSON.parse(config?.Appearance?.detailPanelPrefs || '{}') || {}) } catch { setPanelPrefs({}) }
+          try { setDetailFields(normalizeDetailMetadataFields(JSON.parse(config?.Appearance?.detailMetadataFields || 'null'))) } catch { setDetailFields(DEFAULT_DETAIL_METADATA_FIELDS) }
           setRelatedSplit(config?.Appearance?.detailRelatedSplit === true || config?.Appearance?.detailRelatedSplit === 'true')
           setRelatedBannerSize(normalizeRelatedBannerSize(config?.Appearance?.detailRelatedBannerSize))
           setRelatedDisplay(normalizeRelatedDisplay(config?.Appearance?.detailRelatedDisplay))
@@ -582,7 +589,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // Escape closes the page, but only when nothing else owns the key: the
   // lightbox closes itself and open modals keep focus.
   useEffect(() => {
-    const modalOpen = changelogOpen || ratingModalOpen || refreshModalOpen || installSourceModalOpen || playPickerOpen || externalLinksModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
+    const modalOpen = versionPickerOpen || advancedOpen || changelogOpen || ratingModalOpen || refreshModalOpen || installSourceModalOpen || playPickerOpen || externalLinksModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
     const onKey = (event) => {
       if (navigation && !navigation.discovery && !navigation.busy) {
         const direction = detailKeyDirection(event, { blocked: navigationBlocked || modalOpen || lightboxIndex !== null || editingLayout || wishlistBusy || blacklistBusy })
@@ -603,7 +610,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [lightboxIndex, changelogOpen, ratingModalOpen, refreshModalOpen, installSourceModalOpen, playPickerOpen, externalLinksModalOpen, linuxLaunchOpen, folderError, dialog, onBack, navigation, navigationBlocked, editingLayout, wishlistBusy, blacklistBusy])
+  }, [lightboxIndex, versionPickerOpen, advancedOpen, changelogOpen, ratingModalOpen, refreshModalOpen, installSourceModalOpen, playPickerOpen, externalLinksModalOpen, linuxLaunchOpen, folderError, dialog, onBack, navigation, navigationBlocked, editingLayout, wishlistBusy, blacklistBusy])
 
   // Authoritative launch state, driven by the main process: RUNNING is held for
   // the lifetime of the game process (tracked launches) and released on exit.
@@ -730,9 +737,6 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     Number(game.rating) > 0 ? 'F95' : null,
     Number(game.lewdcornerRating) > 0 ? 'LewdCorner' : null,
   ].filter(Boolean)
-  const personalRatedCount = PERSONAL_RATING_CATEGORIES.filter(
-    ({ gameKey }) => Number(game?.[gameKey]) > 0,
-  ).length
   // onSaved refreshes the record so the library grid and filter sidebar pick up
   // the new tag list rather than showing a stale one until the next navigation.
   const tagState = useTagState(game?.record_id, {
@@ -841,7 +845,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // an explicit choice, even if one build is currently selected for metadata.
   const openPlay = () => {
     if (launchState !== LAUNCH_STATE.IDLE || !canLaunch) return
-    if (runnableVersions.length === 1) launchSelectedGame(runnableVersions[0])
+    const selected = runnableVersions.find(v => v.version_id != null && v.version_id === selectedVersion?.version_id)
+    if (selected) launchSelectedGame(selected)
+    else if (runnableVersions.length === 1) launchSelectedGame(runnableVersions[0])
     else setPlayPickerRecordId(game.record_id)
   }
 
@@ -873,15 +879,15 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     if (!websiteUrl) return
     await window.electronAPI.openExternalUrl(websiteUrl)
   }
-  const openGog = gogId
-    ? async () => {
-        const url = gogStoreUrl(game, gogId)
-        await window.electronAPI.openExternalUrl(url)
-      }
-    : null
-  const openSteam = activeSteamAppId
-    ? async () => { await window.electronAPI.openExternalUrl(`steam://nav/games/details/${activeSteamAppId}`) }
-    : null
+  const getVersionSteamAppId = version => {
+    if (!version || (version.source !== 'steam' && !isSteamInstallPath(version.game_path))) return null
+    const id = version.source_app_id ?? version.sourceAppId ?? steamAppId
+    return /^\d+$/.test(String(id || '')) ? id : null
+  }
+  const openVersionSteam = async version => {
+    const id = getVersionSteamAppId(version)
+    if (id) await window.electronAPI.openExternalUrl(`steam://nav/games/details/${id}`)
+  }
   // After handing an install/uninstall to the Steam client, its work happens
   // asynchronously and out of our control. Best-effort: re-pull the record a few
   // seconds later so the installed state / Play button updates without the user
@@ -929,20 +935,20 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     sourceOrder: metadataSourceOrder,
   })
 
-  const uninstallSteam = activeSteamAppId && canManageLocalTitle && canLaunch
-    ? async () => {
-        openConfirm({
-          title: 'Uninstall via Steam',
-          body: `Ask Steam to uninstall "${game.title}"?\n\nAtlas will keep this title and its metadata. Atlas local files are not deleted by this action.`,
-          confirmLabel: 'Uninstall',
-          tone: 'danger',
-          onConfirm: () => runDialogAction(async () => {
-            await window.electronAPI.openExternalUrl(`steam://uninstall/${activeSteamAppId}`)
-            scheduleInstalledStateRefresh()
-          }),
-        })
-      }
-    : null
+  const uninstallVersionSteam = version => {
+    const id = getVersionSteamAppId(version)
+    if (!id || !canManageLocalTitle || version.isInstalled !== true) return
+    openConfirm({
+      title: 'Uninstall via Steam',
+      body: `Ask Steam to uninstall "${game.title}" (${version.version || 'selected version'})? Atlas will keep the title and its metadata.`,
+      confirmLabel: 'Uninstall',
+      tone: 'danger',
+      onConfirm: () => runDialogAction(async () => {
+        await window.electronAPI.openExternalUrl(`steam://uninstall/${id}`)
+        scheduleInstalledStateRefresh()
+      }),
+    })
+  }
 
   // The catalog's latest version string, used by the "Use latest version"
   // toggle (#197) in the Library's Update / Import panel.
@@ -1286,41 +1292,50 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     }
   }
 
-  // Persist the shared detail-panel layout to config (Appearance.detailLayout).
-  const handleLayoutChange = async (nextLayout, resetRelated = false) => {
-    setDetailLayout(nextLayout)
-    if (resetRelated) {
-      setRelatedSplit(false)
-      setRelatedBannerSize('normal')
-      setRelatedDisplay('row')
-    }
-    try {
+  const saveAppearance = (patch) => {
+    panelSaveQueue.current = panelSaveQueue.current.catch(() => {}).then(async () => {
       const config = await window.electronAPI.getConfig()
-      const newConfig = {
-        ...config,
-        Appearance: { ...config.Appearance, detailLayout: JSON.stringify(nextLayout), ...(resetRelated ? {detailRelatedSplit:false, detailRelatedBannerSize:'normal', detailRelatedDisplay:'row'} : {}) },
-      }
-      const result = await window.electronAPI.saveSettings(newConfig)
-      if (result?.success === false) console.error('Failed to save detail layout:', result.error)
-    } catch (err) {
-      console.error('Failed to save detail layout:', err)
-    }
-  }
-
-  // Keep related presentation preferences separate from the drag layout JSON.
-  const changeRelatedOption = async (key, value, setValue, previous) => {
-    setValue(value)
-    try {
-      const config = await window.electronAPI.getConfig()
-      const result = await window.electronAPI.saveSettings({
-        ...config, Appearance: {...config.Appearance, [key]: value},
-      })
+      const result = await window.electronAPI.saveSettings({ ...config, Appearance: { ...config.Appearance, ...patch } })
       if (result?.success === false) throw new Error(result.error)
-    } catch (err) {
-      setValue(previous)
-      console.error('Failed to save related title option:', err)
-    }
+    }).catch(error => console.error('Failed to save detail options:', error))
   }
+  const handleLayoutChange = (layout, reset = false) => {
+    setDetailLayout(layout)
+    const patch = { detailLayout: JSON.stringify(layout) }
+    if (reset) {
+      setRelatedSplit(false); setRelatedBannerSize('normal'); setRelatedDisplay('row')
+      setPanelPrefs({}); setDetailFields(DEFAULT_DETAIL_METADATA_FIELDS)
+      Object.assign(patch, { detailRelatedSplit:false, detailRelatedBannerSize:'normal', detailRelatedDisplay:'row', detailPanelPrefs:'{}', detailMetadataFields:JSON.stringify(DEFAULT_DETAIL_METADATA_FIELDS) })
+    }
+    saveAppearance(patch)
+  }
+  const changeRelatedOption = (key, value, setValue) => { setValue(value); saveAppearance({ [key]: value }) }
+  const updatePanel = (id, patch) => {
+    const next = { ...panelPrefs, [id]: { ...panelPrefs[id], ...patch } }
+    setPanelPrefs(next); saveAppearance({ detailPanelPrefs: JSON.stringify(next) })
+  }
+  const hideHeading = id => panelPrefs[id]?.hideHeading === true
+  const cap = Number(panelPrefs.previews?.maxWidth ?? 208)
+  const previewWidth = [0,120,160,208,280,360,480].includes(cap) ? cap : 208
+  const headingOption = id => <label className="flex items-center gap-2"><input type="checkbox" checked={!hideHeading(id)} onChange={e => updatePanel(id, {hideHeading:!e.target.checked})}/> Show panel heading and count</label>
+  const panelOptions = Object.fromEntries(Object.entries({videos:'Videos',previews:'Previews',versions:'Versions',cover:'Cover',description:'Description',details:'Details',tags:'Tags',related:'Related titles'}).map(([id,title])=>[id,{title,content:<div className="space-y-3">
+    {headingOption(id)}
+    {id === 'details' && <DetailMetadataFieldsControl metadataRows={metadataRows} fields={detailFields} onFieldsChange={fields => { setDetailFields(fields); saveAppearance({detailMetadataFields:JSON.stringify(fields)}) }}/>}
+    {id === 'previews' && <label className="flex items-center justify-between gap-3">Maximum thumbnail width <select className="bg-primary border border-border p-1" value={previewWidth} onChange={e=>updatePanel(id,{maxWidth:Number(e.target.value)})}>{[120,160,208,280,360,480,0].map(v=><option key={v} value={v}>{v ? v+' px':'Unlimited'}</option>)}</select></label>}
+    {id === 'versions' && <label className="flex items-center gap-2"><input type="checkbox" checked={panelPrefs.versions?.visible === true} onChange={e=>updatePanel(id,{visible:e.target.checked})}/> Show Versions panel</label>}
+    {id === 'related' && <><label className="flex items-center gap-2"><input type="checkbox" checked={relatedSplit} onChange={e=>changeRelatedOption('detailRelatedSplit',e.target.checked,setRelatedSplit)}/> Split related title rows</label><label className="flex items-center gap-2">Related banner size <select value={relatedBannerSize} onChange={e=>changeRelatedOption('detailRelatedBannerSize',normalizeRelatedBannerSize(e.target.value),setRelatedBannerSize)}>{['normal','compact','small'].map(v=><option key={v}>{v}</option>)}</select></label><label className="flex items-center gap-2">Related display <select value={relatedDisplay} onChange={e=>changeRelatedOption('detailRelatedDisplay',normalizeRelatedDisplay(e.target.value),setRelatedDisplay)}><option value="row">Horizontal row</option><option value="grid">Wrapping grid</option></select></label></>}
+  </div>}]))
+  const versionPicker = {
+    versions: versionOptions.filter(v => v.isInstalled === true), selectedVersionId: selectedVersion?.version_id,
+    onSelectVersion: selectVersion, onManageVersions: canManageLocalTitle ? () => openProperties('Versions') : null,
+    getSteamAppId: getVersionSteamAppId, onOpenSteam: openVersionSteam, onOpenFolder: openVersionFolder,
+    onVersionProperties: canManageLocalTitle ? () => openProperties('Versions') : null, onUninstallSteam: canManageLocalTitle ? uninstallVersionSteam : null,
+    onSetPlaystate: canManageLocalTitle ? (v,next) => handleSetVersionPlaystate(v.version_id,next) : null,
+    titlePlaystate, onSetTitlePlaystate: canManageLocalTitle ? handleSetTitlePlaystate : null, onOpenChange:setVersionPickerOpen,
+  }
+  const bannerLinks = websiteUrl && !externalLinkGroups.some(g=>g.url===websiteUrl)
+    ? [...externalLinkGroups,{key:'website',label:'Website',value:websiteUrl,url:websiteUrl,dlc:[]}]
+    : externalLinkGroups
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
@@ -1346,6 +1361,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         onBack={onBack}
         showBack={!barStuck}
         navigation={navigation}
+        externalLinks={<ExternalLinksBar key={game.record_id ?? game.catalogKey} groups={bannerLinks} onOpenChange={setAdvancedOpen} onEditLinks={canManageLocalTitle ? ()=>setExternalLinksModalOpen(true) : undefined}/>}
       />
 
       {Number(game?.atlas_removed_from_server) > 0 && (
@@ -1396,9 +1412,6 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         onRefreshMedia={refreshMetadataAndImages}
         onOpenWebsite={websiteUrl ? openWebsite : null}
         onOpenUpdate={onOpenUpdate ? (navigation?.discovery ? openDiscoveryDownload : () => onOpenUpdate(game)) : null}
-        onOpenSteam={openSteam}
-        onOpenGog={openGog}
-        onUninstallSteam={uninstallSteam}
         onToggleLocalImport={() => setShowLocalImportPanel((value) => !value)}
         onRemoveTitle={removeTitleFromLibrary}
         onDeleteTitle={deleteTitleAndFiles}
@@ -1406,8 +1419,14 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         showBack={barStuck}
         editingLayout={editingLayout}
         onToggleEditLayout={() => setEditingLayout((v) => !v)}
-        showInfo={showInfo}
-        onToggleInfo={() => setShowInfo((s) => !s)}
+        versionPicker={versionPicker}
+        onlineRating={onlineRating}
+        onlineRatingSources={onlineRatingSources}
+        personalRating={personalRatingsOverall}
+        canManagePersonalRatings={canManagePersonalRatings}
+        onRate={() => {setPersonalRatingsError('');setRatingModalOpen(true)}}
+        personalRatingsError={personalRatingsError}
+        onAdvancedOpenChange={setAdvancedOpen}
         onOpenChangelog={game.changelog || game.f95_id || game.f95Id ? () => setChangelogOpen(true) : null}
       />
 
@@ -1613,15 +1632,6 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         </div>
       )}
 
-      {showInfo && (
-        <InfoPanel
-          game={game}
-          selectedVersion={selectedVersion}
-          latestVersion={latestVersion}
-          isUpdateAvailable={game.isUpdateAvailable}
-        />
-      )}
-
       {/* Body — customizable 3-column panel grid (task: drag & drop). The
           previews/versions/rating/details/links/tags sections are panels;
           each is only included when it has content. */}
@@ -1630,17 +1640,6 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           <div className="mb-4 flex flex-wrap items-center gap-2 rounded border border-accent/50 bg-accent/10 px-3 py-2 text-sm">
             <i className="fas fa-up-down-left-right text-accent" aria-hidden="true"></i>
             <span className="flex-1">Editing layout — drag panels between columns, add/remove columns and set each column's width, or drop a panel into a full-width row. Changes save automatically.</span>
-            {onOpenRelated && <label className="flex items-center gap-2"><input type="checkbox" checked={relatedSplit} onChange={event => changeRelatedOption('detailRelatedSplit', event.target.checked, setRelatedSplit, relatedSplit)} /> Split related title rows</label>}
-            {onOpenRelated && <label className="flex items-center gap-2">Related banner size
-              <select className="bg-primary border border-border rounded px-2 py-1" value={relatedBannerSize} onChange={event => changeRelatedOption('detailRelatedBannerSize', normalizeRelatedBannerSize(event.target.value), setRelatedBannerSize, relatedBannerSize)}>
-                <option value="normal">Normal</option><option value="compact">Compact</option><option value="small">Small</option>
-              </select>
-            </label>}
-            {onOpenRelated && <label className="flex items-center gap-2">Related display
-              <select className="bg-primary border border-border rounded px-2 py-1" value={relatedDisplay} onChange={event => changeRelatedOption('detailRelatedDisplay', normalizeRelatedDisplay(event.target.value), setRelatedDisplay, relatedDisplay)}>
-                <option value="row">Horizontal row</option><option value="grid">Wrapping grid</option>
-              </select>
-            </label>}
             <button onClick={() => handleLayoutChange(DEFAULT_DETAIL_LAYOUT, true)} className="px-3 py-1 rounded border border-border bg-secondary hover:bg-selected">Reset to defaults</button>
             <button onClick={() => setEditingLayout(false)} className="px-3 py-1 rounded bg-accent text-white hover:bg-accentHover">Done</button>
           </div>
@@ -1649,13 +1648,16 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           layout={detailLayout}
           editing={editingLayout}
           onLayoutChange={handleLayoutChange}
+          panelOptions={panelOptions}
           panels={{
+            description: <DescriptionPanel game={game} hideHeading={hideHeading('description')}/>,
+            cover: hasCoverArt(game,selectedVersion) ? <CoverPanel game={game} selectedVersion={selectedVersion} hideHeading={hideHeading('cover')}/> : null,
             videos: videoPreviews.length > 0 ? (
               <section className="border border-border bg-secondary" style={{ padding: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                {!hideHeading('videos') && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                   <h2 className="text-lg font-semibold">Videos</h2>
                   <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>{videoPreviews.length} available</span>
-                </div>
+                </div>}
                 {/* Single row, scrolls horizontally. Each tile is a fixed height
                     (10% shorter than the previous ~180px row) with 16:9 width. */}
                 <div
@@ -1683,7 +1685,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
               <section className="border border-border bg-secondary" style={{ padding: 6 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <h2 className="text-lg font-semibold">Previews</h2>
+                    {!hideHeading('previews') && <h2 className="text-lg font-semibold">Previews</h2>}
                     {canManageLocalTitle && (
                       <button
                         type="button"
@@ -1696,12 +1698,12 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                       </button>
                     )}
                   </div>
-                  <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>{imagePreviews.length} available</span>
+                  {!hideHeading('previews') && <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>{imagePreviews.length} available</span>}
                 </div>
                 {imagePreviews.length > 0 ? (
                   <div
                     className="grid gap-3"
-                    style={{ gridTemplateColumns: `repeat(${Math.min(4, Math.max(1, imagePreviews.length))}, minmax(0, 1fr))` }}
+                    style={{ gridTemplateColumns: previewWidth ? `repeat(auto-fill,minmax(min(100%, ${previewWidth}px), ${previewWidth}px))` : `repeat(${Math.min(4, Math.max(1, imagePreviews.length))}, minmax(0, 1fr))` }}
                   >
                     {imagePreviews.map(({ url: preview, index }) => (
                       <div
@@ -1732,10 +1734,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                 )}
               </section>
             ),
-            versions: (
+            versions: panelPrefs.versions?.visible === true ? (
               <section className="bg-secondary border border-border p-2">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-                  <h2 className="text-lg font-semibold">Versions</h2>
+                  {!hideHeading('versions') && <h2 className="text-lg font-semibold">Versions</h2>}
                   {canManageLocalTitle && (
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                       <PlaystatePicker
@@ -1768,6 +1770,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                         onSelect={() => selectVersion(version)}
                         onSetPlaystate={(next) => handleSetVersionPlaystate(version.version_id, next)}
                         onOpenFolder={() => openVersionFolder(version)}
+                        getSteamAppId={getVersionSteamAppId}
+                        onOpenSteam={openVersionSteam}
+                        onVersionProperties={() => openProperties('Versions')}
+                        onUninstallSteam={uninstallVersionSteam}
+                        onActionsOpenChange={setAdvancedOpen}
                       />
                     ))}
                   </div>
@@ -1775,106 +1782,14 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                   <div style={{ color: 'var(--color-muted)' }}>No versions recorded</div>
                 )}
               </section>
-            ),
-            // Two ratings side by side, both out of 10 so they read against
-            // each other. Community scores are 0-5 at source and converted; the
-            // conversion lives in computeOnlineRating.
-            rating: (
-              <section className="bg-secondary border border-border p-2">
-                <h2 className="mb-3 text-lg font-semibold">Rating</h2>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-3 rounded border border-border bg-primary px-3 py-2">
-                    <div className="min-w-0">
-                      <div className="text-sm text-text">Online Rating</div>
-                      <div className="text-[11px] text-muted">
-                        {onlineRatingSources.length > 0
-                          ? `Average of ${onlineRatingSources.join(' and ')}`
-                          : 'No community scores found'}
-                      </div>
-                    </div>
-                    <span
-                      className="shrink-0 text-base font-bold tabular-nums"
-                      style={{ color: onlineRating === null ? 'var(--color-muted)' : 'var(--color-warning)' }}
-                    >
-                      {onlineRating === null ? 'Unrated' : `${onlineRating}/${RATING_MAX}`}
-                    </span>
-                  </div>
-
-                  {canManagePersonalRatings ? (
-                    <button
-                      type="button"
-                      onClick={() => { setPersonalRatingsError(''); setRatingModalOpen(true) }}
-                      title="Set your rating"
-                      className="flex w-full items-center justify-between gap-3 rounded border border-border bg-primary px-3 py-2 text-left transition-colors hover:border-accent"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm text-text">Personal Rating</div>
-                        <div className="text-[11px] text-muted">
-                          {personalRatingsOverall === null
-                            ? 'Click to rate this game'
-                            : `${personalRatedCount} of ${PERSONAL_RATING_CATEGORIES.length} categories rated`}
-                        </div>
-                      </div>
-                      <span
-                        className="shrink-0 text-base font-bold tabular-nums"
-                        style={{ color: personalRatingsOverall === null ? 'var(--color-muted)' : 'var(--color-warning)' }}
-                      >
-                        {personalRatingsOverall === null ? 'Unrated' : `${personalRatingsOverall}/${RATING_MAX}`}
-                      </span>
-                    </button>
-                  ) : (
-                    <div className="flex items-center justify-between gap-3 rounded border border-border bg-primary px-3 py-2">
-                      <div className="text-sm text-text">Personal Rating</div>
-                      <span className="shrink-0 text-sm text-muted">Unavailable</span>
-                    </div>
-                  )}
-                </div>
-                {personalRatingsError && (
-                  <div className="mt-2 text-xs text-danger">{personalRatingsError}</div>
-                )}
-              </section>
-            ),
-            details: (
-              <section className="bg-secondary border border-border p-2">
-                <h2 className="text-lg font-semibold mb-3">Details</h2>
-                <div className="space-y-2 text-sm">
-                  {metadataRows.map(([label, value]) => (
-                    <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: 6 }}>
-                      <span style={{ color: 'var(--color-muted)', flexShrink: 0 }}>{label}</span>
-                      <SearchableDetailValue label={label} value={value} defaultSearchMode={defaultSearchMode} onSearch={onSearchDetail} />
-                    </div>
-                  ))}
-
-                  {steam && categories.length > 0 && (
-                    <div style={{ paddingTop: 4 }}>
-                      <div style={{ color: 'var(--color-muted)', marginBottom: 6 }}>Category</div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        {[...new Set(categories)].map((cat) => (
-                          <div key={cat} style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
-                            <i className={getCategoryIcon(cat)} style={{ width: 16, textAlign: 'center', color: 'var(--color-muted)', flexShrink: 0, fontSize: 13 }} aria-hidden="true"></i>
-                            <SearchableDetailValue label="Category" value={cat} align="left" defaultSearchMode={defaultSearchMode} onSearch={onSearchDetail} />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {metadataRows.length === 0 && !(steam && categories.length > 0) && (
-                    <div style={{ color: 'var(--color-muted)' }}>No metadata available</div>
-                  )}
-                </div>
-              </section>
-            ),
-            links: <ExternalLinksSection
-              groups={externalLinkGroups}
-              onEditLinks={game.isCatalogEntry === true ? undefined : () => setExternalLinksModalOpen(true)}
-            />,
+            ) : editingLayout ? <section className="border border-border bg-secondary p-2 text-muted">Versions panel is hidden. Enable it in panel options.</section> : null,
+            details: <DetailMetadataPanel metadataRows={metadataRows} steam={steam} categories={categories} defaultSearchMode={defaultSearchMode} onSearchDetail={onSearchDetail} fields={detailFields} hideHeading={hideHeading('details')}/>,
             // Editable here as well as in the properties window. When an
             // override exists the editor is the source of truth; otherwise it
             // seeds from the catalog list, which is also what detailTags shows
             // for records the user has never touched.
             related: onOpenRelated && !navigation?.discovery && (relatedAvailable || editingLayout)
-              ? <RelatedTitles key={related.identity} groups={related.groups} split={relatedSplit} editing={editingLayout} bannerSize={relatedBannerSize} display={relatedDisplay} onSelect={onOpenRelated} />
+              ? <RelatedTitles key={related.identity} groups={related.groups} split={relatedSplit} editing={editingLayout} bannerSize={relatedBannerSize} display={relatedDisplay} hideHeading={hideHeading('related')} onSelect={onOpenRelated} />
               : editingLayout ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">Related titles</h2><p className="text-sm text-muted">Unavailable in this view.</p></section> : null,
             tags: (tagsEditable
               ? (tagState.tags.length > 0 || tagState.catalogTags.length > 0 || tagState.loading)
@@ -1890,6 +1805,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                 error={tagState.error}
                 onApplyTags={tagState.applyTags}
                 onResetTags={tagState.resetTags}
+                hideHeading={hideHeading('tags')}
                 readOnlyTags={detailTags}
                 onSearchTag={onSearchTag}
                 defaultSearchMode={defaultSearchMode}
