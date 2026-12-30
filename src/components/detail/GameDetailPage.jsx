@@ -12,6 +12,7 @@ import { detailKeyDirection } from '../../utils/detailGalleryNavigation.js'
 import ActionBar from './page/ActionBar.jsx'
 import LatestVersionToggle from './page/LatestVersionToggle.jsx'
 import InfoPanel from './page/InfoPanel.jsx'
+import TitleChangelog from './page/TitleChangelog.jsx'
 import PreviewLightbox from './page/PreviewLightbox.jsx'
 import HoverVideo from './page/HoverVideo.jsx'
 import DetailPanelGrid, { DEFAULT_DETAIL_LAYOUT } from './page/DetailPanelGrid.jsx'
@@ -254,6 +255,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // The About/description panel is hidden by default; toggled by the info
   // button in the action bar. Its Read More expansion is internal to the panel.
   const [showInfo, setShowInfo] = useState(false)
+  const [changelogOpen, setChangelogOpen] = useState(false)
   // True once the sticky ActionBar has "stuck" (user scrolled past the hero).
   // Drives moving the Back button from the hero into the ActionBar.
   const [barStuck, setBarStuck] = useState(false)
@@ -580,7 +582,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // Escape closes the page, but only when nothing else owns the key: the
   // lightbox closes itself and open modals keep focus.
   useEffect(() => {
-    const modalOpen = ratingModalOpen || refreshModalOpen || installSourceModalOpen || playPickerOpen || externalLinksModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
+    const modalOpen = changelogOpen || ratingModalOpen || refreshModalOpen || installSourceModalOpen || playPickerOpen || externalLinksModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
     const onKey = (event) => {
       if (navigation && !navigation.discovery && !navigation.busy) {
         const direction = detailKeyDirection(event, { blocked: navigationBlocked || modalOpen || lightboxIndex !== null || editingLayout || wishlistBusy || blacklistBusy })
@@ -601,7 +603,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [lightboxIndex, ratingModalOpen, refreshModalOpen, installSourceModalOpen, playPickerOpen, externalLinksModalOpen, linuxLaunchOpen, folderError, dialog, onBack, navigation, navigationBlocked, editingLayout, wishlistBusy, blacklistBusy])
+  }, [lightboxIndex, changelogOpen, ratingModalOpen, refreshModalOpen, installSourceModalOpen, playPickerOpen, externalLinksModalOpen, linuxLaunchOpen, folderError, dialog, onBack, navigation, navigationBlocked, editingLayout, wishlistBusy, blacklistBusy])
 
   // Authoritative launch state, driven by the main process: RUNNING is held for
   // the lifetime of the game process (tracked launches) and released on exit.
@@ -1361,7 +1363,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
 
       <ActionBar
         navigation={navigation}
-        navigationBlocked={navigationBlocked || wishlistBusy || blacklistBusy || discoveryDownloadBusy || editingLayout || playPickerOpen}
+        navigationBlocked={navigationBlocked || wishlistBusy || blacklistBusy || discoveryDownloadBusy || editingLayout || playPickerOpen || changelogOpen}
         discoveryActions={navigation?.discovery ? { wishlist: toggleWishlist, blacklist: blacklistGame, download: openDiscoveryDownload,
           canWishlist: canManageWishlist && !isWishlisted, canBlacklist, canDownload: !!(game.f95_id || game.f95Id || game.lc_id || game.lcId || game.lewdCornerId) } : null}
         game={game}
@@ -1406,6 +1408,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         onToggleEditLayout={() => setEditingLayout((v) => !v)}
         showInfo={showInfo}
         onToggleInfo={() => setShowInfo((s) => !s)}
+        onOpenChangelog={game.changelog || game.f95_id || game.f95Id ? () => setChangelogOpen(true) : null}
       />
 
       {linuxLaunchOpen && (
@@ -1895,6 +1898,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           }}
         />
       </div>
+
+      {changelogOpen && <TitleChangelog game={game} selectedVersion={actionVersion} onClose={() => setChangelogOpen(false)} />}
 
       <PreviewLightbox
         previews={previews}

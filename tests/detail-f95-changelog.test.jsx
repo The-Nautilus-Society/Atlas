@@ -1,19 +1,89 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import TitleChangelog from '../src/components/detail/page/TitleChangelog.jsx'
 import InfoPanel from '../src/components/detail/page/InfoPanel.jsx'
+import { PREVIEW_BACK_EVENT } from '../src/lib/keyboardShortcuts.js'
+import ActionBar from '../src/components/detail/page/ActionBar.jsx'
 
 afterEach(() => { cleanup(); delete window.electronAPI })
 
-test('About displays saved history offline and keeps it after an explicit failed refresh', async () => {
+test('The changelog overlay displays saved history offline and keeps it after an explicit failed refresh', async () => {
   window.electronAPI = {
     getCachedF95Changelog: vi.fn(async () => ({ changelog: 'Fixed saves', version: 'v2' })),
     updateLinksGet: vi.fn(async () => ({ ok: false, code: 'RATE_LIMITED', error: 'Try again later.' })),
   }
-  render(<InfoPanel game={{ title: 'Example', f95_id: 123, changelog: 'Old catalog history' }} />)
+  render(<TitleChangelog game={{ title: 'Example', f95_id: 123, changelog: 'Old catalog history' }} />)
   expect(await screen.findByText('Fixed saves')).toBeTruthy()
   expect(window.electronAPI.updateLinksGet).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Refresh from F95zone' }))
   expect((await screen.findByRole('status')).textContent).toBe('Try again later.')
   expect(screen.getByText('Fixed saves')).toBeTruthy()
+})
+
+test('cached version history renders a separate disclosure for each version without refetching', async () => {
+  window.electronAPI = {
+    getCachedF95Changelog: vi.fn(async () => ({
+      changelog: 'v0.10.0\n- Updated menus\n\nv0.9.1\n- Fixed saves\n\nv0.9\n- Added music\n\nv0.8\n- Added gallery',
+      version: 'v0.10.0',
+    })),
+    updateLinksGet: vi.fn(),
+  }
+  const { container } = render(<TitleChangelog game={{ title: 'Example', f95_id: 123 }} />)
+  await screen.findByText('v0.9.1', { selector: 'summary' })
+  const groups = [...container.querySelectorAll('details')]
+  expect(groups.map(group => group.querySelector('summary').textContent)).toEqual(['v0.10.0', 'v0.9.1', 'v0.9', 'v0.8'])
+  expect(groups.map(group => group.open)).toEqual([true, false, false, false])
+  expect(groups[1].textContent).toContain('- Fixed saves')
+  expect(groups[1].textContent).not.toContain('- Added music')
+  expect(window.electronAPI.updateLinksGet).not.toHaveBeenCalled()
+})
+
+test('unversioned notes, standalone alternate version labels and safe plain text survive grouping', () => {
+  const { container } = render(<TitleChangelog game={{ title: 'Example', changelog: 'General notes\nVersion 2.0:\nFix for v1.9 saves\n1.9a\n- Added settings' }} />)
+  const groups = [...container.querySelectorAll('details')]
+  expect(groups.map(group => group.querySelector('summary').textContent)).toEqual(['Version history', 'Version 2.0:', '1.9a'])
+  expect(groups[0].textContent).toContain('General notes')
+  expect(groups[1].textContent).toContain('Fix for v1.9 saves')
+  expect(groups[2].textContent).toContain('- Added settings')
+})
+
+test('filter cards after the selected installed or actual last-played version, keeping ambiguous notes', () => {
+  const game = { title: 'Example', last_played_version: '0.8', versions: [
+    { version: '0.9', version_id: 1, isInstalled: true, installState: 'installed' },
+    { version: '0.10', version_id: 2, isInstalled: false, installState: 'missing' },
+  ], changelog: 'General note\nv0.10.0\nNew menu\nv0.9a\nRevision\nv0.9\nOld menu\nv0.8\nFirst menu' }
+  const { container } = render(<TitleChangelog game={game} selectedVersion={game.versions[1]} />)
+  const filter = screen.getByRole('combobox', { name: 'Changelog filter' })
+  const titles = () => [...container.querySelectorAll('summary')].map(el => el.textContent)
+  fireEvent.change(filter, { target: { value: 'installed' } })
+  expect(titles()).toEqual(['Version history', 'v0.10.0', 'v0.9a'])
+  fireEvent.change(filter, { target: { value: 'played' } })
+  expect(titles()).toEqual(['Version history', 'v0.10.0', 'v0.9a', 'v0.9'])
+  fireEvent.change(filter, { target: { value: 'all' } })
+  expect(titles()).toContain('v0.8')
+})
+
+test('opens the title changelog from the main action bar', () => {
+  const open = vi.fn()
+  render(<ActionBar game={{ title: 'Example', f95_id: 123 }} onOpenChangelog={open} launchState="idle" />)
+  fireEvent.click(screen.getByRole('button', { name: 'Title changelog' }))
+  expect(open).toHaveBeenCalledOnce()
+})
+
+test('About no longer duplicates the changelog or starts a cache read', () => {
+  window.electronAPI = { getCachedF95Changelog: vi.fn() }
+  render(<InfoPanel game={{ title: 'Example', overview: 'Description', f95_id: 123, changelog: 'Old history' }} />)
+  expect(screen.getByText('Description')).toBeTruthy()
+  expect(screen.queryByText('Old history')).toBeNull()
+  expect(window.electronAPI.getCachedF95Changelog).not.toHaveBeenCalled()
+})
+
+test('mapped Back closes the changelog before the detail page', () => {
+  const onClose = vi.fn()
+  render(<TitleChangelog game={{ title: 'Example', changelog: 'v2\nFixed menu' }} onClose={onClose} />)
+  expect(screen.getByRole('dialog', { name: 'Example · Changelog' })).toBeTruthy()
+  const event = new Event(PREVIEW_BACK_EVENT, { cancelable: true })
+  expect(window.dispatchEvent(event)).toBe(false)
+  expect(onClose).toHaveBeenCalledOnce()
 })
