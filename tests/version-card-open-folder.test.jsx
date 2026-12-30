@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
+import { render, screen, within, cleanup, fireEvent, act } from '@testing-library/react'
 import fs from 'fs'
 import path from 'path'
 
@@ -211,7 +211,10 @@ test('Detail offers Play for the selected Galaxy-only version of a mixed title',
     render(<GameDetailPage game={{ ...GAME, gog_id: 601, versions, selected_version_id: 12 }} />)
     await act(async () => {})
     await act(async () => { fireEvent.click(screen.getByText('PLAY')) })
-    expect(launchGame).toHaveBeenCalledExactlyOnceWith({ recordId: 1, version: 'GOG' })
+    expect(launchGame).not.toHaveBeenCalled()
+    const picker = screen.getByRole('dialog', { name: 'Choose version to play' })
+    await act(async () => { fireEvent.click(within(picker).getByRole('button', { name: /GOG.*602/ })) })
+    expect(launchGame).toHaveBeenCalledExactlyOnceWith({ recordId: 1, versionId: 12, version: 'GOG' })
   } finally {
     window.electronAPI = previous
   }

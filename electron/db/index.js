@@ -503,6 +503,13 @@ const initializeDatabase = (dataDir) => {
         UNIQUE (record_id, original_url)
       );
     `);
+    // Local thread history, independent of the synced catalog and signed-in links.
+    db.run(`CREATE TABLE IF NOT EXISTS f95_changelog_cache (
+      f95_id TEXT PRIMARY KEY,
+      changelog TEXT NOT NULL,
+      version TEXT NOT NULL,
+      fetched_at INTEGER NOT NULL
+    );`);
     db.run(`CREATE INDEX IF NOT EXISTS idx_media_assets_record_type ON media_assets(record_id, asset_type);`);
     db.run(`
       CREATE TABLE IF NOT EXISTS wishlist_entries
@@ -949,6 +956,8 @@ const initializeDatabase = (dataDir) => {
     try {
       const { COLLECTIONS_DDL, COLLECTIONS_INDEXES } = require('./collections');
       for (const ddl of COLLECTIONS_DDL) db.run(ddl, () => {});
+      // Existing libraries need the same default-off column as fresh installs.
+      db.run(`ALTER TABLE collections ADD COLUMN hide_from_library INTEGER NOT NULL DEFAULT 0;`, () => {});
       for (const ddl of COLLECTIONS_INDEXES) db.run(ddl, () => {});
     } catch (err) {
       console.error('Failed to create collections schema:', err.message);

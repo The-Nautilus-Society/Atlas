@@ -574,3 +574,12 @@ test('acquired but uninstalled Browse rows have no ineffective Add or Blacklist 
   expect(labels(items)).not.toContain('Blacklist')
   expect(labels(buildGameContextMenu({ game: { ...game, isWishlisted: true } }))).toContain('Remove from Wishlist')
 })
+
+test('Browse context menu creates typed global rules only from catalog metadata', () => {
+  const game = { isCatalogEntry: true, engine: 'RenPy', status: 'Completed', f95_tags: 'demo-tag, demo_tag' }
+  const submenu = find(buildGameContextMenu({ game }), 'Globally hide from Browse').submenu
+  expect(submenu.map(row => row.data.rule)).toEqual([
+    { kind: 'engine', value: 'RenPy' }, { kind: 'status', value: 'Completed' }, { kind: 'tag', value: 'demo tag' },
+  ])
+  expect(find(buildGameContextMenu({ game: { ...game, isCatalogEntry: false, record_id: 5 } }), 'Globally hide from Browse')).toBeUndefined()
+})
