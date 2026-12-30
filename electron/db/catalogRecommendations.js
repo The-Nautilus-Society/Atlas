@@ -2,7 +2,7 @@
 
 const { readCatalogLibraryScope } = require('./catalogLibraryScope')
 const { splitTagSources } = require('./tagTokens')
-const { buildRatingAverageSql, COMMUNITY_RATING_SCALE } = require('./ratingCategories')
+const { buildRatingAverageSql } = require('./ratingCategories')
 const { BLACKLIST_ID_COLUMNS } = require('./blacklistSql')
 
 const all = (db, sql, params = []) => new Promise((resolve, reject) =>
@@ -134,8 +134,8 @@ const readRecommendationScores = async (db, patterns, rarity, tagWeights, creato
       postings.get(tag).push([i, strength * rarity.get(tag) / sum])
     }
   })
-  const candidates = await all(db, `SELECT catalog_key,tags_filter,creator,rating_best,
-    likes_best,release_date_ms,thread_publish_ms FROM catalog_index`)
+  const candidates = await all(db, `SELECT catalog_key,tags_filter,creator,likes_best,
+    release_date_ms,thread_publish_ms FROM catalog_index`)
   const scores = Object.create(null)
   const overlap = new Float64Array(patterns.length)
   const tags = new Map(Object.entries(tagWeights))
@@ -159,22 +159,20 @@ const readRecommendationScores = async (db, patterns, rarity, tagWeights, creato
       }
     }
     const extraTags = tokens.length - 1
-    // Keep explicit personal matches stronger than public ratings or generic
+    // Keep explicit personal matches stronger than popularity or generic
     // ownership; normalize the aggregate so huge libraries cannot swamp them.
     const example = 2.8 * best / (1 + 0.03 * extraTags)
     const affinity = 0.75 * Math.max(-1, Math.min(1, aggregate / ((1 + 0.12 * extraTags) * tagScale)))
       + 0.65 * (creators.get(normalizeCreator(row.creator)) || 0) / creatorScale
-    // The source projection already collapses aliases. Likes are a confidence
-    // proxy, not a review count; missing ratings remain neutral.
-    const likes = Math.max(0, Number(row.likes_best) || 0)
-    const rating = Number(row.rating_best)
-    const midpoint = COMMUNITY_RATING_SCALE / 2
-    const quality = rating > 0 ? Math.max(-1, Math.min(1, (rating - midpoint) / midpoint)) : 0
+    // Online ratings have no reliable review counts in the synced catalog;
+    // a perfect score from one or two reviews must not boost recommendations.
+    // Likes remain a small, separate popularity signal, not rating confidence.
+    const sourceLikes = Number(row.likes_best)
+    const likes = Number.isSafeInteger(sourceLikes) && sourceLikes > 2 ? sourceLikes - 2 : 0
     const release = row.release_date_ms > now ? null : validDate(row.release_date_ms)
       ? row.release_date_ms : validDate(row.thread_publish_ms) ? row.thread_publish_ms : null
     const recency = release ? Math.max(0, 1 - (now - release) / (180 * 86400000)) : 0
-    const score = example + affinity + 0.90 * quality * (0.35 + 0.65 * likes / (likes + 50))
-      + 0.20 * likes / (likes + 100) + 0.20 * recency
+    const score = example + affinity + 0.40 * likes / (likes + 100) + 0.20 * recency
     if (score !== 0) scores[row.catalog_key] = score
     // Keep the main process responsive on large catalogs during a cold start.
     if (i % 512 === 511) await new Promise(resolve => setImmediate(resolve))
