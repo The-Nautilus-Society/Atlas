@@ -249,13 +249,14 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const [relatedDisplay, setRelatedDisplay] = useState('row')
   // Keep fetched groups above the movable grid: toggling editing, dragging the
   // panel or changing card sizing must not refetch the recommendation queries.
-  const related = useRelatedTitles(game, Boolean(onOpenRelated && !navigation?.discovery))
+  const [panelPrefs, setPanelPrefs] = useState({})
+  const relatedUnseenOnly = panelPrefs.related?.unseenOnly === true
+  const related = useRelatedTitles(game, Boolean(onOpenRelated && !navigation?.discovery), relatedUnseenOnly)
   const relatedAvailable = related.groups.creator === null || related.groups.similar === null
     || Boolean(related.groups.creator.length || related.groups.similar.length)
   const [editingLayout, setEditingLayout] = useState(false)
   // The About/description panel is hidden by default; toggled by the info
   // button in the action bar. Its Read More expansion is internal to the panel.
-  const [panelPrefs, setPanelPrefs] = useState({})
   const [detailFields, setDetailFields] = useState(DEFAULT_DETAIL_METADATA_FIELDS)
   const [versionPickerOpen, setVersionPickerOpen] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
@@ -1336,7 +1337,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const renderRelated = (id, mode) => {
     const available = mode ? related.groups[mode] === null || Boolean(related.groups[mode]?.length) : relatedAvailable
     return onOpenRelated && !navigation?.discovery && (available || editingLayout)
-      ? <RelatedTitles key={related.identity} groups={related.groups} mode={mode} editing={editingLayout} bannerSize={widthForPanel(id)} display={displayForPanel(id)} hideHeading={hideHeading(id)} onSelect={onOpenRelated}/>
+      ? <RelatedTitles key={related.identity} groups={related.groups} mode={mode} editing={editingLayout} bannerSize={widthForPanel(id)} display={displayForPanel(id)} hideHeading={hideHeading(id)} unseenOnly={relatedUnseenOnly} unseenSimilar={related.unseenSimilar} onToggleUnseen={value=>updatePanel('related',{unseenOnly:value})} onSelect={onOpenRelated}/>
       : editingLayout ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">{mode === 'creator' ? 'Same creator' : mode === 'similar' ? 'Similar titles' : 'Related titles'}</h2><p className="text-sm text-muted">Unavailable in this view.</p></section> : null
   }
   const headingOption = id => <label className="flex items-center gap-2"><input type="checkbox" checked={!hideHeading(id)} onChange={e => updatePanel(id, {hideHeading:!e.target.checked})}/> Show panel heading and count</label>

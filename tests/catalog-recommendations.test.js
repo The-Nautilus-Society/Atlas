@@ -234,3 +234,28 @@ test('favorite examples beat the averaged library and coherent matches beat mixe
   expect(keys(onlineRatingFilter)).not.toContain('atlas:2004')
   expect(keys(onlineRatingFilter)).not.toContain('atlas:2008')
 })
+
+test('new-to-me similar mode filters actual installations and wishlist aliases before top twelve',async()=>{
+  await atlas(1800,'Exact filter seed','Filter QA','filter-only')
+  for(let i=0;i<14;i++){
+    const id=1801+i
+    await atlas(id,'A Filter '+String(i).padStart(2,'0'),'Other QA','filter-only')
+    if(i<7) await local(2801+i,id,'Other QA')
+    else await addWishlistEntry({atlas_id:id,title:'Filter wish'})
+  }
+  await atlas(1820,'Z New filter match','Other QA','filter-only')
+  await atlas(1821,'Z Owned missing filter match','Other QA','filter-only')
+  await local(2821,1821,'Other QA')
+  await run('UPDATE versions SET game_path=? WHERE record_id=?',[path.join(dir,'missing-filter-fixture'),2821])
+  await atlas(1822,'A Alias filter match','Other QA','filter-only',JSON.stringify({steam_appid:91822}))
+  await addWishlistEntry({steam_id:91822,title:'Wish alias'})
+  await rebuildCatalogIndex()
+  const options={relatedMode:'similar',relatedTo:{catalogKey:'atlas:1800'}}
+  const normal=await getCatalogGames(dir,false,options)
+  expect(normal.games.length).toBe(12)
+  expect(keys(normal)).not.toContain('atlas:1820')
+  const filtered=await getCatalogGames(dir,false,{...options,relatedUnseenOnly:true})
+  expect(keys(filtered)).toEqual(['atlas:1820','atlas:1821'])
+  expect(filtered.games.every(game=>!game.isWishlisted&&!game.hasInstalledVersion)).toBe(true)
+  expect(keys(await getCatalogGames(dir,false,options))).toEqual(keys(normal))
+})

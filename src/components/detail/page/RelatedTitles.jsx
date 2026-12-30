@@ -10,8 +10,9 @@ export const normalizeRelatedDisplay = value => ['grid', 'vertical'].includes(va
 
 // Prefetch each bounded row once, independently. The default creator row can
 // appear before similarity scoring completes; toggling or splitting never refetches.
-export function useRelatedTitles(game, enabled = true) {
+export function useRelatedTitles(game, enabled = true, unseenOnly = false) {
   const [result, setResult] = useState(null)
+  const [unseen, setUnseen] = useState(null)
   const recordId = Number(game?.record_id)
   const localId = Number.isSafeInteger(recordId) && recordId > 0 ? recordId : null
   const catalogKey = game?.catalogKey || (game?.atlas_id ? 'atlas:'+game.atlas_id
@@ -44,18 +45,38 @@ export function useRelatedTitles(game, enabled = true) {
     }
     return () => { canceled = true }
   },[catalogKey,localId,identity,enabled])
-  return {identity, groups}
+  useEffect(() => {
+    let canceled = false
+    if (!enabled || !unseenOnly || (!catalogKey && !localId)) {
+      setUnseen(null)
+      return
+    }
+    setUnseen(null)
+    window.electronAPI.getCatalogGames({
+      options:{relatedMode:'similar',relatedUnseenOnly:true,relatedTo:{catalogKey,recordId:localId}},
+    }).then(result=>{
+      if (!canceled) setUnseen({identity,games:(result?.games || []).map(normalizeGameForRenderer).filter(Boolean)})
+    }).catch(error=>{
+      if (!canceled) {
+        console.warn('Unseen similar titles unavailable:',error.message)
+        setUnseen({identity,games:[]})
+      }
+    })
+    return ()=>{canceled=true}
+  },[catalogKey,localId,identity,enabled,unseenOnly])
+  return {identity, groups, unseenSimilar:unseen?.identity===identity ? unseen.games : null}
 }
 
-export default function RelatedTitles({groups, mode = null, editing = false, bannerSize = 480, display = 'row', hideHeading = false, onSelect}) {
+export default function RelatedTitles({groups, mode = null, editing = false, bannerSize = 480, display = 'row', hideHeading = false, unseenOnly = false, unseenSimilar = null, onToggleUnseen, onSelect}) {
   const [selected, setSelected] = useState('creator')
   const template = useBannerTemplate('browse')
   const nativeWidth = template.type === 'layout' ? getBannerTotalSize(template.value).width : template.value.bannerWidth || 537
   const names = {creator:'Same creator', similar:'Similar titles'}
   const active = mode || (groups[selected]?.length ? selected : groups.creator?.length ? 'creator' : 'similar')
   const pending = mode ? groups[mode] === null : groups.creator === null || groups.similar === null
-  const items = groups[active]
-  if (!items?.length || (!mode && groups.creator === null)) return pending
+  const filtering = active === 'similar' && unseenOnly && Boolean(onToggleUnseen)
+  const items = filtering ? unseenSimilar : groups[active]
+  if ((!groups[active]?.length || (!mode && groups.creator === null))) return pending
     ? <div className="text-sm text-muted" role="status">Loading {mode ? names[mode].toLowerCase() : 'related titles'}…</div>
     : editing ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">{mode ? names[mode] : 'Related titles'}</h2><p className="text-sm text-muted">No matching titles for this game.</p></section> : null
   const cap = normalizeRelatedBannerSize(bannerSize)
@@ -63,14 +84,19 @@ export default function RelatedTitles({groups, mode = null, editing = false, ban
   const vertical = display === 'vertical'
   return <div className="min-w-0" data-testid="related-titles">
     <section aria-label={names[active]} className="border border-border bg-secondary p-2 min-w-0">
-      {(!mode || !hideHeading) && <div className="flex items-center gap-2 mb-2 flex-wrap">
-        {mode ? <h2 className="text-lg font-semibold">{names[active]}</h2>
+      {(!mode || !hideHeading || (active === 'similar' && onToggleUnseen)) && <div className="flex items-center gap-2 mb-2 flex-wrap">
+        {mode ? !hideHeading && <h2 className="text-lg font-semibold">{names[active]}</h2>
           : Object.entries(names).map(([key,label]) => <button key={key} type="button"
             aria-pressed={active === key} disabled={!groups[key]?.length}
             className={'rounded border border-border px-3 py-1 text-sm disabled:opacity-40 '+(active === key ? 'bg-selected' : 'bg-primary hover:bg-selected')}
             onClick={()=>setSelected(key)}>{label}{groups[key] === null ? '…' : ''}</button>)}
+        {active === 'similar' && onToggleUnseen && <button type="button" aria-pressed={unseenOnly}
+          title="Hide installed and wishlisted titles" className={'ml-auto rounded border border-border px-2 py-1 text-xs '+(unseenOnly?'bg-selected':'bg-primary hover:bg-selected')}
+          onClick={()=>onToggleUnseen(!unseenOnly)}>New to me</button>}
       </div>}
-      <div className={grid ? 'grid gap-3 py-2' : vertical ? 'flex flex-col gap-3 overflow-y-auto overflow-x-hidden py-2' : 'flex gap-3 overflow-x-auto overflow-y-hidden py-2'}
+      {filtering && items === null ? <p role="status" className="p-2 text-sm text-muted">Finding new similar titles…</p>
+        : filtering && !items.length ? <p className="p-2 text-sm text-muted">No uninstalled, non-wishlisted matches.</p>
+        : <div className={grid ? 'grid gap-3 py-2' : vertical ? 'flex flex-col gap-3 overflow-y-auto overflow-x-hidden py-2' : 'flex gap-3 overflow-x-auto overflow-y-hidden py-2'}
         style={grid ? {gridTemplateColumns:thumbnailGridColumns(cap,items.length)} : vertical ? {maxHeight:'min(60vh, 480px)'} : undefined}
         data-testid="related-banner-row" data-display={display}>
         {items.map(item=><div key={item.catalogKey} className="shrink-0 min-w-0" style={{width:grid ? '100%' : cap ? `min(100%, ${cap}px)` : '100%',maxWidth:cap || undefined,containerType:'inline-size'}} role="button" tabIndex={0}
@@ -81,7 +107,7 @@ export default function RelatedTitles({groups, mode = null, editing = false, ban
             <GameBanner game={item} templateScope="browse" onSelect={()=>onSelect(item)}/>
           </div>
         </div>)}
-      </div>
+      </div>}
     </section>
   </div>
 }

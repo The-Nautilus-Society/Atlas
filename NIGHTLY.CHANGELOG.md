@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Add a New to me toggle on Similar Titles that excludes installed and wishlisted games before ranking, making room for genuinely new suggestions (#588).
+
 - Make preview and related-banner thumbnail widths responsive maximums, separate Same Creator and Similar Titles into independently movable panels with their own matching size presets and vertical scrolling, and move pencil controls below panel content (#606, #588).
 
 - Redesign title detail controls with compact online and personal ratings, bundled offline provider favicons with dark contrast tiles and a viewport-sized links overflow in the banner, and a single hoverable icon per provider with precise links and DLC parents, and an advanced action menu; retain the existing layout editor (#606).
