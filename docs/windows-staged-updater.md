@@ -1,9 +1,11 @@
 # Windows staged update foundation (#561, #567)
 
-**Not an operational native updater yet.** Existing in-app NSIS updates are
-temporarily refused on Windows, including updates automatically installed
-at quit. Linux retains its existing updater. Checking for a new Windows
-release still works and explains the block.
+**Signed staged updates for writable Windows installations.** The legacy NSIS
+in-app update path remains refused, including auto-install-on-quit. Older
+clients need the one-time ZIP bridge in the README. A protected installation
+must migrate to a writable user-owned folder or continue manual updates.
+Linux retains its existing updater. Publication of the enabled candidate is
+conditional on the packaged native Windows gate.
 
 The existing NSIS `/D=` switch is **not** an isolation guarantee. Electron
 Builder resolves the previous uninstaller separately through HKLM/HKCU and
@@ -67,43 +69,24 @@ The caller must persist both signed manifests, exact installation identity
 and expected release metadata independently for restart recovery; these
 must not be trusted from a mutable renderer or workspace journal.
 
-## Remaining release gates (do not enable live activation before these)
+## Safety scope and remaining work
 
-- Nightly already pins the Atlas release public key and publishes signed manifests
-  and a verified Windows unpacked-runtime archive. Provision the separately
-  protected Stable signing environment before an approved Stable release, and
-  retain the signed manifest for each release used by the native updater. Do not rely on a
-  mutable manifest/hash served alongside an unsigned archive. Explicitly
-  preserve the existing stable/nightly installed-baseline policy even when
-  changing channels. Current older Windows clients need a manual safe bridge.
-- Verify the archive itself before extraction, with safe entry listing and
-  traversal/link/reparse-point, case collision, and extraction resource limits.
-  The transaction engine checks already-extracted files; it is **not** a safe
-  archive extractor or download routine.
-- Implement a separately trusted native/helper restart and resumable activation
-  protocol, bind it to the current install and revalidate Windows filesystem
-  identities/reparse points at operation time. The Node fixture checks do not
-  prove resistance to arbitrary same-user concurrent rename/link attacks or
-  power loss. Acquire a true exclusive maintenance/activation lock, stop work
-  admission, drain import/download/DB writers, and checkpoint/close DB handles
-  before calling the verified local backup engine (#319). If a protected
-  Program Files installation is not writable, use a separately trusted and
-  narrowly scoped elevated helper or fail safely; never run games elevated.
-- Stage without disrupting active work; show real verification/backup progress,
-  error/cancel state, and explicit restart. Confirm the new runtime and restore
-  a compatible database backup if rollback after DB migration is necessary.
-  A started/completed file is not a health acknowledgment; old runtime and
-  backup remain until successful launch/health check. Retry/cleanup after
-  interruption must not loop or remove unrelated files.
-- Native disposable Windows VM tests: legacy `--updated` installer refuses before
-  modifying registered A/B, no downloads or auto-install-on-quit escape,
-  correct normal same-path and portable activation, two separate installations,
-  moved path, explicit permissions, native reparse points, locked files,
-  disk-full, canceled/failed update and power-interruption/recovery. Compare
-  the untouched installation's files, launcher and registrations.
-- Preserve Linux package updates and test signed release metadata/download
-  channel selection on both platforms. This documentation alone is not an
-  instruction to release the incomplete updater.
+- Signed downloads verify the exact archive before bounded extraction, and
+  verify the complete runtime inventory, version, channel and installation.
+  Activation closes the running app, verifies a private cold library backup,
+  and uses a separate copy of the authenticated local runtime as the helper.
+- The packaged Windows gate tests both channels, separate installations,
+  actual restart/health acknowledgment, bad-version rollback and interrupted
+  rename recovery. It does not prove resilience to arbitrary concurrent
+  same-user filesystem attacks, every disk-full condition or sudden power loss.
+- Protected directories are explicitly excluded from automatic activation
+  until a separately trusted, narrowly scoped privileged helper is available.
+  Never run the whole application elevated or broaden directory ACLs.
+- A failed cold probe restores the previous signed runtime before normal
+  database startup. If normal startup fails after data migration, retry the
+  new runtime or restore the verified backup manually; do not blindly revert
+  runtime against changed data. Only older successfully acknowledged
+  workspaces may be pruned; leave interrupted/unknown workspaces intact.
 
 ## Atlas-only Windows release signing
 
@@ -163,10 +146,157 @@ Linux packages are unchanged. Existing published releases are immutable;
 enable signing for a new release, not a rerun that would replace old assets.
 
 No key is supplied by the same release that it authenticates. The source
-tree pins the separately provisioned public key; no private key is shipped. Even after
-provisioning, live activation remains disabled until the native helper,
-safe bounded extraction, rollback/health checks, and disposable Windows VM
-regressions listed above are completed. Schema 1 remains supported by the
+tree pins the separately provisioned public key; no private key is shipped. Production activation requires the packaged native gate to pass. Schema 1 remains supported by the
 local transaction fixtures, but is explicitly rejected for archive
 authentication. Native signing/ZIP verification and CI must be validated
 on a real Windows runner before relying on the new signed assets.
+
+## Candidate implementation and package gate (#567)
+
+The writable-installation candidate is enabled in source and must pass the native
+Windows package gate before publication. Signed ZIP downloads use the exact current and selected
+release, with an independent channel baseline; the archive and every extracted
+file are authenticated before staging. Activation uses an independent copy of
+the verified old runtime in Electron Node mode after a cold database backup;
+its target must advertise signed `activationProtocol: 1`. A cold, hidden
+Electron/SQLite/Chromium probe validates the new executable before any normal
+library boot. On probe failure the signed previous runtime is restored without
+starting database migrations. Old files and the verified database backup are
+retained. A protected installation still fails safely rather than elevating
+whole Atlas or changing its ACLs.
+
+The disposable Windows package workflow covers four channel paths, both
+installations, normal library startup, failed-probe rollback and interrupted
+rename recovery. Local tests additionally cover authenticated manifest caching,
+transition policy and conservative cleanup. Actual protected-directory
+activation remains deferred.
+
+
+## One-off Windows test builds: verified return to Stable/Nightly
+
+A feature-branch artifact is not a release. The Windows QA workflow stamps
+`MAJOR.MINOR.PATCH-test.RUN_ID.RUN_ATTEMPT` and remains unsigned, read-only
+and artifact-only. The test version is never recorded as a Stable or Nightly
+baseline. Both official channels can offer the most recently installed
+release again, but cannot select a version below that channel's last installed
+version. There is no test update feed, release tag, or remote test inventory.
+
+A **maintainer-reviewed signed test-origin bundle** is needed for an automatic
+return. It carries the exact test runtime's schema-2 signed inventory in the
+local portable data folder. Unsigned artifacts, a missing/invalid manifest, or
+an edited runtime still need a manual ZIP update. The target must itself be
+an official signed release with signed `testOriginProtocol: 1` and
+`activationProtocol: 1`. Older official builds cannot complete a new origin's
+cold request/rollback protocol, so the app refuses those targets before
+downloading or replacing any runtime. Release a compatible Nightly first,
+then a compatible Stable through the ordinary stable review; test-origin
+builds must contain this protocol too. Do not change old tags or signatures.
+
+### Maintainer-only preparation (no branch secrets)
+
+Do not copy the Atlas production signing key into a feature-branch workflow,
+or grant an arbitrary test workflow access to release environments. A signed
+test origin is trusted executable code: require a review of the exact SHA,
+successful QA on that workflow run, immutable artifact ID/digest, and explicit
+maintainer authorization, even though a test origin is never a feed target.
+A signed test-origin manifest cannot be used as an official next manifest.
+The key is the existing Atlas release key, not a new branch-specific pin.
+
+Initially sign only on an isolated trusted signing computer using a reviewed
+checkout of this protocol and its trusted dependencies. Treat the downloaded
+candidate artifact only as data: never execute the test package, its scripts,
+or run dependency installation from it on the signer. Verify the selected
+artifact digest against the approved run and extract to a fresh disposable
+staging directory (no user files or existing Atlas installation). Keep the
+candidate away from private keys; use the trusted copy of the already-reviewed
+signer. The checked-in Windows signing script has an explicit
+`--test-origin` option and checks that ASAR package version and existing
+public pin exactly match the trusted inputs. Use the same archive verification
+and malware/QA gates as ordinary releases.
+
+On the trusted Windows computer, with the reviewed candidate runtime extracted
+and its **empty** `portable.txt` marker separated (not deleting a marker in a
+real installed client), and an archive path in a fresh output directory:
+
+```powershell
+# $runtime = canonical disposable extracted runtime path, no portable.txt/data
+# $version = exact reviewed build version, e.g. 0.9.21-test.12345678.1
+# $out = new empty output directory; private key remains outside repository
+$zip = Join-Path $out "Atlas-$version-windows-x64.zip"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($runtime, $zip)
+# Provision ATLAS_WINDOWS_SIGNING_PRIVATE_KEY only on the trusted signer.
+try {
+  node scripts/sign-windows-update.js $runtime $zip $version test --test-origin
+  if ($LASTEXITCODE -ne 0) { throw 'Test origin signing failed' }
+} finally { Remove-Item Env:ATLAS_WINDOWS_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue }
+& scripts/verify-windows-update-zip.ps1 -ArchivePath $zip
+# Compose a DIFFERENT delivery archive after successfully verifying the runtime.
+New-Item -ItemType Directory -Path (Join-Path $runtime 'data') | Out-Null
+Copy-Item -LiteralPath "$zip.staged.json" -Destination (Join-Path $runtime "data/.atlas-runtime-$version.json")
+Copy-Item -LiteralPath "$zip.staged.sig" -Destination (Join-Path $runtime "data/.atlas-runtime-$version.sig")
+New-Item -ItemType File -Path (Join-Path $runtime 'portable.txt') | Out-Null
+$bundle = Join-Path $out "Atlas-$version-signed-test-origin.zip"
+[System.IO.Compression.ZipFile]::CreateFromDirectory($runtime, $bundle)
+Get-FileHash -Algorithm SHA256 -LiteralPath $bundle
+```
+
+The delivery bundle is a portable test artifact, not the signed official
+archive; no user database is included. Extract into a new writable test
+installation. This verifies the runtime transition, not whether an experimental schema migration can be read by an older official version. Use a disposable library or a separately verified backup when testing schema changes. Use only this signed bundle, never an unsigned copy with an
+invented inventory. The application verifies all signed old runtime bytes
+again during staging, then uses its ordinary verified cold backup, restart,
+probe, health acknowledgement, rollback and conservative cleanup. The
+current test inventory and authenticated rollback are retained exactly as
+ordinary versions are. Test artifacts remain off the official release feed.
+
+### Optional hosted maintainer signing (disabled by default)
+
+The existing Nightly workflow has a separate manual dispatch mode,
+`sign-test-origin`, with no release publishing or tag-writing permissions.
+It accepts only a fresh dispatch by CuddleBear92 on the exact Nightly ref.
+The normal build and publication jobs are excluded. The independent
+unprivileged validation job confirms the immutable QA artifact and strictly
+scans its extracted runtime. The signing job uses the same existing
+Nightly-only `atlas-windows-signing` environment, independently verifies
+the same digest again, and exposes the existing secret only to the trusted
+signing step. No candidate checkout, code execution or dependency
+installation occurs; no runtime or artifact is uploaded to a release.
+
+**Before enabling:** verify the environment's exact Nightly branch policy and
+that only trusted maintainers can modify the signing workflow/code on that
+ref. If other contributors can push signing code, require independent
+environment approval or protect that ref before enabling; deletion and
+non-fast-forward protection alone do not establish review. An owner-only
+dispatch cannot compensate for an untrusted mutable signer. This workflow is
+disabled until a repository administrator deliberately sets
+`ATLAS_TEST_ORIGIN_SIGNING_ENABLED=true` after that review. Do not broaden
+the signing environment to feature branches, or add a repository-level key.
+
+From a one-off feature branch containing the protocol, run the existing
+disposable packaged QA workflow, wait for the exact successful Windows
+artifact and review the changes/QA. The Windows artifact name is
+`atlas-browse-test-win-<head SHA>`. Find the immutable artifact ID and
+`sha256:...` digest in its GitHub Actions API metadata. From the trusted
+Nightly branch, dispatch once with the reviewed values:
+
+```sh
+gh workflow run nightly.yml --ref nightly \
+  -f operation=sign-test-origin \
+  -f test_artifact_id=APPROVED_ARTIFACT_ID \
+  -f test_run_id=APPROVED_QA_RUN_ID \
+  -f test_run_attempt=APPROVED_RUN_ATTEMPT \
+  -f test_head_sha=REVIEWED_40_CHARACTER_SHA \
+  -f test_artifact_digest=sha256:REVIEWED_64_CHARACTER_DIGEST \
+  -f test_branch=REVIEWED_FEATURE_BRANCH
+```
+
+The returned `atlas-signed-test-origin-<artifact ID>` Actions artifact contains
+only the signed portable bundle and its digest; extract the bundle manually
+into a new writable test location. No release is published. Do not re-run a
+signing attempt: review the exact approved inputs and dispatch anew.
+ClamAV refresh/scan failure, expired artifacts, wrong run/attempt/digest,
+missing secrets and unsupported older official targets all fail closed.
+No hosted signer enablement or signing key provisioning is performed by this
+source change. Native hosted validation with disposable keys and test
+artifacts is required before enabling production signing.

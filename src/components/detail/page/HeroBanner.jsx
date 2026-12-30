@@ -1,7 +1,8 @@
 import useImageFallback from '../../../hooks/useImageFallback.js'
 import SafeImage from '../../ui/SafeImage.jsx'
+import GalleryPosition from './GalleryPosition.jsx'
 
-export default function HeroBanner({ game, heroOverride = null, logoOverride = null, bannerRef, bannerDimsRef, bannerMask, onLoad, onBack, showBack = true }) {
+export default function HeroBanner({ game, heroOverride = null, logoOverride = null, bannerRef, bannerDimsRef, bannerMask, onLoad, onBack, showBack = true, navigation = null }) {
   // When the hero is Steam key-art, zoom it slightly so it fills the frame the
   // way Steam presents library_hero (which has built-in padding).
   const isSteamHero = !!(game.steam_appid || game.steam_id || heroOverride)
@@ -18,6 +19,12 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
   const { src: heroUrl } = useImageFallback(heroChain)
   const { src: logoUrl, failed: logoFailed } = useImageFallback(logoChain)
   const showLogo = logoUrl && !logoFailed
+  const originalName = String(game.original_name || '').trim()
+  // Use the existing metadata field for both text and image-logo titles; avoid
+  // repeating the same title when a provider differs only in case/spacing.
+  const originalTitle = originalName && originalName.toLowerCase().replace(/\s+/g, ' ') !== String(game.title || '').trim().toLowerCase().replace(/\s+/g, ' ')
+    ? <p className="text-sm text-muted break-words" style={{ marginTop: 4, maxWidth: '80%', textShadow: '0 1px 5px rgba(0,0,0,0.9)' }}>{originalName}</p>
+    : null
 
   return (
     <div ref={bannerRef} style={{ position: 'relative', height: 370, flexShrink: 0, overflow: 'hidden', backgroundColor: 'var(--color-primary)' }}>
@@ -59,7 +66,7 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
 
       {/* Back button (top-left over the hero). Hidden once the action bar
           sticks — the bar shows its own Back button then. */}
-      <div style={{ position: 'absolute', top: 14, left: 14, transition: 'opacity 0.15s', opacity: showBack ? 1 : 0, pointerEvents: showBack ? 'auto' : 'none' }}>
+      <div style={{ position: 'absolute', top: 14, left: 14, display: 'flex', alignItems: 'center', gap: 8, transition: 'opacity 0.15s', opacity: showBack ? 1 : 0, pointerEvents: showBack ? 'auto' : 'none' }}>
         <button onClick={onBack}
           className="text-xs text-white px-3 py-2 border border-white/10 transition-colors"
           style={{
@@ -73,6 +80,7 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
         >
           <i className="fas fa-arrow-left" style={{ marginRight: 6 }}></i>Back
         </button>
+        {showBack && <GalleryPosition navigation={navigation} />}
       </div>
 
       {/* Title / logo. Steam provides a logo_placement (pinned corner + size %);
@@ -92,7 +100,7 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
           return (
             <div style={{
               position: 'absolute', inset: 0, display: 'flex',
-              alignItems: vertical, justifyContent: horizontal,
+              flexDirection: 'column', alignItems: horizontal, justifyContent: vertical,
               padding: '48px 40px 80px', pointerEvents: 'none',
             }}>
               <SafeImage
@@ -107,6 +115,7 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
                   filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.8))',
                 }}
               />
+              {originalTitle}
             </div>
           )
         })()
@@ -118,6 +127,7 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
           <h1 style={{ fontSize: 32, fontWeight: 700, lineHeight: 1.2, textShadow: '0 2px 8px rgba(0,0,0,0.8)' }}>
             {game.title || 'Untitled Game'}
           </h1>
+          {originalTitle}
         </div>
       )}
     </div>

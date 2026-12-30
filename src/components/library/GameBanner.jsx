@@ -3,14 +3,14 @@ import useImageFallback from '../../hooks/useImageFallback.js'
 import BannerLayoutRenderer from './bannerLayout/BannerLayoutRenderer.jsx'
 import { useBannerTemplate } from '../../theme/BannerTemplateProvider.jsx'
 
-const GameBanner = ({ game, onSelect, onContextMenu, onOpenUpdate = null }) => {
+const GameBanner = ({ game, onSelect, onContextMenu, onOpenUpdate = null, templateScope = 'global' }) => {
   // Resolved once per window by BannerTemplateProvider (see src/theme/
   // BannerTemplateProvider.jsx) instead of once per card — previously every
   // <GameBanner> instance fetched this itself via getSelectedBannerTemplate()
   // (and sometimes getCustomBannerLayout()/getUserBannerLayouts() too) on
   // mount, which meant hundreds of redundant IPC round trips firing at once
   // on a 250-item Browse page.
-  const selectedTemplate = useBannerTemplate()
+  const selectedTemplate = useBannerTemplate(templateScope)
 
   const bannerChain = game.banner_candidates || (game.banner_url ? [game.banner_url] : [])
   const { src: resolvedBannerUrl } = useImageFallback(bannerChain)

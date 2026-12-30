@@ -3,9 +3,20 @@
 // Offline transaction foundation for #567. Not connected to Electron's live
 // updater: release signing, archive download/extraction, process/DB draining,
 // and a separately trusted Windows helper must be implemented and tested first.
-const fs = require('node:fs')
+// Electron treats app.asar as a virtual directory, even in Node mode.
+// The signed inventory authenticates its physical archive bytes, not the
+// virtual filesystem. Use Electron's unpatched filesystem when available.
+let fs
+try { fs = require('original-fs') } catch { fs = require('node:fs') }
 const path = require('node:path')
 const crypto = require('node:crypto')
+
+// Testing builds have an exact per-workflow-run and attempt version. They
+// can be authenticated as the CURRENT runtime, never as a feed/next target.
+const OFFICIAL_VERSION = /^\d+\.\d+\.\d+(?:-nightly\.\d+)?$/
+const TEST_VERSION = /^\d+\.\d+\.\d+-test\.\d+\.\d+$/
+const runtimeVersion = v => typeof v === 'string' && (OFFICIAL_VERSION.test(v) || TEST_VERSION.test(v))
+const runtimeChannel = v => TEST_VERSION.test(v) ? 'test' : v.includes('-nightly.') ? 'nightly' : 'stable'
 
 const MANIFEST_LIMIT = 8 * 1024 * 1024
 const APP_FILES = new Set([
@@ -56,8 +67,8 @@ function parseSignedManifest(manifest, publicKey, expectedVersion, expectedChann
   const { schema, product, platform, arch, version, channel, files } = parsed
   if (![1, 2].includes(schema) || product !== 'Atlas' || platform !== 'win32' || arch !== 'x64' ||
       version !== expectedVersion || channel !== expectedChannel ||
-      !/^\d+\.\d+\.\d+(?:-nightly\.\d+)?$/.test(version) ||
-      channel !== (version.includes('-nightly.') ? 'nightly' : 'stable') ||
+      !runtimeVersion(version) || channel !== runtimeChannel(version) ||
+      (channel === 'test' && schema !== 2) ||
       !Array.isArray(files) || !files.length || files.length > 30000) {
     fail('Manifest does not match the selected Atlas Windows release')
   }
@@ -196,6 +207,10 @@ function parents(root, entry) {
 function plan(options) {
   const oldFiles = signedManifest(options.currentManifest, options.publicKey, options.currentVersion, options.currentChannel)
   const newFiles = signedManifest(options.nextManifest, options.publicKey, options.nextVersion, options.nextChannel)
+  if (!OFFICIAL_VERSION.test(options.nextVersion) ||
+      (options.currentChannel === 'test' && JSON.parse(options.nextManifest.bytes).testOriginProtocol !== 1)) {
+    fail('Selected release does not support verified test-build migration')
+  }
   if (options.currentVersion === options.nextVersion) fail('Update is already installed')
   // A valid signature does not by itself prevent replay of an older release.
   // Channel switching may legitimately move backwards across branches; the
@@ -378,5 +393,6 @@ async function recoverStagedUpdate(options) {
 }
 
 module.exports = {
-  signedManifest, verifySignedArchive, checkedName, prepareStagedUpdate, activateStagedUpdate, recoverStagedUpdate,
+  OFFICIAL_VERSION, TEST_VERSION, runtimeVersion, runtimeChannel,
+  signedManifest, verifySignedArchive, checkedName, prepareStagedUpdate, activateStagedUpdate, recoverStagedUpdate, runtimeFs: fs,
 }

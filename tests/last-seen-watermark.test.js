@@ -158,7 +158,7 @@ describe('last-seen watermark', () => {
 test('main.js boots the watermarks before creating the window', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8').replace(/\r\n/g, '\n')
   const boot = source.indexOf('bootstrapLastSeenWatermarks()')
-  const readyWindow = source.indexOf('createWindow()\n  // The main window exists')
+  const readyWindow = source.indexOf('const startupWindow = createWindow({ initiallyHidden: !!finishingUpdate })')
   expect(boot).toBeGreaterThan(-1)
   expect(readyWindow).toBeGreaterThan(boot)
 })

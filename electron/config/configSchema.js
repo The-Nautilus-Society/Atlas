@@ -136,6 +136,7 @@ const buildDefaultConfig = (dataDir = '') => ({
     stableVersion: '',
     nightlyVersion: '',
   },
+  BrowseBlacklist: { enabled: true, rules: '[]' },
   Library: {
     rootPath: dataDir,
     gameFolder: '',
@@ -227,7 +228,10 @@ const buildDefaultConfig = (dataDir = '') => ({
   Appearance: {
     themeId: 'default',
     layout: 'sidebar',
-    detailLayout: '{"rows":[{"type":"columns","columns":[{"mode":"flex"},{"mode":"fixed","px":360}],"cells":[["previews"],["versions","rating","details","links","tags"]]}]}',
+    detailLayout: '{"rows":[{"type":"columns","columns":[{"mode":"flex"},{"mode":"fixed","px":360}],"cells":[["previews"],["versions","rating","details","links","tags"]]},{"type":"full","panels":["related"]}]}',
+    detailRelatedSplit: false,
+    detailRelatedBannerSize: 'normal',
+    detailRelatedDisplay: 'row',
     navDisplayMode: 'icons',
     accentBarEnabled: true,
     filterSidebarSide: 'right',
@@ -237,6 +241,10 @@ const buildDefaultConfig = (dataDir = '') => ({
     // whose definition lives in templates/theme/*.json. The layout itself is NOT
     // stored here — see MIGRATED_KEYS above.
     bannerTemplate: 'Default',
+    libraryBannerTemplate: '',
+    browseBannerTemplate: '',
+    wishlistBannerTemplate: '',
+    favoritesBannerTemplate: '',
   },
   // Which fields the search box looks at when no per-search override is chosen.
   // Comma-separated field ids from electron/db/searchFields.js. Stored as a

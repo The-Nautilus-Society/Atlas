@@ -21,7 +21,7 @@ import GameTree from './components/library/GameTree.jsx'
 import CollectionsView from './components/collections/CollectionsView.jsx'
 import CollectionModal from './components/collections/CollectionModal.jsx'
 import BulkTagModal from './components/collections/BulkTagModal.jsx'
-import { useCollections } from './hooks/useCollections.js'
+import { useCollections, filterHiddenCollectionGames } from './hooks/useCollections.js'
 import { useEscapeKey } from './hooks/useEscapeKey.js'
 import { retainImage } from './utils/imageRetention.js'
 import { toMediaSrc } from './utils/mediaSrc.js'
@@ -34,8 +34,10 @@ import UpdateModal from './components/downloads/UpdateModal.jsx'
 import UpdateAllSession from './components/downloads/UpdateAllSession.jsx'
 import InstallFlowHost from './components/downloads/InstallFlowHost.jsx'
 import LibraryUpdateModal from './components/ui/LibraryUpdateModal.jsx'
+import useF95ChangelogRefresh from './hooks/useF95ChangelogRefresh.js'
 import DownloadsStatus from './components/downloads/DownloadsStatus.jsx'
 import { useToast } from './components/ui/toast/ToastContext.jsx'
+import NotificationCenter from './components/ui/toast/NotificationCenter.jsx'
 import { useGames } from './hooks/useGames.js'
 import {
   defaultFilters, filterGamesWithState, normalizeFilterState, useFilters,
@@ -49,21 +51,23 @@ import { useAppUpdate } from './hooks/useAppUpdate.js'
 import { useWindowState } from './hooks/useWindowState.js'
 import { useTheme } from './theme/ThemeProvider.jsx'
 import { useBannerTemplate } from './theme/BannerTemplateProvider.jsx'
+import { bannerViewFor } from './theme/bannerViewScopes.js'
 import { normalizeGameForRenderer } from './utils/gameDisplay.js'
 import { getWishlistIdentityKey, withWishlistStates } from './utils/wishlistIdentity.js'
 import {
   buildWishlistPayload, canToggleWishlist, isGameInstalled,
 } from './utils/wishlistPayload.js'
 import { shouldRefetchCatalog } from './utils/wishlistRefresh.js'
+import { createDetailGallery, detailGalleryKey, loadDetailNeighbor, createDiscoverySession, loadDiscoveryStep, discoveryCandidateEligible } from './utils/detailGalleryNavigation.js'
 import { formatPercent, formatProgressNumber, sanitizePercentText } from './utils/formatPercent.js'
 import { BROWSE_MODE_ENABLED } from './features.js'
 import {
   createHistory, currentSnapshot, loadHistory, pushSnapshot, saveHistory,
-  goBack, goForward, backToView, uncoversViewUnderDetail,
+  goBack, goForward, backFromDetail, uncoversViewUnderDetail,
 } from './lib/navigationHistory.js'
 import {
   comboFromEvent, comboFromMouseEvent, readBindings, buildShortcutIndex, settingsPageActionId,
-  shouldClearFiltersOnKey,
+  shouldClearFiltersOnKey, closeOpenPreview,
 } from './lib/keyboardShortcuts.js'
 import { settingsIcons } from './components/settings/settingsIcons.js'
 
@@ -146,6 +150,19 @@ export class AppErrorBoundary extends Component {
 
 const App = () => {
   const [selectedGame, setSelectedGame] = useState(null)
+  const [detailGallery, setDetailGalleryState] = useState(null)
+  const detailGalleryRef = useRef(null)
+  const detailScrollRef = useRef(null)
+  const selectionEpochRef = useRef(0)
+  // A ref lets an asynchronous neighbor response verify that Back or another
+  // title selection has not already replaced its originating session.
+  const setDetailGallery = useCallback((session) => {
+    detailGalleryRef.current = session
+    setDetailGalleryState(session)
+  }, [])
+  useEffect(() => {
+    if (!selectedGame) setDetailGallery(null)
+  }, [selectedGame, setDetailGallery])
   const [startupViewRestored, setStartupViewRestored] = useState(false)
   const [sidebarMode, setSidebarMode] = useState(SIDE_PANEL_MODES.GAMES)
   const [libraryMode, setLibraryMode] = useState('local')
@@ -172,7 +189,8 @@ const App = () => {
   // Legacy (pre-layout-schema) templates don't carry width/height, so they
   // fall back to the classic default — same behavior as before this was
   // centralized.
-  const selectedBannerTemplate = useBannerTemplate()
+  const templateScope = bannerViewFor(libraryMode, activeSavedFilterId)
+  const selectedBannerTemplate = useBannerTemplate(templateScope)
   const bannerSize = useMemo(() => {
     const layout = selectedBannerTemplate?.type === 'layout' ? selectedBannerTemplate.value : null
     const total = getBannerTotalSize(layout || {})
@@ -325,7 +343,7 @@ const App = () => {
   const {
     games, catalogGames, wishlistGames, totalVersions, fetchGames, fetchCatalogGames,
     requestCatalogRange, catalogLoading, catalogLoadingMore,
-    catalogTotal, catalogLoadError, catalogIndexState,
+    catalogTotal, catalogLoadError, catalogIndexState, recommendationGeneration,
     gamesLoading, wishlistLoading, libraryStats, libraryStatsStale,
     fetchWishlistGames, replaceGameInState,
     removeGameFromState, refreshGame, includeUninstalledRef, lastSeenRef,
@@ -336,7 +354,7 @@ const App = () => {
   // hang membership off, so the collections button and grouping are hidden in
   // those modes and Browse keeps the list it already had.
   const {
-    collections, artRecordIds, collectionIdsByRecord, recordIdsByCollection,
+    collections, artRecordIds, collectionIdsByRecord, recordIdsByCollection, hiddenCollectionIds,
     loading: collectionsLoading, refresh: refreshCollections,
   } = useCollections({ enabled: true })
   // 'grid' is the normal library; 'collections' is the tile screen.
@@ -352,6 +370,15 @@ const App = () => {
     filteredGames: localFilteredGames, installedGameCount, uninstalledGameCount,
   } = useFilters(games, includeUninstalledRef, fetchGames, setSelectedGame, { collectionIdsByRecord })
 
+  const mainLibraryView = libraryMode === 'local' && libraryView === 'grid'
+    && activeSavedFilterId !== 'builtin-favorites' && !activeFilters.collectionIds.length
+  const visibleLocalGames = useMemo(() => {
+    if (collectionsLoading) return []
+    return mainLibraryView
+      ? filterHiddenCollectionGames(localFilteredGames, collectionIdsByRecord, hiddenCollectionIds)
+      : localFilteredGames
+  }, [collectionsLoading, mainLibraryView, localFilteredGames, collectionIdsByRecord, hiddenCollectionIds])
+
   const rememberGrid = libraryView === 'grid' && !activeSavedFilterId && !activeFilters.collectionIds.length
   const filtersForView = useViewFilterMemory(rememberGrid ? libraryMode : null, activeFilters)
 
@@ -364,21 +391,33 @@ const App = () => {
   // False only while a detail page restored on reload sits over a grid that was
   // never set up as its view; Back must then rebuild that view from history.
   const viewUnderDetailIsLiveRef = useRef(true)
+  const relatedOriginGalleryRef = useRef(null)
 
   const recordNavigation = useCallback((view, game = null, identity = {}) => {
     if (view !== 'detail') viewUnderDetailIsLiveRef.current = true
-    setViewHistory((previous) => pushSnapshot(previous, {
-      view,
-      game,
-      savedFilterId: identity.savedFilterId ?? activeSavedFilterId,
-      collectionId: identity.collectionId ?? activeFilters.collectionIds?.[0] ?? null,
-    }))
+    setViewHistory((previous) => {
+      const snapshot = { view, game, relatedOrigin: identity.relatedOrigin === true,
+        savedFilterId: identity.savedFilterId ?? activeSavedFilterId,
+        collectionId: identity.collectionId ?? activeFilters.collectionIds?.[0] ?? null }
+      // Walking an entire Discovery queue must not evict the originating view
+      // from bounded history. Ordinary direct detail openings still push.
+      if (identity.replaceDetail && currentSnapshot(previous)?.view === 'detail') {
+        const entries = previous.entries.slice(0, previous.index + 1)
+        entries[previous.index] = snapshot
+        return { ...previous, entries }
+      }
+      return pushSnapshot(previous, snapshot)
+    })
   }, [activeSavedFilterId, activeFilters])
 
   const applySnapshot = useCallback((snapshot, canBrowse = browseAvailableRef.current) => {
     if (!snapshot) return
+    setDetailGallery(null)
+    const epoch = ++selectionEpochRef.current
     if (snapshot.view === 'detail') {
       const restored = snapshot.game ?? null
+      const origin = relatedOriginGalleryRef.current
+      if (origin && detailGalleryKey(restored) === detailGalleryKey(origin.game)) setDetailGallery(origin)
       setSelectedGame(restored)
       // A reload restores the thin snapshot saved when the row was clicked.
       // Re-read the full record so its installed versions and flags come back.
@@ -391,8 +430,9 @@ const App = () => {
           .then((updated) => {
             const normalized = normalizeGameForRenderer(updated)
             if (normalized) {
-              setSelectedGame(localRecordId
-                ? {
+              setSelectedGame(current => epoch === selectionEpochRef.current && current &&
+                detailGalleryKey(current) === detailGalleryKey(restored)
+                ? (localRecordId ? {
                     ...normalized,
                     isWishlisted: restored.isWishlisted === true,
                     atlas_id: normalized.atlas_id ?? restored.atlas_id,
@@ -401,6 +441,7 @@ const App = () => {
                     steam_id: normalized.steam_id ?? restored.steam_id,
                   }
                 : (withWishlistStates([normalized], wishlistIdentityKeys)[0] || normalized))
+                : current)
             }
           })
           .catch((error) => console.error('Failed to refresh restored detail:', error))
@@ -408,6 +449,7 @@ const App = () => {
       return
     }
     viewUnderDetailIsLiveRef.current = true
+    relatedOriginGalleryRef.current = null
     setSelectedGame(null)
     const isBrowse = snapshot.view === 'browse' && canBrowse
     const targetMode = isBrowse ? 'catalog' : snapshot.view === 'wishlist' ? 'wishlist' : 'local'
@@ -449,7 +491,7 @@ const App = () => {
         handleFilterChange(defaults)
       }
     }
-  }, [handleFilterChange, wishlistIdentityKeys, filtersForView])
+  }, [handleFilterChange, wishlistIdentityKeys, filtersForView, setDetailGallery])
 
   // Shared by the step-by-step Back (goBack) and the detail page's Back
   // (backToView), which differ only in how far back they land.
@@ -463,6 +505,7 @@ const App = () => {
       viewIsLive: viewUnderDetailIsLiveRef.current,
     })) {
       pendingLibraryScrollTopRestoreRef.current = libraryScrollTopRef.current || 0
+      relatedOriginGalleryRef.current = null
       setSelectedGame(null)
       return true
     }
@@ -584,7 +627,7 @@ const App = () => {
       ? catalogWithWishlist
       : libraryMode === 'wishlist'
         ? wishlistFilteredGames
-        : localFilteredGames
+        : visibleLocalGames
   // The library grid must not claim to be empty while data is still arriving, nor
   // when the database reports records that are not in state yet. get-games has to
   // resolve every record's version list before it returns, so on a large library
@@ -593,7 +636,7 @@ const App = () => {
   // well before get-games, so the real total is usually known on first render.
   const expectedLibraryCount = libraryStats?.games || 0
   const libraryIsLoading =
-    libraryMode === 'wishlist' ? wishlistLoading || gamesLoading : libraryMode === 'local' && gamesLoading
+    libraryMode === 'wishlist' ? wishlistLoading || gamesLoading : libraryMode === 'local' && (gamesLoading || collectionsLoading)
   // The fetch finished, returned nothing, and yet the database reports records.
   // Deliberately NOT folded into the spinner condition above: that would spin
   // forever on a failed fetch. This is a genuine anomaly, so it gets its own
@@ -646,8 +689,27 @@ const App = () => {
     (libraryView === 'collections' || (activeFilters?.collectionIds?.length || 0) > 0)
 
   const toast = useToast()
+  const { progress: changelogProgress, refresh: refreshF95Changelogs, stop: stopF95Changelogs } = useF95ChangelogRefresh(toast)
   const { appUpdateNotice, appUpdateActionBusy, checkAppUpdate, handleUpdateStatus, handleAppUpdateAction } = useAppUpdate(setDbUpdateStatus)
   const [changelogView, setChangelogView] = useState(null)
+  const updateHistoryId = useRef('app-update-status')
+  useEffect(() => {
+    const status = appUpdateNotice.status
+    const notices = {
+      available: ['info', 'Atlas update available', 'Open the update controls in the header.'],
+      downloading: ['info', 'Downloading Atlas update', 'Watch the update controls in the header.'],
+      downloaded: ['success', 'Atlas update ready', 'Open the update controls to install.'],
+      installing: ['info', 'Installing Atlas update', 'Atlas will restart when installation finishes.'],
+      manual_required: ['warning', 'Manual Atlas update required', 'Open the update controls for instructions.'],
+      package_not_ready: ['warning', 'Atlas update package not ready', 'Try checking again later.'],
+      error: ['error', 'Atlas update failed', 'Open the update controls to retry.'],
+    }
+    if (!notices[status]) return
+    const [variant, title, actionLabel] = notices[status]
+    const version = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-nightly\.\d{1,9})?$/.test(appUpdateNotice.version) ? appUpdateNotice.version : ''
+    if (version) updateHistoryId.current = `app-update-status-${version}`
+    toast.record({ id: updateHistoryId.current, variant, history: { title, message: version ? `Version ${version}` : '', actionLabel } })
+  }, [appUpdateNotice.status, appUpdateNotice.version, toast])
   const updateControls = (
     <AppUpdateControls
       version={version}
@@ -673,6 +735,7 @@ const App = () => {
         : ''
       toast.warning('Image downloads paused', {
         id: `rate-limit-${source}`,
+        history: { title: 'Image downloads paused', message: 'A source is rate-limiting requests; other sources continue.' },
         message: `${pretty} is rate-limiting image downloads, so they've been paused for this run. Other sources continue.${retryNote}`,
         duration: 0,
       })
@@ -723,6 +786,7 @@ const App = () => {
 
         toast.success('Library data repaired', {
           id: 'startup-metadata-repair',
+          history: { title: 'Library data repaired', message: `Fixed ${n(repairedFields)} fields across ${n(titleCount)} titles.` },
           message:
             `Fixed ${n(repairedFields)} ${plural(repairedFields, 'field', 'fields')} ${scope} ` +
             `that had been saved as custom values by mistake. ${details.join('; ')}.`,
@@ -777,9 +841,10 @@ const App = () => {
   // first. Closing without a history entry would leave Forward with nothing
   // to return to.
   const handleDetailBack = useCallback(() => {
-    if (stepBackTo(backToView(viewHistory))) return
+    setDetailGallery(null)
+    if (stepBackTo(backFromDetail(viewHistory))) return
     goBackToLibrary()
-  }, [stepBackTo, viewHistory, goBackToLibrary])
+  }, [stepBackTo, viewHistory, goBackToLibrary, setDetailGallery])
 
   const goHome = useCallback(() => {
     recordNavigation('library', null, { savedFilterId: '', collectionId: null })
@@ -824,7 +889,13 @@ const App = () => {
   // target underneath the same modal; a page-owned modal would force a
   // navigation per game and drag the detail view along with it.
   const [updateModalGame, setUpdateModalGame] = useState(null)
-  const openUpdateModal = useCallback((game) => { if (game) setUpdateModalGame(game) }, [])
+  const updateModalDiscoveryRef = useRef(null)
+  const openUpdateModal = useCallback((game) => {
+    if (!game) return
+    const session = detailGalleryRef.current
+    updateModalDiscoveryRef.current = session?.kind === 'discovery' && detailGalleryKey(session.game) === detailGalleryKey(game) ? session.query : null
+    setUpdateModalGame(game)
+  }, [])
 
   const openDownloads = useCallback(() => {
     recordNavigation('downloads', null, { savedFilterId: '', collectionId: null })
@@ -916,7 +987,7 @@ const App = () => {
     if (!collection) return
     const result = await window.electronAPI.deleteCollection(collection.id)
     if (!result?.success) {
-      toast.error('Could not delete collection', { message: result?.error || 'Unknown error' })
+      toast.error('Could not delete collection', { history: true, message: result?.error || 'Unknown error' })
       return
     }
     // Titles in a deleted collection fall back to Uncategorized rather than
@@ -924,6 +995,7 @@ const App = () => {
     // deleting games.
     toast.success(`Deleted "${collection.name}"`, {
       message: 'Its titles are now uncategorized.',
+      history: { title: 'Collection deleted', message: 'Its titles are now uncategorized.' },
     })
     if (activeFilters.collectionIds?.includes(String(collection.id))) clearCollectionFilter()
     refreshCollections()
@@ -942,6 +1014,16 @@ const App = () => {
           collectionId: collection.id,
           name: collection.name,
           color: collection.color,
+        },
+      },
+      {
+        label: 'Hide Games from Main Library',
+        type: 'checkbox',
+        checked: collection.hideFromLibrary === true,
+        data: {
+          action: 'setCollectionHiddenFromLibrary',
+          collectionId: collection.id,
+          hideFromLibrary: collection.hideFromLibrary !== true,
         },
       },
       {
@@ -976,6 +1058,10 @@ const App = () => {
   // menus share handleContextAction — confirmations and delete safeguards
   // included.
   const runGameContextAction = useCallback((data) => {
+    if (data.action === 'downloadVersionRequested') {
+      openUpdateModal(data.game)
+      return
+    }
     if (data.action === 'toggleWishlist') {
       // Optimistic UI: flip the identity key and detail-panel flag before the
       // DB round-trip. The grid row updates in place through the existing
@@ -999,6 +1085,11 @@ const App = () => {
         return { ...prev, isWishlisted: !prev.isWishlisted }
       })
     }
+    if (data.action === 'addBrowseBlacklistRule') {
+      window.electronAPI.editBrowseBlacklistRules({ type: 'add', rule: data.rule })
+        .catch(err => toast.error('Could not add Browse blacklist rule', { message: err.message }))
+      return
+    }
     if (data.action === 'blacklistGame') {
       // The success path needs nothing here: the main process broadcasts
       // blacklist-updated and handleBlacklistUpdated refetches Browse. Only a
@@ -1006,7 +1097,7 @@ const App = () => {
       // otherwise just stay put with no explanation.
       window.electronAPI.runContextAction?.(data).then((result) => {
         if (result?.success === false) {
-          toast.error('Could not blacklist this game', { message: result.error || 'Unknown error' })
+          toast.error(data.kind === 'creator' ? 'Could not hide this creator' : 'Could not blacklist this game', { history: true, message: result.error || 'Unknown error' })
         }
       })
       return
@@ -1014,20 +1105,29 @@ const App = () => {
     if (data.action === 'launch') {
       window.electronAPI.runContextAction?.(data).then((result) => {
         if (result?.success === false) {
-          toast.error('Could not launch this game', { message: result.error || 'Unknown error' })
+          toast.error('Could not launch this game', { history: true, message: result.error || 'Unknown error' })
         } else if (result?.warning) {
-          toast.warning('Launch notice', { message: result.warning })
+          toast.warning('Launch notice', { history: true, message: result.warning })
         }
-      }).catch((err) => toast.error('Could not launch this game', { message: err.message }))
+      }).catch((err) => toast.error('Could not launch this game', { history: true, message: err.message }))
       return
     }
     window.electronAPI.runContextAction?.(data)
-  }, [toast])
+  }, [toast, openUpdateModal])
 
-  const selectGame = useCallback((game) => {
+  const selectGame = useCallback((game, keepGallery = false, replaceDetail = false, relatedOrigin = false) => {
+    if (relatedOrigin && detailGalleryRef.current?.kind !== 'discovery' && detailGalleryRef.current) {
+      relatedOriginGalleryRef.current = detailGalleryRef.current
+    } else if (!relatedOrigin && !keepGallery) {
+      relatedOriginGalleryRef.current = null
+    }
+    if (!keepGallery) setDetailGallery(null)
+    const epoch = ++selectionEpochRef.current
     const selected = withWishlistStates([game], wishlistIdentityKeys)[0] || game
     setSelectedGame(selected)
-    if (selected) recordNavigation('detail', selected)
+    if (detailScrollRef.current) detailScrollRef.current.scrollTop = 0
+    if (selected && replaceDetail) recordNavigation('detail', selected, { replaceDetail: true })
+    else if (selected) recordNavigation('detail', selected, {relatedOrigin})
     const localRecordId = game?.isMetadataOnly ? getLocalRecordIdForCatalogRow(selected) : null
     const recordIdToLoad = localRecordId || game?.record_id
     if (!recordIdToLoad || (game.isMetadataOnly && !localRecordId)) {
@@ -1041,8 +1141,11 @@ const App = () => {
       .then((updatedGame) => {
         const normalizedGame = normalizeGameForRenderer(updatedGame)
         if (normalizedGame) {
-          setSelectedGame(localRecordId
-            ? {
+          // A second arrow/click or Back can happen while IPC hydrates a
+          // local game. Only the still-current opening may replace the tile.
+          setSelectedGame(current => epoch === selectionEpochRef.current && current &&
+            detailGalleryKey(current) === detailGalleryKey(selected)
+            ? (localRecordId ? {
                 ...normalizedGame,
                 isWishlisted: selected.isWishlisted === true,
                 atlas_id: normalizedGame.atlas_id ?? selected.atlas_id,
@@ -1051,12 +1154,110 @@ const App = () => {
                 steam_id: normalizedGame.steam_id ?? selected.steam_id,
               }
             : (withWishlistStates([normalizedGame], wishlistIdentityKeys)[0] || normalizedGame))
+            : current)
         }
       })
       .catch((error) =>
         console.error(`Failed to refresh selected game ${recordIdToLoad}:`, error)
       )
-  }, [wishlistIdentityKeys, recordNavigation])
+  }, [wishlistIdentityKeys, recordNavigation, setDetailGallery])
+
+  // Grid and list selections share the exact filtered order; external links
+  // and downloads use selectGame alone because they did not open this grid.
+  const selectGalleryGame = useCallback((game) => {
+    setDetailGallery(createDetailGallery(filteredGames, game, libraryMode === 'catalog'
+      ? { search: catalogSearch, filters: catalogQueryFilters } : null))
+    selectGame(game, true)
+  }, [filteredGames, libraryMode, catalogSearch, catalogQueryFilters, selectGame, setDetailGallery])
+
+  const moveDetail = useCallback(async (direction) => {
+    const session = detailGalleryRef.current
+    if (!session || session.busy || (session.query && !browseAvailableRef.current)) return
+    const pending = { ...session, busy: true }
+    setDetailGallery(pending)
+    try {
+      const next = await loadDetailNeighbor(session, direction, args => window.electronAPI.getCatalogGames(args))
+      if (detailGalleryRef.current !== pending) return
+      if (!next) {
+        setDetailGallery(session)
+        if (session.index + direction >= 0 && session.index + direction < session.total) {
+          toast.info('Browse results changed', { history: true, message: 'Return to the gallery to reopen the current results.' })
+        }
+        return
+      }
+      setDetailGallery(next)
+      selectGame(next.game, true, true)
+    } catch (error) {
+      if (detailGalleryRef.current !== pending) return
+      setDetailGallery(session)
+      toast.error('Could not open adjacent title', { history: true, message: error.message })
+    }
+  }, [selectGame, setDetailGallery, toast])
+
+  // Advance through a bounded key window, rechecking the next candidate live.
+  // Its result and any action completion are invalid once the session exits.
+  const showDiscoveryStep = useCallback(async (session, starting = false) => {
+    const pending = { ...session, busy: true, advancePending: !starting }
+    setDetailGallery(pending)
+    try {
+      const next = await loadDiscoveryStep(pending, args => window.electronAPI.getCatalogGames(args))
+      if (detailGalleryRef.current !== pending || libraryModeRef.current !== 'catalog' || !browseAvailableRef.current) return
+      if (starting && catalogParamsKey(catalogSearchRef.current, catalogQueryFiltersRef.current) !== catalogParamsKey(session.query.search, session.query.filters)) {
+        setDetailGallery(null)
+        return
+      }
+      if (!next.game) {
+        setDetailGallery(null)
+        if (!starting) handleDetailBack()
+        toast.success('Discovery Queue complete', { history: true, message: `${session.seen.size} titles reviewed.` })
+        return
+      }
+      setDetailGallery(next)
+      selectGame(next.game, true, !starting)
+    } catch (error) {
+      if (detailGalleryRef.current !== pending) return
+      // A successful decision must never be repeated merely because fetching
+      // its successor failed. Leave a Retry Next control, not action buttons.
+      setDetailGallery(starting ? null : { ...pending, busy: false })
+      toast.error('Could not load Discovery title', { history: true, message: error.message })
+    }
+  }, [setDetailGallery, selectGame, handleDetailBack, toast])
+
+  const [discoveryOrder, setDiscoveryOrder] = useState('browse')
+  const startDiscovery = useCallback(() => {
+    if (libraryMode !== 'catalog' || activeFilters.installState !== 'discovery' || detailGalleryRef.current?.busy) return
+    showDiscoveryStep(createDiscoverySession({search: catalogSearch, filters: catalogQueryFilters}, discoveryOrder === 'recommended'), true)
+  }, [libraryMode, activeFilters.installState, showDiscoveryStep, catalogSearch, catalogQueryFilters, discoveryOrder])
+
+  // Called only after a successful persistent decision or an explicit Skip.
+  // The seen Set is session-only; no database record is written for skipping.
+  const advanceDiscovery = useCallback((game, sessionId) => {
+    const session = detailGalleryRef.current
+    if (!session || session.kind !== 'discovery' || session.busy || session.advancePending || session.query !== sessionId ||
+        detailGalleryKey(session.game) !== detailGalleryKey(game) || session.seen.has(session.game?.catalogKey)) return false
+    const seen = new Set(session.seen)
+    seen.add(session.game.catalogKey)
+    showDiscoveryStep({ ...session, seen })
+    return true
+  }, [showDiscoveryStep])
+
+  const validateDiscovery = useCallback(async (game, sessionId) => {
+    const session = detailGalleryRef.current
+    if (!session || session.kind !== 'discovery' || session.busy || session.advancePending || session.query !== sessionId ||
+        detailGalleryKey(session.game) !== detailGalleryKey(game)) return false
+    if (!browseAvailableRef.current) return false
+    const valid = await discoveryCandidateEligible(session, args => window.electronAPI.getCatalogGames(args))
+    if (detailGalleryRef.current !== session) return false
+    if (!valid) {
+      toast.info('Discovery title no longer matches', { history: true, message: 'Moving to the next eligible title.' })
+      advanceDiscovery(game, sessionId)
+    }
+    return valid
+  }, [advanceDiscovery, toast])
+
+  useEffect(() => {
+    if ((libraryMode !== 'catalog' || !browseAvailable) && detailGalleryRef.current?.kind === 'discovery') setDetailGallery(null)
+  }, [libraryMode, browseAvailable, setDetailGallery])
 
   // Opens the rating modal for a title chosen from a context menu in the grid or
   // tree. Real dependencies, so it sees the current games list rather than the
@@ -1089,7 +1290,7 @@ const App = () => {
         setLibraryView('grid')
         selectGame(game)
       } catch (err) {
-        toast.error('Open in Atlas', { message: err.message })
+        toast.error('Open in Atlas', { history: true, message: err.message })
       }
     }
     const unsubscribe = window.electronAPI.onExtensionThreadAvailable(openThread)
@@ -1211,7 +1412,8 @@ const App = () => {
       >
         <GameBanner
           game={game}
-          onSelect={() => selectGame(game)}
+          templateScope={templateScope}
+          onSelect={() => selectGalleryGame(game)}
           onContextMenu={openGameContextMenu}
           onOpenUpdate={openUpdateModal}
         />
@@ -1339,7 +1541,7 @@ const App = () => {
     handleFilterChange(loadViewDefault('favorites'))
   }, [handleFilterChange, recordNavigation])
 
-  const handleWishlistChanged = useCallback(async (result = {}, sourceGame = null) => {
+  const handleWishlistChanged = useCallback(async (result = {}, sourceGame = null, discoverySessionId = null) => {
     const identityKey = result.identityKey || getWishlistIdentityKey(sourceGame || result.entry || {})
     setWishlistIdentityKeys((prev) => {
       const next = new Set(prev)
@@ -1347,7 +1549,13 @@ const App = () => {
       else if (identityKey) next.add(identityKey)
       return next
     })
+    if (result.isWishlisted !== false && discoverySessionId) advanceDiscovery(sourceGame, discoverySessionId)
     await fetchWishlistGames()
+    // The detail page writes directly, unlike context menus which broadcast.
+    // Refresh the server-filtered row set before returning to Discovery.
+    if (shouldRefetchCatalog(undefined, catalogQueryFiltersRef.current, browseAvailableRef.current)) {
+      fetchCatalogGames({ search: catalogSearchRef.current, filters: catalogQueryFiltersRef.current })
+    }
     if (libraryMode === 'wishlist' && result.isWishlisted === false) {
       setSelectedGame((current) => {
         if (!current) return current
@@ -1359,15 +1567,19 @@ const App = () => {
         return { ...current, isWishlisted: result.isWishlisted !== false }
       })
     }
-  }, [fetchWishlistGames, libraryMode])
+  }, [fetchWishlistGames, libraryMode, fetchCatalogGames, advanceDiscovery])
 
   // The detail page for a title that was just blacklisted has nothing left to
   // show, so it closes back to the grid. Refreshing Browse is left to the
   // blacklist-updated broadcast, the same one a Settings removal or a
   // context-menu blacklist sends, so there is one refresh path, not three.
-  const handleBlacklisted = useCallback(() => {
-    setSelectedGame(null)
-  }, [])
+  const handleBlacklisted = useCallback((_result, sourceGame, discoverySessionId = null) => {
+    if (discoverySessionId) {
+      advanceDiscovery(sourceGame, discoverySessionId)
+      return
+    }
+    setSelectedGame(current => detailGalleryKey(current) === detailGalleryKey(sourceGame) ? null : current)
+  }, [advanceDiscovery])
 
   const toggleSearchSidebar = useCallback(() => {
     if (selectedGame) return
@@ -1431,18 +1643,18 @@ const App = () => {
   const handleSortChange = (changes) => {
     const next = { ...activeFilters, ...changes }
     if (!rememberDefaultSort(viewDefaultMode, favoritesActive ? '' : activeSavedFilterId, next)) {
-      toast.error('Could not remember the default sort')
+      toast.error('Could not remember the default sort', { history: true })
     }
     handleFilterChange(changes)
   }
 
   const handleSaveViewDefault = (filters) => {
     if (!saveViewDefault(viewDefaultMode, filters)) {
-      toast.error('Could not save the default filter')
+      toast.error('Could not save the default filter', { history: true })
       return false
     }
     resetFilters()
-    toast.success(filters ? 'Default filter saved' : 'Default filter criteria cleared')
+    toast.success(filters ? 'Default filter saved' : 'Default filter criteria cleared', { history: true })
     return true
   }
 
@@ -1617,7 +1829,8 @@ const App = () => {
       return
     }
     if (choice === 'games') setUpdateAllOpen(true)
-  }, [checkAppUpdate])
+    if (choice === 'changelogs') refreshF95Changelogs()
+  }, [checkAppUpdate, refreshF95Changelogs])
 
   const confirmLibraryRefresh = useCallback(async (mode) => {
     if (refreshLibraryBusy) return
@@ -1972,6 +2185,19 @@ const App = () => {
       }
     }
 
+    let scopedBrowseRefreshTimer
+    const refreshScopedBrowse = () => {
+      const filters = catalogQueryFiltersRef.current
+      if (!browseAvailableRef.current || libraryModeRef.current !== 'catalog' ||
+          (!['installed', 'uninstalled', 'discovery'].includes(filters.installState) && !filters.updateAvailable)) return
+      clearTimeout(scopedBrowseRefreshTimer)
+      scopedBrowseRefreshTimer = setTimeout(() => {
+        if (browseAvailableRef.current && libraryModeRef.current === 'catalog') {
+          fetchCatalogGames({ search: catalogSearchRef.current, filters: catalogQueryFiltersRef.current })
+        }
+      }, 250)
+    }
+
     const handleGameImported = (event, recordId) => {
       console.log(`Game imported: recordId ${recordId}`)
       window.electronAPI.getGame(recordId)
@@ -1980,6 +2206,7 @@ const App = () => {
     }
 
     const handleGameUpdated = (event, payload) => {
+      refreshScopedBrowse()
       if (payload && typeof payload === 'object') {
         replaceGameInState(payload)
         return
@@ -1988,6 +2215,7 @@ const App = () => {
     }
 
     const handleGameDeleted = (recordId) => {
+      refreshScopedBrowse()
       removeGameFromState(recordId)
       setSelectedGame((current) => (current?.record_id === recordId ? null : current))
       if (gridRef.current) {
@@ -2043,9 +2271,9 @@ const App = () => {
     // optimistically in runGameContextAction, so catalogWithWishlist recomputes
     // without replacing the array -- no flash, no fetchCatalogGames needed.
     // shouldRefetchCatalog owns the exception cases (see wishlistRefresh.js):
-    // the extension has no optimistic path, and a wishlistOnly Browse filter
+    // the extension has no optimistic path, and a Wishlist-only or Discovery Browse filter
     // decides its row set server-side so the optimistic flip cannot remove a
-    // row from it. loadWishlistIdentities() above has already re-read the DB,
+    // row from it. loadWishlistIdentities() re-reads the DB,
     // so this also reverts an optimistic flip whose write failed.
     const handleWishlistUpdated = async (payload) => {
       if (payload?.source === 'asset-processing') {
@@ -2053,14 +2281,21 @@ const App = () => {
         setSelectedGame(current => entries.find(entry => entry.record_id === current?.record_id) || current)
         return
       }
+      // Discovery's row set changes at the moment the wishlist write lands.
+      // Do not wait for a potentially large local library re-read before
+      // starting the filtered catalog query.
+      const catalogRefresh = shouldRefetchCatalog(payload, catalogQueryFiltersRef.current, browseAvailableRef.current)
+        ? fetchCatalogGames({ search: catalogSearchRef.current, filters: catalogQueryFiltersRef.current })
+        : null
+      // The Library fetch still validates paths synchronously. Let Discovery
+      // return its new page before that potentially expensive work starts.
+      if (catalogQueryFiltersRef.current.installState === 'discovery') await catalogRefresh
       await Promise.all([
         fetchWishlistGames(),
         loadWishlistIdentities(),
         fetchGames(),
+        catalogRefresh,
       ])
-      if (shouldRefetchCatalog(payload, catalogQueryFiltersRef.current, browseAvailableRef.current)) {
-        fetchCatalogGames({ search: catalogSearchRef.current, filters: catalogQueryFiltersRef.current })
-      }
       setSelectedGame((current) => {
         if (!current) return current
         window.electronAPI.isWishlistEntry?.(current).then((isWish) => {
@@ -2108,6 +2343,12 @@ const App = () => {
       window.electronAPI.onWishlistUpdated?.(handleWishlistUpdated)
     const removeBlacklistUpdatedListener =
       window.electronAPI.onBlacklistUpdated?.(handleBlacklistUpdated)
+    const removeRecommendationCacheReadyListener = window.electronAPI.onRecommendationCacheReady?.(() => {
+      if (libraryModeRef.current === 'catalog' && browseAvailableRef.current &&
+          catalogQueryFiltersRef.current.browseSort === 'recommended') {
+        fetchCatalogGames({search:catalogSearchRef.current, filters:catalogQueryFiltersRef.current})
+      }
+    })
     const removeLastTrackedClearedListener =
       window.electronAPI.onLastTrackedCleared?.(handleLastTrackedCleared)
     window.electronAPI.onDbUpdateProgress(handleDbUpdateProgress)
@@ -2125,6 +2366,7 @@ const App = () => {
       const errors = Array.isArray(payload?.errors) ? payload.errors : []
       toast.error(`${count} import${count === 1 ? '' : 's'} failed`, {
         message: errors.join('\n') || 'Unknown import failure',
+        history: { title: `${Number(count)} import(s) failed`, message: 'See the import results for details.' },
         duration: 12000,
       })
     })
@@ -2187,6 +2429,7 @@ const App = () => {
     debounceResize()
 
     return () => {
+      clearTimeout(scopedBrowseRefreshTimer)
       window.electronAPI.removeUpdateStatusListener?.()
       if (typeof removeMetadataListener === 'function') removeMetadataListener()
       if (typeof removeClickModeListener === 'function') removeClickModeListener()
@@ -2199,6 +2442,7 @@ const App = () => {
       if (typeof removeRateTitleListener === 'function') removeRateTitleListener()
       if (typeof removeWishlistUpdatedListener === 'function') removeWishlistUpdatedListener()
       if (typeof removeBlacklistUpdatedListener === 'function') removeBlacklistUpdatedListener()
+      if (typeof removeRecommendationCacheReadyListener === 'function') removeRecommendationCacheReadyListener()
       if (typeof removeLastTrackedClearedListener === 'function') removeLastTrackedClearedListener()
       window.removeEventListener('resize', debounceResize)
       ;[
@@ -2294,11 +2538,11 @@ const App = () => {
 
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (!selectedGame || event.key !== 'Backspace' || isTextInputTarget(event.target)) return
+      if (!selectedGame || event.key !== 'Backspace' || event.defaultPrevented || event.repeat ||
+        event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || isTextInputTarget(event.target)) return
       event.preventDefault()
-      // Same exit as the page's Back button and Esc, so all three land on the
-      // view under the page and keep history in step.
-      handleDetailBack()
+      // The first Back belongs to an open viewer; otherwise leave the title.
+      if (!closeOpenPreview()) handleDetailBack()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
@@ -2338,7 +2582,7 @@ const App = () => {
       case 'openViewWishlist': openWishlist(); break
       case 'openViewCollections': openCollections(); break
       case 'openViewDownloads': openDownloads(); break
-      case 'navigateBack': handleGoBack(); break
+      case 'navigateBack': if (!closeOpenPreview()) handleGoBack(); break
       case 'navigateForward': handleGoForward(); break
       case 'focusSearch':
         setSearchFocusSignal((value) => value + 1)
@@ -2346,11 +2590,13 @@ const App = () => {
       case 'toggleFilterSidebar': toggleSearchSidebar(); break
       case 'toggleGameList': toggleGameList(); break
       case 'wishlistCurrentGame': {
+        if (detailGalleryRef.current?.kind === 'discovery') break
         if (!selectedGame || !canToggleWishlist(selectedGame)) break
         runGameContextAction({ ...buildWishlistPayload(selectedGame), action: 'toggleWishlist' })
         break
       }
       case 'blacklistCurrentGame': {
+        if (detailGalleryRef.current?.kind === 'discovery') break
         if (!selectedGame || isGameInstalled(selectedGame)) break
         runGameContextAction({
           ...buildWishlistPayload(selectedGame),
@@ -2360,6 +2606,7 @@ const App = () => {
         break
       }
       case 'installCurrentGame':
+        if (detailGalleryRef.current?.kind === 'discovery') break
         if (!selectedGame || isGameInstalled(selectedGame)) break
         openUpdateModal(selectedGame)
         break
@@ -2403,9 +2650,14 @@ const App = () => {
       if (!combo) return
       const actionId = shortcutIndex[combo]
       if (!actionId) return
-      // Interactive controls own middle-click (including opening release notes).
-      if (event.defaultPrevented || (actionId === 'navigateBack' && viewHistory.index <= 0)) return
-      if (event.button === 1 && event.target?.closest?.('a, button, input, textarea, select, [role="button"], [contenteditable="true"]')) return
+      if (event.defaultPrevented) return
+      // Interactive controls own middle-click (including opening release
+      // notes), except that an open preview gets first refusal on Back.
+      if ((actionId === 'navigateBack' && viewHistory.index <= 0) ||
+        (event.button === 1 && event.target?.closest?.('a, button, input, textarea, select, [role="button"], [contenteditable="true"]'))) {
+        if (actionId === 'navigateBack' && closeOpenPreview()) event.preventDefault()
+        return
+      }
       event.preventDefault()
       runShortcut(actionId)
     }
@@ -2540,6 +2792,7 @@ const App = () => {
                     onOpenDownloads={openDownloads}
                     downloadsActive={libraryView === 'downloads'}
                   />
+                  <NotificationCenter />
                   {updateControls}
                 </div>
               </>
@@ -2593,6 +2846,7 @@ const App = () => {
                   <path d="M11 10.75C11 10.336 11.336 10 11.75 10L12.25 10C12.664 10 13 10.336 13 10.75L13 16.25C13 16.664 12.664 17 12.25 17L11.75 17C11.336 17 11 16.664 11 16.25L11 10.75Z" />
                 </svg>
               </button>
+              <NotificationCenter />
               {updateControls}
             </div>
           )}
@@ -2636,7 +2890,7 @@ const App = () => {
               expandedIds={expandedCollectionIds}
               onToggleExpanded={toggleCollectionExpanded}
               selectedRecordId={selectedGame?.record_id}
-              onSelectGame={selectGame}
+              onSelectGame={selectGalleryGame}
               onGameContextMenu={openGameContextMenu}
               emptyMessage={
                 libraryMode === 'catalog'
@@ -2715,6 +2969,22 @@ const App = () => {
           // below them is the only thing that scrolls.
           style={{ overflowX: 'hidden', overflowY: 'hidden' }}
         >
+          {!selectedGame && libraryMode === 'catalog' && libraryView === 'grid' &&
+            activeFilters.browseSort === 'recommended' && !catalogLoading && !recommendationGeneration && (
+            <div className="px-3 py-1 text-xs text-muted" role="status">Preparing recommendations. Showing recent titles until the score cache is ready.</div>
+          )}
+          {!selectedGame && libraryMode === 'catalog' && libraryView === 'grid' && activeFilters.installState === 'discovery' && (
+            <div className="flex items-center justify-center gap-2 flex-wrap mx-3 mt-2 px-3 py-2 border border-border rounded bg-secondary text-sm">
+              <label className="flex items-center gap-2">Queue order
+                <select aria-label="Discovery queue order" value={discoveryOrder} onChange={event => setDiscoveryOrder(event.target.value)} className="bg-primary text-text border border-border rounded px-2 py-1" title="Recommendations use local library, wishlist, ratings, popularity and release dates">
+                  <option value="browse">Browse sort</option>
+                  <option value="recommended">Recommended for you</option>
+                </select>
+              </label>
+              <button type="button" title="Review unseen titles one at a time" disabled={catalogLoading || !catalogTotal || detailGallery?.busy}
+                onClick={startDiscovery} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">Start Discovery Queue</button>
+            </div>
+          )}
           {!selectedGame && libraryView !== 'collections' && activeCollection && (
             <div className="flex-shrink-0 mx-3 mb-1 mt-3 flex items-center gap-3 rounded border border-border bg-secondary px-4 py-2 text-sm text-text">
               <span className="flex-1">
@@ -2789,13 +3059,24 @@ const App = () => {
               scrollbar-gutter keeps the detail pane's width constant whether
               or not its content currently overflows. */}
           <div
+            ref={detailScrollRef}
             className={`flex-1 min-h-0 ${selectedGame ? 'overflow-y-auto library-scroll-pane' : 'overflow-hidden'}`}
           >
           {selectedGame ? (
             <GameDetailPage
               key={selectedGame.record_id}
               game={selectedGame}
+              navigation={detailGallery?.kind === 'discovery' ? {
+                discovery: true, sessionId: detailGallery.query, index: detailGallery.index, total: detailGallery.total, busy: detailGallery.busy,
+                advancePending: detailGallery.advancePending,
+                onSkip: () => advanceDiscovery(detailGallery.game, detailGallery.query),
+                onRetry: () => showDiscoveryStep(detailGallery),
+                validate: () => validateDiscovery(detailGallery.game, detailGallery.query),
+                onExit: handleDetailBack,
+              } : detailGallery ? { index: detailGallery.index, total: detailGallery.total, busy: detailGallery.busy, onMove: moveDetail } : null}
+              navigationBlocked={Boolean(updateModalGame) || updateAllOpen || refreshLibraryModalOpen || libraryUpdateModalOpen || aboutOpen || releaseNotesOpen}
               onOpenUpdate={openUpdateModal}
+              onOpenRelated={browseAvailable && detailGallery?.kind !== 'discovery' ? game => selectGame(game, false, false, true) : null}
               onBack={handleDetailBack}
               onRefresh={refreshDetailGame}
               onWishlistChanged={handleWishlistChanged}
@@ -2918,7 +3199,9 @@ const App = () => {
                     ? 'No wishlist entries yet.'
                     : hasActiveLibraryFilters
                       ? 'No games match these filters.'
-                      : 'No games available'}
+                      : mainLibraryView && localFilteredGames.length > 0
+                        ? 'No games visible here. Open Collections to see hidden titles.'
+                        : 'No games available'}
               </div>
             )
           ) : (
@@ -3160,6 +3443,14 @@ const App = () => {
         </div>
       )}
 
+      {changelogProgress && (
+        <div role="status" className={`absolute ${importProgress.text ? 'bottom-[112px]' : 'bottom-[60px]'} left-1/2 -translate-x-1/2 max-w-[90%] bg-primary flex items-center gap-3 p-2 z-[1500] border border-border text-xs`}>
+          <span>{changelogProgress.text}</span>
+          <progress max={changelogProgress.total || 1} value={changelogProgress.progress} />
+          <span>{changelogProgress.progress}/{changelogProgress.total}</span>
+          {changelogProgress.canCancel && <button type="button" onClick={stopF95Changelogs} className="px-2 py-1 bg-danger text-white rounded">Stop</button>}
+        </div>
+      )}
       {importProgress.text && (
         <div className="absolute bottom-[60px] left-1/2 transform -translate-x-1/2 w-[900px] bg-primary flex items-center justify-center p-2 z-[1500] border border-border opacity-95">
           <div className="flex items-center w-[880px] gap-2">
@@ -3302,7 +3593,10 @@ const App = () => {
       <UpdateModal
         game={updateModalGame}
         open={Boolean(updateModalGame)}
-        onClose={() => setUpdateModalGame(null)}
+        onQueued={() => {
+          if (updateModalDiscoveryRef.current) advanceDiscovery(updateModalGame, updateModalDiscoveryRef.current)
+        }}
+        onClose={() => { updateModalDiscoveryRef.current = null; setUpdateModalGame(null) }}
       />
 
       <RefreshMediaModal

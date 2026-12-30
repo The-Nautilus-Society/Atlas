@@ -341,7 +341,7 @@ function Inspector({
             Hide when empty
           </label>
           {[
-            ['localOnly', 'Local only'],
+            ['localOnly', 'Local library data only'],
             ...(BROWSE_MODE_ENABLED ? [['browseOnly', 'Browse only']] : []),
             ['wishlistOnly', 'Wishlist only'],
             ['installedOnly', 'Installed only'],

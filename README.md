@@ -58,19 +58,22 @@ A summary of planned features is listed below. We do not have a timeline for all
 ## Download
 Grab the latest version from the [releases](https://github.com/The-Nautilus-Society/Atlas/releases) page. Once installed, Atlas will automatically notify you once there is a new version available.
 
-### Windows Nightly manual update (temporary safety bridge)
+### Windows signed updates and one-time migration
 
-The Windows application identity follows The Nautilus Society while retaining the existing installer registration and data paths. If an old pinned taskbar shortcut opens a duplicate icon, unpin it and pin the new Atlas icon. Your existing library and portable folder are unchanged.
+Atlas now supports signed, per-installation ZIP updates for writable Windows installations. Stable and Nightly can be selected independently, without running the NSIS installer or changing a different Atlas installation. Older clients require one manual bridge to a release with the staged updater (#561, #567).
 
-Atlas still checks for newer releases. Windows in-app installer activation is temporarily disabled in releases containing this safety bridge because updating one portable installation could remove the program files of another registered installation ([#561](https://github.com/The-Nautilus-Society/Atlas/issues/561)). A per-installation staged updater is in development ([#567](https://github.com/The-Nautilus-Society/Atlas/issues/567)).
+**One-time bridge for an older writable installation:**
 
-1. Download the matching `Atlas-<version>-windows-x64.zip` and its `.sha256` file from the official releases page. If the Windows package is not ready yet, wait rather than running Setup on a separate portable copy. Compare PowerShell `Get-FileHash -Algorithm SHA256 <downloaded-zip>` against the checksum. Signed bridge releases also include `.staged.json` and `.staged.sig` for authenticating the archive against the trusted Atlas release key; a checksum alone is not a signature. See [Windows update signing](docs/windows-staged-updater.md#atlas-only-windows-release-signing).
-2. Close Atlas completely and make a separate private backup of your Atlas data folder. Extract the ZIP into a new temporary folder first.
-3. Copy the extracted application files into **only the installation you intend to update**, replacing application files with matching names. Keep the existing `data/`, `launchers/`, `portable.txt` marker (if present), and game folders. Do not delete or replace the parent installation directory. Do not run Setup as an in-app update.
-4. Start Atlas normally and confirm its version and library. If the application directory is protected by Windows permissions, copy with the account/permission needed for that directory; do not launch Atlas elevated.
+1. Download the matching `Atlas-<version>-windows-x64.zip`, checksum and signed manifest from the [official releases](https://github.com/The-Nautilus-Society/Atlas/releases). Wait for your platform's package if it is not yet ready. Follow [Windows signing verification](docs/windows-staged-updater.md#atlas-only-windows-release-signing); a checksum alone is not authentication.
+2. Close Atlas completely. Make a separate private backup of its data folder and extract the ZIP into a temporary folder.
+3. Replace the application files in **only the intended installation**, keeping its existing `data/`, `launchers/`, `portable.txt` marker (if present), and game folders. Never run Setup to update a separate portable copy.
+4. Start normally, confirm the version and library, then use the in-app updater for subsequent signed releases.
 
-The ZIP contains application files only, not any user data. The installer remains available for initial installation. Linux update behavior is unchanged.
+**Protected Program Files installation:** To use automatic updates, migrate once to a writable user-owned folder, for example `%LOCALAPPDATA%\Programs\Atlas`. Close Atlas, back up its library, extract the signed portable ZIP into the new directory and copy the existing data and launchers into it, retaining or creating the portable marker. Verify your library, launchers and game paths in the new installation before retiring the old one. Keep any old installation/data until verified. If you choose to stay in a protected directory, manual updates are still required; Atlas will not elevate the whole app or weaken Windows permissions.
 
+The updater verifies the signed ZIP and runtime inventory, backs up the library before activation, preserves a rollback runtime and waits for the next successful startup. If normal startup fails after database migration, it retains the backup instead of automatically switching back to potentially incompatible data. The ZIP contains application files only. Linux updates are unchanged.
+
+The Windows application identity follows The Nautilus Society while retaining existing installer registration and data paths. Unpin and repin an outdated taskbar shortcut if necessary.
 
 ## Questions & Issues
 Please report any bugs by filing an issue. Please attach the log in the root of the Atlas directory.

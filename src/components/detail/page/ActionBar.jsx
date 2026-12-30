@@ -1,6 +1,7 @@
 import { LAUNCH_STATE, ACTION_BTN, STEAM_GREEN, STEAM_BLUE, STEAM_YELLOW, STEAM_GRAY, iconBtn, resolveActionBarRoutes } from './gameDetailUtils.js'
 import GogIcon from '../../ui/GogIcon.jsx'
 import SplitButtonMenu from './SplitButtonMenu.jsx'
+import GalleryPosition from './GalleryPosition.jsx'
 
 export default function ActionBar({
   game, actionVersion, latestVersion, canLaunch,
@@ -27,6 +28,7 @@ export default function ActionBar({
   // Opens the mirror picker. Falls back to the old behaviour when the
   // caller has not wired it, so the button is never dead.
   onOpenUpdate = null,
+  navigation = null, navigationBlocked = false, discoveryActions = null,
 }) {
   // Routing lives in gameDetailUtils.resolveActionBarRoutes so it is asserted
   // rather than expressed as a chain of || inside JSX — see the note there on
@@ -183,6 +185,7 @@ export default function ActionBar({
             <span>Back</span>
           </button>
         )}
+        {showBack && <GalleryPosition navigation={navigation} />}
 
         {/* PLAY / INSTALL. Declared as a value so the caret can wrap it without
             the markup being written out twice for the wrapped and bare cases. */}
@@ -268,7 +271,7 @@ export default function ActionBar({
 
         {/* Icon buttons */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 2, position: 'relative' }}>
-          {canManageWishlist && (
+          {canManageWishlist && !navigation?.discovery && (
             <button
               onClick={onToggleWishlist}
               disabled={wishlistBusy}
@@ -291,7 +294,7 @@ export default function ActionBar({
               </span>
             </button>
           )}
-          {canBlacklist && onBlacklist && (
+          {canBlacklist && onBlacklist && !navigation?.discovery && (
             // The existing danger token, not a new detail-* one: a theme that
             // predates this button has no value for a new variable, and an unset
             // one renders the button transparent.
@@ -396,6 +399,22 @@ export default function ActionBar({
           </button>
         </div>
       </div>
+      {navigation?.discovery && (
+        <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-xs border-t border-border/50" aria-label="Discovery Queue actions">
+          <span className="mr-2 text-muted tabular-nums" aria-live="polite">Discovery {navigation.index + 1} / {navigation.total}</span>
+          {navigation.advancePending ? (
+            <button type="button" disabled={navigation.busy} onClick={navigation.onRetry} className="rounded px-3 py-1 bg-button hover:bg-buttonHover disabled:opacity-40 text-text">{navigation.busy ? 'Loading next…' : 'Retry Next'}</button>
+          ) : (
+            <>
+              <button type="button" disabled={navigationBlocked || navigation.busy || !discoveryActions?.canWishlist} onClick={discoveryActions?.wishlist} className="rounded px-3 py-1 bg-accent hover:bg-accentHover text-white disabled:opacity-40">Wishlist</button>
+              <button type="button" disabled={navigationBlocked || navigation.busy || !discoveryActions?.canDownload} onClick={discoveryActions?.download} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40" title={discoveryActions?.canDownload ? 'Choose a build and mirror' : 'No downloadable thread is linked'}>Download</button>
+              <button type="button" disabled={navigationBlocked || navigation.busy} onClick={navigation.onSkip} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">Skip</button>
+              <button type="button" disabled={navigationBlocked || navigation.busy || !discoveryActions?.canBlacklist} onClick={discoveryActions?.blacklist} className="rounded px-3 py-1 bg-danger text-white disabled:opacity-40" title="Hide title from Browse; undo in Settings > Blacklist">Blacklist</button>
+            </>
+          )}
+          <button type="button" onClick={navigation.onExit} className="rounded px-3 py-1 border border-border hover:bg-secondary text-text">Exit Queue</button>
+        </div>
+      )}
     </div>
   )
 }

@@ -8,6 +8,7 @@ import {
 import { canEditTags as canEditTagsFor } from '../../utils/tagEditing.js'
 import { useTagState } from '../../hooks/useTagState.js'
 import HeroBanner from './page/HeroBanner.jsx'
+import { detailKeyDirection } from '../../utils/detailGalleryNavigation.js'
 import ActionBar from './page/ActionBar.jsx'
 import LatestVersionToggle from './page/LatestVersionToggle.jsx'
 import InfoPanel from './page/InfoPanel.jsx'
@@ -15,6 +16,7 @@ import PreviewLightbox from './page/PreviewLightbox.jsx'
 import HoverVideo from './page/HoverVideo.jsx'
 import DetailPanelGrid, { DEFAULT_DETAIL_LAYOUT } from './page/DetailPanelGrid.jsx'
 import DetailTagsPanel from './page/DetailTagsPanel.jsx'
+import RelatedTitles, { normalizeRelatedBannerSize, normalizeRelatedDisplay, useRelatedTitles } from './page/RelatedTitles.jsx'
 import SearchableDetailValue from './page/SearchableDetailValue.jsx'
 import { isSecondaryModeClick, detailFieldForLabel, escClosesDetail } from '../../utils/metadataSearch.js'
 import SafeImage from '../ui/SafeImage.jsx'
@@ -24,7 +26,7 @@ import VersionCard from './page/VersionCard.jsx'
 import RefreshMediaModal from '../ui/RefreshMediaModal.jsx'
 import {
   LAUNCH_STATE, filterOutBanner, formatPlaytime,
-  sortVersionsDesc, getInstalledVersions, getDefaultVersion, isVideoUrl, formatReleaseDate,
+  sortVersionsDesc, getRunnableVersions, getDefaultVersion, isVideoUrl, formatReleaseDate,
   isSteamGame, getMappedSteamAppId, getMappedGogId, resolveDeveloper, formatLanguages, getCategoryIcon, splitCsv,
   seasonLogoOverride, dedupePreviewsForDisplay,
 } from './page/gameDetailUtils.js'
@@ -32,6 +34,7 @@ import { buildGroupedGameLinks, gogStoreUrl } from './gameLinks.js'
 import { buildThreadUrl } from '../downloads/threadUrl.js'
 import { parseExternalIds } from './externalLinks.js'
 import InstallSourceModal from './page/InstallSourceModal.jsx'
+import PlayVersionModal from './page/PlayVersionModal.jsx'
 import { resolveInstallSources } from './page/installSources.js'
 import ExternalLinksSection from './ExternalLinksSection.jsx'
 import ExternalLinksEditor from './ExternalLinksEditor.jsx'
@@ -149,7 +152,7 @@ const isTextInputTarget = (target) => {
 }
 
 const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRatingFor = null,
-  onRatingOpened,
+  onRatingOpened, onOpenRelated = null,
   // Called after a successful blacklist so App can close this page; the title
   // it shows is about to disappear from Browse.
   onBlacklisted = null,
@@ -162,6 +165,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   onMetadataSearch = null,
   // Falls back to Browse when App passes no click-to-search mode.
   defaultSearchMode = 'browse',
+  navigation = null, navigationBlocked = false,
 }) => {
   const [previews, setPreviews] = useState([])
   const [movieThumbs, setMovieThumbs] = useState({}) // video url -> steam thumbnail url
@@ -173,6 +177,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const [isWishlisted, setIsWishlisted] = useState(game?.isWishlisted === true)
   const [wishlistBusy, setWishlistBusy] = useState(false)
   const [blacklistBusy, setBlacklistBusy] = useState(false)
+  const [discoveryDownloadBusy, setDiscoveryDownloadBusy] = useState(false)
+  const discoveryDownloadPendingRef = useRef(false)
   const [isFavorite, setIsFavorite] = useState(game?.isFavorite === true || game?.is_favorite === 1)
   const [favoriteBusy, setFavoriteBusy] = useState(false)
   const [selectedVersion, setSelectedVersion] = useState(null)
@@ -185,6 +191,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // starts out hiding a source it is merely uninformed about.
   const [metadataSourceOrder, setMetadataSourceOrder] = useState(null)
   const [installSourceModalOpen, setInstallSourceModalOpen] = useState(false)
+  const [playPickerRecordId, setPlayPickerRecordId] = useState(null)
+  const playPickerOpen = playPickerRecordId !== null && playPickerRecordId === game?.record_id
   const [linuxLaunchRecordId, setLinuxLaunchRecordId] = useState(null)
   const linuxLaunchOpen = linuxLaunchRecordId !== null && linuxLaunchRecordId === game?.record_id
   // Why a folder could not be opened. shell.openPath RESOLVES with an error
@@ -234,6 +242,14 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // Customizable 3-column panel layout (shared across all games, saved to config
   // under Appearance.detailLayout). editingLayout toggles drag-and-drop.
   const [detailLayout, setDetailLayout] = useState(DEFAULT_DETAIL_LAYOUT)
+  const [relatedSplit, setRelatedSplit] = useState(false)
+  const [relatedBannerSize, setRelatedBannerSize] = useState('normal')
+  const [relatedDisplay, setRelatedDisplay] = useState('row')
+  // Keep fetched groups above the movable grid: toggling editing, dragging the
+  // panel or changing card sizing must not refetch the recommendation queries.
+  const related = useRelatedTitles(game, Boolean(onOpenRelated && !navigation?.discovery))
+  const relatedAvailable = related.groups.creator === null || related.groups.similar === null
+    || Boolean(related.groups.creator.length || related.groups.similar.length)
   const [editingLayout, setEditingLayout] = useState(false)
   // The About/description panel is hidden by default; toggled by the info
   // button in the action bar. Its Read More expansion is internal to the panel.
@@ -460,6 +476,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         // user removed them all.
         if (!canceled) setMetadataSourceOrder(config?.Metadata?.sourceOrder ?? null)
         // Load the shared detail-panel layout.
+        if (!canceled) {
+          setRelatedSplit(config?.Appearance?.detailRelatedSplit === true || config?.Appearance?.detailRelatedSplit === 'true')
+          setRelatedBannerSize(normalizeRelatedBannerSize(config?.Appearance?.detailRelatedBannerSize))
+          setRelatedDisplay(normalizeRelatedDisplay(config?.Appearance?.detailRelatedDisplay))
+        }
         try {
           const raw = config?.Appearance?.detailLayout
           if (raw && !canceled) {
@@ -559,8 +580,16 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // Escape closes the page, but only when nothing else owns the key: the
   // lightbox closes itself and open modals keep focus.
   useEffect(() => {
-    const modalOpen = ratingModalOpen || refreshModalOpen || installSourceModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
+    const modalOpen = ratingModalOpen || refreshModalOpen || installSourceModalOpen || playPickerOpen || externalLinksModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
     const onKey = (event) => {
+      if (navigation && !navigation.discovery && !navigation.busy) {
+        const direction = detailKeyDirection(event, { blocked: navigationBlocked || modalOpen || lightboxIndex !== null || editingLayout || wishlistBusy || blacklistBusy })
+        if (direction) {
+          event.preventDefault()
+          if (navigation.index + direction >= 0 && navigation.index + direction < navigation.total) navigation.onMove(direction)
+          return
+        }
+      }
       if (event.key !== 'Escape') return
       if (!escClosesDetail({
         consumed: event.defaultPrevented === true,
@@ -572,7 +601,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [lightboxIndex, ratingModalOpen, refreshModalOpen, installSourceModalOpen, linuxLaunchOpen, folderError, onBack])
+  }, [lightboxIndex, ratingModalOpen, refreshModalOpen, installSourceModalOpen, playPickerOpen, externalLinksModalOpen, linuxLaunchOpen, folderError, dialog, onBack, navigation, navigationBlocked, editingLayout, wishlistBusy, blacklistBusy])
 
   // Authoritative launch state, driven by the main process: RUNNING is held for
   // the lifetime of the game process (tracked launches) and released on exit.
@@ -620,8 +649,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   }, [game?.record_id])
 
   // ── Derived state ─────────────────────────────────────────────────────────
-  const installedVersions = getInstalledVersions(game.versions || [])
-  const actionVersion = selectedVersion || getDefaultVersion(installedVersions)
+  const runnableVersions = getRunnableVersions(game)
+  const actionVersion = selectedVersion || getDefaultVersion(game.versions || [])
   const canManageLocalTitle = game.isMetadataOnly !== true && game.isCatalogEntry !== true
   // See src/utils/tagEditing.js for why Browse rows are read-only.
   const tagsEditable = canEditTagsFor(game)
@@ -650,14 +679,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // never hides an installed title, so the button is not offered for one.
   const canBlacklist = canManageWishlist && game.hasInstalledVersion !== true
   const gogId = getMappedGogId(game)
-  const canLaunch = Boolean(
-    actionVersion &&
-    actionVersion.isInstalled !== false &&
-    (actionVersion.exec_path ||
-      isSteamInstallPath(actionVersion.game_path) ||
-      (actionVersion.source === 'steam' && actionVersion.game_path) ||
-      (actionVersion.source === 'gog' && actionVersion.game_path && (actionVersion.source_app_id || gogId))),
-  )
+  const canLaunch = runnableVersions.length > 0
   const canInstallFromDetail = !canLaunch && (canManageWishlist || canManageLocalTitle || game.hasInstalledVersion === false)
   const importPanelMode = canManageWishlist ? 'catalog' : 'local'
   const latestVersion = game.latestVersion || game.latest_version || ''
@@ -786,12 +808,18 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   }, [canPollSteam, activeSteamAppId, canLaunch, game?.record_id, actionVersion?.version, onRefresh])
 
   // ── Handlers ──────────────────────────────────────────────────────────────
-  const launchSelectedGame = async () => {
-    if (!canLaunch || launchState !== LAUNCH_STATE.IDLE) return
+  const launchSelectedGame = async (version) => {
+    if (!version || launchState !== LAUNCH_STATE.IDLE) return
+    setPlayPickerRecordId(null)
+    if (version.version_id !== selectedVersion?.version_id) {
+      selectVersion(version).catch((err) => console.warn('Failed to save selected version:', err))
+    }
     closedDuringLaunchRef.current = false
     setLaunchState(LAUNCH_STATE.LAUNCHING)
     try {
-      const result = await window.electronAPI.launchGame({ recordId: game.record_id, version: actionVersion.version })
+      const result = await window.electronAPI.launchGame({
+        recordId: game.record_id, versionId: version.version_id, version: version.version,
+      })
       if (result?.success === false) throw new Error(result.error || 'Could not launch the game.')
       if (result?.warning) showAlert('Launch notice', result.warning)
       // If the process already exited (crash, instant-close launcher stub), the
@@ -805,6 +833,14 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       setLaunchState(LAUNCH_STATE.IDLE)
       isRunningRef.current = false
     }
+  }
+
+  // Avoid an extra click for one runnable build. A multi-version title needs
+  // an explicit choice, even if one build is currently selected for metadata.
+  const openPlay = () => {
+    if (launchState !== LAUNCH_STATE.IDLE || !canLaunch) return
+    if (runnableVersions.length === 1) launchSelectedGame(runnableVersions[0])
+    else setPlayPickerRecordId(game.record_id)
   }
 
   // Takes the version it was clicked on, not the selected one. versionId is
@@ -1074,6 +1110,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     if (!canManageWishlist || wishlistBusy) return
     setWishlistBusy(true)
     try {
+      if (navigation?.discovery && !await navigation.validate()) return
       const result = isWishlisted
         ? await window.electronAPI.removeWishlistEntry?.(game)
         : await window.electronAPI.toggleWishlistEntry?.(game)
@@ -1086,7 +1123,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       }
       const nextWishlisted = result.isWishlisted !== false
       setIsWishlisted(nextWishlisted)
-      await onWishlistChanged?.({ ...result, isWishlisted: nextWishlisted }, game)
+      await onWishlistChanged?.({ ...result, isWishlisted: nextWishlisted }, game, ...(navigation?.discovery ? [navigation.sessionId] : []))
     } catch (err) {
       console.error('Failed to update wishlist:', err)
       showAlert('Wishlist update failed', `Failed to update Wishlist: ${err.message || err}`)
@@ -1103,14 +1140,31 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     if (!canBlacklist || blacklistBusy) return
     setBlacklistBusy(true)
     try {
+      if (navigation?.discovery && !await navigation.validate()) return
       const result = await window.electronAPI.addBlacklistEntry?.(game)
       if (!result?.success) throw new Error(result?.error || 'Blacklist update failed')
-      onBlacklisted?.(result, game)
+      onBlacklisted?.(result, game, ...(navigation?.discovery ? [navigation.sessionId] : []))
     } catch (err) {
       console.error('Failed to blacklist game:', err)
       showAlert('Blacklist update failed', `Failed to blacklist this game: ${err.message || err}`)
     } finally {
       setBlacklistBusy(false)
+    }
+  }
+
+  // The existing chooser only advances after its successful enqueue callback;
+  // opening or cancelling the chooser is not a decision.
+  const openDiscoveryDownload = async () => {
+    if (discoveryDownloadPendingRef.current || wishlistBusy || blacklistBusy || navigation?.advancePending) return
+    discoveryDownloadPendingRef.current = true
+    setDiscoveryDownloadBusy(true)
+    try {
+      if (await navigation?.validate()) onOpenUpdate?.(game)
+    } catch (err) {
+      showAlert('Discovery check failed', err.message || String(err))
+    } finally {
+      discoveryDownloadPendingRef.current = false
+      setDiscoveryDownloadBusy(false)
     }
   }
 
@@ -1231,18 +1285,38 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   }
 
   // Persist the shared detail-panel layout to config (Appearance.detailLayout).
-  const handleLayoutChange = async (nextLayout) => {
+  const handleLayoutChange = async (nextLayout, resetRelated = false) => {
     setDetailLayout(nextLayout)
+    if (resetRelated) {
+      setRelatedSplit(false)
+      setRelatedBannerSize('normal')
+      setRelatedDisplay('row')
+    }
     try {
       const config = await window.electronAPI.getConfig()
       const newConfig = {
         ...config,
-        Appearance: { ...config.Appearance, detailLayout: JSON.stringify(nextLayout) },
+        Appearance: { ...config.Appearance, detailLayout: JSON.stringify(nextLayout), ...(resetRelated ? {detailRelatedSplit:false, detailRelatedBannerSize:'normal', detailRelatedDisplay:'row'} : {}) },
       }
       const result = await window.electronAPI.saveSettings(newConfig)
       if (result?.success === false) console.error('Failed to save detail layout:', result.error)
     } catch (err) {
       console.error('Failed to save detail layout:', err)
+    }
+  }
+
+  // Keep related presentation preferences separate from the drag layout JSON.
+  const changeRelatedOption = async (key, value, setValue, previous) => {
+    setValue(value)
+    try {
+      const config = await window.electronAPI.getConfig()
+      const result = await window.electronAPI.saveSettings({
+        ...config, Appearance: {...config.Appearance, [key]: value},
+      })
+      if (result?.success === false) throw new Error(result.error)
+    } catch (err) {
+      setValue(previous)
+      console.error('Failed to save related title option:', err)
     }
   }
 
@@ -1269,6 +1343,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         onLoad={recomputeFeather}
         onBack={onBack}
         showBack={!barStuck}
+        navigation={navigation}
       />
 
       {Number(game?.atlas_removed_from_server) > 0 && (
@@ -1285,6 +1360,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       <div ref={stickySentinelRef} style={{ height: 0 }} aria-hidden="true" />
 
       <ActionBar
+        navigation={navigation}
+        navigationBlocked={navigationBlocked || wishlistBusy || blacklistBusy || discoveryDownloadBusy || editingLayout || playPickerOpen}
+        discoveryActions={navigation?.discovery ? { wishlist: toggleWishlist, blacklist: blacklistGame, download: openDiscoveryDownload,
+          canWishlist: canManageWishlist && !isWishlisted, canBlacklist, canDownload: !!(game.f95_id || game.f95Id || game.lc_id || game.lcId || game.lewdCornerId) } : null}
         game={game}
         actionVersion={actionVersion}
         latestVersion={latestVersion}
@@ -1306,7 +1385,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         launchState={launchState}
         isRefreshingMedia={isRefreshingMedia}
         canManageLocalTitle={canManageLocalTitle}
-        onLaunch={launchSelectedGame}
+        onLaunch={openPlay}
         onOpenLinuxLaunchOptions={window.electronAPI?.isLinux?.() && canManageLocalTitle && actionVersion?.exec_path && actionVersion?.source !== 'steam'
           ? () => setLinuxLaunchRecordId(game.record_id) : null}
         onOpenProperties={() => openProperties()}
@@ -1314,7 +1393,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         onToggleFavorite={toggleFavorite}
         onRefreshMedia={refreshMetadataAndImages}
         onOpenWebsite={websiteUrl ? openWebsite : null}
-        onOpenUpdate={onOpenUpdate ? () => onOpenUpdate(game) : null}
+        onOpenUpdate={onOpenUpdate ? (navigation?.discovery ? openDiscoveryDownload : () => onOpenUpdate(game)) : null}
         onOpenSteam={openSteam}
         onOpenGog={openGog}
         onUninstallSteam={uninstallSteam}
@@ -1545,10 +1624,21 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           each is only included when it has content. */}
       <div className="p-3">
         {editingLayout && (
-          <div className="mb-4 flex items-center gap-2 rounded border border-accent/50 bg-accent/10 px-3 py-2 text-sm">
+          <div className="mb-4 flex flex-wrap items-center gap-2 rounded border border-accent/50 bg-accent/10 px-3 py-2 text-sm">
             <i className="fas fa-up-down-left-right text-accent" aria-hidden="true"></i>
             <span className="flex-1">Editing layout — drag panels between columns, add/remove columns and set each column's width, or drop a panel into a full-width row. Changes save automatically.</span>
-            <button onClick={() => handleLayoutChange(DEFAULT_DETAIL_LAYOUT)} className="px-3 py-1 rounded border border-border bg-secondary hover:bg-selected">Reset to defaults</button>
+            {onOpenRelated && <label className="flex items-center gap-2"><input type="checkbox" checked={relatedSplit} onChange={event => changeRelatedOption('detailRelatedSplit', event.target.checked, setRelatedSplit, relatedSplit)} /> Split related title rows</label>}
+            {onOpenRelated && <label className="flex items-center gap-2">Related banner size
+              <select className="bg-primary border border-border rounded px-2 py-1" value={relatedBannerSize} onChange={event => changeRelatedOption('detailRelatedBannerSize', normalizeRelatedBannerSize(event.target.value), setRelatedBannerSize, relatedBannerSize)}>
+                <option value="normal">Normal</option><option value="compact">Compact</option><option value="small">Small</option>
+              </select>
+            </label>}
+            {onOpenRelated && <label className="flex items-center gap-2">Related display
+              <select className="bg-primary border border-border rounded px-2 py-1" value={relatedDisplay} onChange={event => changeRelatedOption('detailRelatedDisplay', normalizeRelatedDisplay(event.target.value), setRelatedDisplay, relatedDisplay)}>
+                <option value="row">Horizontal row</option><option value="grid">Wrapping grid</option>
+              </select>
+            </label>}
+            <button onClick={() => handleLayoutChange(DEFAULT_DETAIL_LAYOUT, true)} className="px-3 py-1 rounded border border-border bg-secondary hover:bg-selected">Reset to defaults</button>
             <button onClick={() => setEditingLayout(false)} className="px-3 py-1 rounded bg-accent text-white hover:bg-accentHover">Done</button>
           </div>
         )}
@@ -1666,9 +1756,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                   <div className="space-y-2">
                     {versionOptions.map((version) => (
                       <VersionCard
-                        key={`${version.version}-${version.game_path}`}
+                        key={version.version_id ?? `${version.version}-${version.game_path}`}
                         version={version}
-                        isSelected={selectedVersion?.version === version.version && selectedVersion?.game_path === version.game_path}
+                        isSelected={selectedVersion?.version_id != null
+                          ? selectedVersion.version_id === version.version_id
+                          : selectedVersion?.version === version.version && selectedVersion?.game_path === version.game_path}
                         canManageLocalTitle={canManageLocalTitle}
                         onSelect={() => selectVersion(version)}
                         onSetPlaystate={(next) => handleSetVersionPlaystate(version.version_id, next)}
@@ -1778,6 +1870,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             // override exists the editor is the source of truth; otherwise it
             // seeds from the catalog list, which is also what detailTags shows
             // for records the user has never touched.
+            related: onOpenRelated && !navigation?.discovery && (relatedAvailable || editingLayout)
+              ? <RelatedTitles key={related.identity} groups={related.groups} split={relatedSplit} editing={editingLayout} bannerSize={relatedBannerSize} display={relatedDisplay} onSelect={onOpenRelated} />
+              : editingLayout ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">Related titles</h2><p className="text-sm text-muted">Unavailable in this view.</p></section> : null,
             tags: (tagsEditable
               ? (tagState.tags.length > 0 || tagState.catalogTags.length > 0 || tagState.loading)
               : detailTags.length > 0) ? (
@@ -1848,6 +1943,14 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         busy={isRefreshingMedia}
         onConfirm={doRefreshMedia}
         onClose={() => { if (!isRefreshingMedia) setRefreshModalOpen(false) }}
+      />
+
+      <PlayVersionModal
+        open={playPickerOpen}
+        versions={runnableVersions}
+        selectedVersionId={actionVersion?.version_id}
+        onSelect={launchSelectedGame}
+        onClose={() => setPlayPickerRecordId(null)}
       />
 
       <ExternalLinksEditor

@@ -6,6 +6,7 @@ const SOURCE_LABELS = {
   steam: 'Steam',
   gog: 'GOG',
   atlas: 'Atlas',
+  creator: 'Hidden creator',
 }
 
 // blacklisted_at is stored in seconds, like the wishlist's flagged_at.
@@ -15,18 +16,23 @@ const formatBlacklistedAt = (seconds) => {
   return new Date(value * 1000).toLocaleDateString()
 }
 
-// The only place a blacklisted title can be seen again, so it is also the only
-// way to undo one: Browse no longer shows the title to un-blacklist it from.
+// Unhide titles or creators here, even when none of their tiles appear in Browse.
 const BlacklistSettings = () => {
   const [entries, setEntries] = useState([])
   const [loaded, setLoaded] = useState(false)
   const [removingKey, setRemovingKey] = useState('')
+  const [rules, setRules] = useState({ enabled: true, rules: [] })
+  const [kind, setKind] = useState('tag')
+  const [value, setValue] = useState('')
+  const [ruleBusy, setRuleBusy] = useState(false)
 
   // Re-read rather than patch local state: blacklisting from the main window
   // while this window is open adds rows this list never saw being written.
   const reload = async () => {
     try {
       setEntries((await window.electronAPI.getBlacklistEntries?.()) || [])
+      const result = await window.electronAPI.getBrowseBlacklistRules?.()
+      if (result) setRules(result)
     } catch (err) {
       console.error('Error loading blacklist:', err)
     } finally {
@@ -40,8 +46,7 @@ const BlacklistSettings = () => {
     return () => { if (typeof off === 'function') off() }
   }, [])
 
-  // The row goes straight back to the main process: removeBlacklistEntry keys
-  // on the stored identity_key, which the row already carries.
+  // Both titles and creators use the same exact stored identity_key.
   const handleRemove = async (entry) => {
     setRemovingKey(entry.identity_key)
     try {
@@ -49,20 +54,63 @@ const BlacklistSettings = () => {
       await reload()
     } catch (err) {
       console.error('Error removing blacklist entry:', err)
-      alert('Failed to remove this game from the blacklist.')
+      alert('Failed to remove this entry from the blacklist.')
     } finally {
       setRemovingKey('')
+    }
+  }
+
+  // Send individual edits rather than replacing a possibly stale list.
+  const editRule = async (action) => {
+    setRuleBusy(true)
+    try {
+      const result = await window.electronAPI.editBrowseBlacklistRules(action)
+      setRules(result)
+      if (action.type === 'add') setValue('')
+    } catch (err) {
+      alert(err.message || 'Failed to update Browse exclusion rules.')
+    } finally {
+      setRuleBusy(false)
     }
   }
 
   return (
     <div className="p-5 text-text">
       <h2 className="text-xl font-bold mb-2 text-aliceblue">Blacklist</h2>
+      <section className="mb-6 space-y-3">
+        <h3 className="font-semibold">Global Browse exclusions</h3>
+        <p className="text-sm">Hide titles matching any of these rules in Browse and Discovery, regardless of the selected filter preset. Library and Wishlist are unchanged.</p>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={rules.enabled} disabled={ruleBusy} onChange={e => editRule({ type: 'enable', enabled: e.target.checked })} />
+          Enable global Browse exclusions
+        </label>
+        <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); editRule({ type: 'add', rule: { kind, value } }) }}>
+          <select aria-label="Rule type" value={kind} onChange={e => setKind(e.target.value)} className="bg-primary border border-border rounded p-2">
+            <option value="tag">Tag</option>
+            <option value="engine">Engine</option>
+            <option value="category">Category</option>
+            <option value="status">Status</option>
+          </select>
+          <input aria-label="Rule value" value={value} onChange={e => setValue(e.target.value)} placeholder="Exact value" maxLength={250} className="flex-1 bg-primary border border-border rounded p-2" />
+          <button type="submit" disabled={ruleBusy || !value.trim()} className="bg-accent text-white rounded px-3 disabled:opacity-60">Add rule</button>
+        </form>
+        {rules.rules.length === 0 ? <p className="text-sm opacity-70">No global exclusion rules.</p> : (
+          <ul className="space-y-1">
+            {rules.rules.map(rule => (
+              <li key={JSON.stringify(rule)} className="flex justify-between gap-2 p-2 bg-primary border border-border rounded">
+                <span className="break-words min-w-0"><span className="capitalize">{rule.kind}</span>: {rule.value}</span>
+                <button type="button" disabled={ruleBusy} onClick={() => editRule({ type: 'remove', rule })} className="bg-danger rounded px-2 text-sm">Remove rule</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <h3 className="font-semibold mb-2">Games and creators</h3>
       <p className="text-sm text-text mb-4">
-        Games you blacklisted are hidden from Browse. Remove one to show it in Browse again.
+        Blacklisted games and creators are hidden from Browse, except titles already in your library. Remove an entry to show it again.
       </p>
       {loaded && entries.length === 0 ? (
-        <p className="text-text">No blacklisted games.</p>
+        <p className="text-text">No blacklisted games or creators.</p>
       ) : (
         <ul className="space-y-2">
           {entries.map((entry) => {

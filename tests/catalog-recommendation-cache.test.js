@@ -1,0 +1,123 @@
+import { test, expect, beforeAll, afterAll } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { waitForSchema, closeFixture } from './sqlite-fixture.js'
+
+const dbIndex = require('../electron/db/index')
+const { getCatalogGames } = require('../electron/db/versions')
+const { rebuildCatalogIndex } = require('../electron/db/catalogIndex')
+const { requestRecommendationCache } = require('../electron/db/catalogRecommendationCache')
+const { addBlacklistEntry } = require('../electron/db/blacklist')
+const all = (sql, params=[]) => new Promise((resolve,reject) => dbIndex.db.all(sql,params,(err,rows)=>err?reject(err):resolve(rows||[])))
+const close = () => new Promise((resolve,reject)=>dbIndex.db.close(err=>err?reject(err):resolve()))
+const date = days => new Date(Date.now()-days*86400000).toISOString()
+const browse = (opts={}) => getCatalogGames(dir,false,{
+  filters:{installState:'discovery',browseSort:'recommended'},offset:0,limit:50,includeTotal:true,...opts,
+})
+const keys = result => result.games.map(game=>game.catalogKey)
+let dir
+beforeAll(async()=>{
+  dir=fs.mkdtempSync(path.join(os.tmpdir(),'atlas-recommendation-cache-'))
+  dbIndex.initializeDatabase(dir)
+  await waitForSchema(dbIndex.db,'SELECT catalog_key FROM catalog_recommendation_scores LIMIT 0')
+  for(const [id,title,tags,release] of [
+    [1,'QA Favorite','rare',null],[2,'QA Affinity','rare',null],
+    [3,'QA Popular Old','other',date(400)],[4,'QA Popular New','other',date(1)],
+    [5,'QA Missing Signals','neutral',null],[6,'QA Popular Mirror','other',date(1)],
+    [7,'QA Routine Update','neutral',date(400)],[8,'QA Recent Release','neutral',date(1)],
+    [9,'QA Future Release','neutral',date(-30)],
+  ]) await all('INSERT INTO atlas_data(atlas_id,title,creator,tags,release_date) VALUES(?,?,?,?,?)',[id,title,'Studio '+id,tags,release])
+  for(const id of [3,4,6]) await all('INSERT INTO f95_zone_data(f95_id,atlas_id,rating,likes,thread_publish_date) VALUES(?,?,?,?,?)',[id+100,id,'5','1000000',date(id===3?400:1)])
+  await all("INSERT INTO lewdcorner_data(lc_id,atlas_id,rating,likes,register_date,tier) VALUES(206,6,'5','1000000',?,'Free')",[date(1)])
+  await all('INSERT INTO f95_zone_data(f95_id,atlas_id,thread_publish_date,thread_updated) VALUES(107,7,?,?)',[date(400),date(1)])
+  await all('INSERT INTO f95_zone_data(f95_id,atlas_id,thread_publish_date) VALUES(109,9,?)',[date(1)])
+  await all("INSERT INTO games(record_id,title,creator,is_favorite) VALUES(1,'QA Favorite','Studio 1',1)")
+  await all("INSERT INTO atlas_mappings(record_id,atlas_id) VALUES(1,1)")
+  await all("INSERT INTO versions(record_id,version,game_path) VALUES(1,'1',?)",[dir])
+  await all('INSERT INTO game_personal_ratings(record_id,story) VALUES(1,10)')
+  await rebuildCatalogIndex()
+})
+afterAll(async()=>{
+  await closeFixture(dbIndex.db,dir)
+})
+
+test('#603 publishes a compact generation in the background; identical gallery and queue order, score bonuses bounded',async()=>{
+  const notifications=[]
+  const cold=await browse({onRecommendationCacheReady: payload=>notifications.push(payload)})
+  expect(cold.recommendationGeneration).toBe(0)
+  const first=await requestRecommendationCache(dbIndex.db)
+  const second=await requestRecommendationCache(dbIndex.db)
+  expect(first.refreshing).toBe(second.refreshing)
+  await first.refreshing
+  const warm=await browse()
+  const generation=warm.recommendationGeneration
+  expect(generation).toBeGreaterThan(0)
+  expect(notifications).toEqual([{generation}])
+  const queue=await browse({discoveryQueue:true,recommendedOrder:true})
+  expect(queue.candidateKeys).toEqual(keys(warm))
+  expect(keys(queue)).toEqual(keys(warm).slice(0,1))
+  const scores=Object.fromEntries((await all('SELECT catalog_key,score FROM catalog_recommendation_scores WHERE generation=?',[generation])).map(row=>[row.catalog_key,row.score]))
+  expect(scores['atlas:2']).toBeGreaterThan(scores['atlas:4']) // strong personal affinity wins over hype
+  expect(scores['atlas:4']).toBeGreaterThan(scores['atlas:3']) // comparable popular new beats old
+  expect(scores['atlas:4']).toBeCloseTo(scores['atlas:6'],5) // cross-source mirror not doubled
+  expect(scores['atlas:4']).toBeLessThanOrEqual(1.30)
+  expect(scores['atlas:8']).toBeGreaterThan(0)
+  expect(scores['atlas:5']).toBeUndefined() // missing metadata neutral
+  expect(scores['atlas:7']).toBeUndefined() // update isn't a new release
+  expect(scores['atlas:9']).toBeUndefined() // planned future release isn't new today
+  expect(keys(warm).indexOf('atlas:2')).toBe(0)
+  // The updates-available comparator deliberately falls through to the live
+  // union; recommendation order must still apply after version validation.
+  await all("UPDATE atlas_data SET version='2' WHERE atlas_id IN (1,3)")
+  await all("INSERT INTO games(record_id,title,creator) VALUES(3,'QA Popular Old','Studio 3')")
+  await all("INSERT INTO atlas_mappings(record_id,atlas_id) VALUES(3,3)")
+  await all("INSERT INTO versions(record_id,version,game_path) VALUES(3,'1',?)",[dir])
+  const updates=await browse({filters:{installState:'installed',updateAvailable:true,browseSort:'recommended'}})
+  expect(keys(updates)).toEqual(['atlas:1','atlas:3'])
+  expect(updates.recommendationGeneration).toBe(generation)
+  await all("DELETE FROM versions WHERE record_id=3")
+  await all("DELETE FROM atlas_mappings WHERE record_id=3")
+  await all("DELETE FROM games WHERE record_id=3")
+  await all("UPDATE atlas_data SET version=NULL WHERE atlas_id IN (1,3)")
+  await close()
+  dbIndex.initializeDatabase(dir)
+  await waitForSchema(dbIndex.db,'SELECT catalog_key FROM catalog_recommendation_scores LIMIT 0')
+  const unchanged=await requestRecommendationCache(dbIndex.db)
+  expect(unchanged.generation).toBe(generation)
+  await unchanged.refreshing
+  expect((await requestRecommendationCache(dbIndex.db)).generation).toBe(generation)
+  // The cached gallery is not a duplicate catalog, nor a frozen eligibility list.
+  await addBlacklistEntry({atlas_id:4,title:'QA Popular New'})
+  const live=await browse()
+  expect(live.recommendationGeneration).toBe(generation)
+  expect(keys(live)).not.toContain('atlas:4')
+  expect((await browse({filters:{installState:'discovery',browseSort:'recommended',tags:['rare']}})).games.map(g=>g.catalogKey)).toEqual(['atlas:2'])
+  // A score-algorithm upgrade refreshes even a just-built prior generation,
+  // while retaining it for in-flight pages.
+  await all("UPDATE catalog_index_meta SET value=json_remove(value,'$.rankingVersion') WHERE key='recommendation_cache_v1'")
+  await all("INSERT INTO catalog_recommendation_scores(generation,catalog_key,score) VALUES(1,'atlas:8',123)")
+  await close()
+  dbIndex.initializeDatabase(dir)
+  await waitForSchema(dbIndex.db,'SELECT catalog_key FROM catalog_recommendation_scores LIMIT 0')
+  const restarted=await requestRecommendationCache(dbIndex.db)
+  expect(restarted.generation).toBe(generation)
+  const stillUsable=await browse()
+  expect(keys(stillUsable)).not.toContain('atlas:4')
+  await restarted.refreshing
+  const rebuilt=await requestRecommendationCache(dbIndex.db)
+  expect(rebuilt.generation).toBeGreaterThan(generation)
+  expect((await all('SELECT DISTINCT generation FROM catalog_recommendation_scores ORDER BY generation')).map(x=>x.generation)).toEqual([generation,rebuilt.generation])
+  expect(keys(await browse())).not.toContain('atlas:4')
+  // A meaningful preference edit triggers refresh before the daily expiry,
+  // once the short burst-coalescing window has elapsed.
+  await all("INSERT INTO wishlist_entries(identity_key,source,atlas_id,title,flagged_at) VALUES('atlas:5','atlas',5,'QA Missing Signals',1)")
+  await all("UPDATE catalog_index_meta SET value=json_set(value,'$.builtAt',?) WHERE key='recommendation_cache_v1'",[Date.now()-180_000])
+  await close()
+  dbIndex.initializeDatabase(dir)
+  await waitForSchema(dbIndex.db,'SELECT catalog_key FROM catalog_recommendation_scores LIMIT 0')
+  const preferenceChange=await requestRecommendationCache(dbIndex.db)
+  expect(preferenceChange.generation).toBe(rebuilt.generation)
+  await preferenceChange.refreshing
+  expect((await requestRecommendationCache(dbIndex.db)).generation).toBeGreaterThan(rebuilt.generation)
+})

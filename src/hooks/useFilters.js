@@ -58,6 +58,7 @@ export const BROWSE_SORT_VALUES = [
   'newReleaseAsc',
   'f95LatestOrderDesc',
   'f95LatestOrderAsc',
+  'recommended',
 ]
 
 export const DEFAULT_BROWSE_SORT = 'threadUpdatedDesc'
@@ -350,11 +351,11 @@ export const normalizeFilterState = (filters = {}) => {
   merged.minInstalledVersions = Number.isFinite(minInstalledVersions)
     ? Math.max(2, Math.min(99, minInstalledVersions))
     : 2
-  if (!['installed', 'uninstalled', 'all'].includes(merged.installState)) {
+  if (!['installed', 'uninstalled', 'all', 'discovery'].includes(merged.installState)) {
     merged.installState = merged.includeUninstalled ? 'all' : 'installed'
   }
   if (merged.installState === 'installed') merged.includeUninstalled = false
-  if (['all', 'uninstalled'].includes(merged.installState)) merged.includeUninstalled = true
+  if (['all', 'uninstalled', 'discovery'].includes(merged.installState)) merged.includeUninstalled = true
   merged.lastSeen = ['startup', 'tracked'].includes(merged.lastSeen) ? merged.lastSeen : null
   // lastSeenFloor is derived from the mode by main; the renderer never sets it,
   // so one coming from a renderer or a saved filter is dropped here.
@@ -1184,6 +1185,8 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
     result = filterLocal((game) => game.hasInstalledVersion !== false)
   } else if (activeFilters.installState === 'uninstalled') {
     result = filterLocal((game) => game.hasInstalledVersion === false)
+  } else if (activeFilters.installState === 'discovery') {
+    result = filterLocal(() => false)
   }
 
   if (activeFilters.category.length > 0) {
@@ -1417,7 +1420,7 @@ export function useFilters(games, includeUninstalledRef, fetchGames, setSelected
       }
       const nextIncludeUninstalled =
         nextFilters.includeUninstalled === true ||
-        ['all', 'uninstalled'].includes(nextFilters.installState)
+        ['all', 'uninstalled', 'discovery'].includes(nextFilters.installState)
       setActiveFilters(nextFilters)
       if (includeUninstalledRef.current !== nextIncludeUninstalled) {
         includeUninstalledRef.current = nextIncludeUninstalled

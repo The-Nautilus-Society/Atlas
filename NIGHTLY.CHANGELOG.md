@@ -8,6 +8,43 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Prioritize coherent matches to favorite titles (even unrated favorites) in Recommended Browse and Discovery; keep weaker library/wishlist signals and give source review quality more meaningful weight. Refresh prior score generations automatically without changing Similar Titles (#586, #603).
+
+- Enable verified return from authenticated developer-only Windows test origins to a compatible official Nightly or Stable; keep test packages off the public update feed (#600).
+
+- Add a persistent, privacy-conscious notification history and unread Windows taskbar indicator (#593). Inspired by [adzzse/Atlas](https://github.com/adzzse/Atlas).
+- Add configurable global Browse exclusions without changing the synced catalog (#594), inspired by adzzse.
+- Allow opting collections out of the main Library gallery while keeping their titles available in the collection itself (#590, Stage 1), inspired by adzzse.
+- Cache F95 changelogs locally and refresh them with a cancellable, rate-limited background task (#596), inspired by adzzse.
+- Choose the exact runnable installed version from the Play picker and context menu (#595, Stage 1), inspired by adzzse.
+- Add read-only Client Check diagnostics, conservative generated-cache estimates and cancellation (#591, Stage 1), inspired by adzzse.
+- Optional Recommended for you sort in Browse and Discovery uses a shared, compact daily score cache, local tag/creator affinities, stronger favorites and personal ratings, gentle blacklist feedback, bounded community quality and newest-release bonuses, plus faster queued navigation (#586, #603).
+
+- Detail pages show other titles from the same creator or similar tags in a faster, movable detail-grid panel with banner sizing, horizontal/wrapping views, optional split rows and Back to the parent title (#588).
+
+- Move ordinary detail-gallery position into a compact counter beside Back, keeping Left/Right keyboard navigation and leaving Discovery Queue actions intact (#587).
+
+- Fix Navigate Back so a mapped middle mouse click, side button or keyboard shortcut closes the preview viewer before a second action leaves the title (#583).
+
+- Review unseen titles in a Discovery Queue using the existing Detail page with explicit Wishlist, Download, Skip and Blacklist decisions (#579).
+
+- Navigate adjacent titles from the original filtered Library, Browse, Wishlist or Favorites result in detail view with Left/Right arrow keys (#569).
+
+- Show a distinct Original Name beneath the title or logo on game detail pages (#580).
+
+- Browse Quick Filters distinguish actual installed titles, uninstalled titles and Discovery (not in your library or wishlist); filter installed titles with updates available, using live local versions and matching counts (#354).
+- Browse reuses recent install-path checks while scrolling and filtering large libraries, and avoids checking an executable's existing parent folder again (#354).
+
+- Fix a white Settings window caused by production minification of the update action label. Test the actual compiled Settings renderer before publishing each package (#567).
+
+- Prune older authenticated runtime manifest cache pairs after a successful update; retain the installed version and latest rollback inventory, and leave unknown or incomplete files alone (#567).
+
+- Remove the duplicate Windows update confirmation: the explicit install button now says it will back up and restart. The cold backup splash uses your saved Atlas theme and last window position; new backup histories retain five verified backups by default (#567).
+
+- Version-only signed updater verification release for actual Stable and Nightly client transitions (#567).
+
+- Enable signed per-installation Windows ZIP updates for writable installs, with cold verified library backup, restart health checks and rollback safeguards. Support Stable and Nightly switching and direct upgrades without NSIS. Older clients need a one-time manual bridge; protected installations can migrate to a writable directory or continue manual updates (#561, #567).
+
 - Prepare Stable publication of the Windows manual ZIP with mandatory Atlas Ed25519 signature/inventory and immutable version tags. Windows and Linux publish ready platform manifests independently; live Windows installer activation stays disabled. Stable signing environment and explicit version promotion are still required (#507, #567).
 
 - Correct Atlas application and repository identity for The Nautilus Society while preserving the existing Windows installer registration, portable library storage and Firefox add-on identity. Existing taskbar pins may need to be recreated.

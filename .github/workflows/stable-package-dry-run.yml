@@ -26,6 +26,7 @@ jobs:
           sudo apt-get install -y libarchive-tools rpm
           sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2
       - run: npx vite build
+      - run: node scripts/check-built-settings.js
       - run: npm run build:extension
       - if: runner.os == 'Windows'
         name: Build actual Stable Windows package without publishing
@@ -42,4 +43,4 @@ jobs:
       - if: runner.os == 'Windows'
         name: Verify each native ZIP entry against signed test inventory
         shell: pwsh
-        run: ./scripts/verify-windows-update-zip.ps1 -ArchivePath release/Atlas-0.9.19-windows-x64.zip
+        run: ./scripts/verify-windows-update-zip.ps1 -ArchivePath release/Atlas-0.9.22-windows-x64.zip

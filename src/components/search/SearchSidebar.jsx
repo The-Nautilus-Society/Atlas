@@ -92,6 +92,7 @@ const CATALOG_SORT_OPTIONS = [
   { key: 'likes', label: 'Likes', icon: 'fa-thumbs-up', asc: 'likesAsc', desc: 'likesDesc' },
   { key: 'rating', label: 'Rating', icon: 'fa-star', asc: 'ratingAsc', desc: 'ratingDesc' },
   { key: 'newRelease', label: 'New Releases', icon: 'fa-calendar-day', asc: 'newReleaseAsc', desc: 'newReleaseDesc' },
+  { key: 'recommended', label: 'Recommended for you', icon: 'fa-star-half-stroke', desc: 'recommended' },
 ]
 
 const SearchSidebar = ({
@@ -195,6 +196,10 @@ const SearchSidebar = ({
   );
   const catalogSortDirection = catalogActiveSort && catalogActiveSort.asc === selectedFilters.browseSort ? "asc" : "desc";
   const handleCatalogSortClick = (opt) => {
+    if (opt.key === 'recommended') {
+      setSort({ browseSort: 'recommended' });
+      return;
+    }
     if (catalogActiveSort?.key === opt.key) {
       setSort({ browseSort: catalogSortDirection === "asc" ? opt.desc : opt.asc });
     } else {
@@ -601,7 +606,7 @@ const SearchSidebar = ({
                 <div className="flex items-center justify-between mb-2">
                   <span className="font-bold text-sm">Sorting</span>
                   <span className="text-[11px] text-muted">
-                    {catalogSortDirection === "asc" ? "Ascending" : "Descending"}
+                    {catalogActiveSort?.key === "recommended" ? "Recommended" : catalogSortDirection === "asc" ? "Ascending" : "Descending"}
                   </span>
                 </div>
                 <div className="grid grid-cols-5 gap-1">
@@ -617,7 +622,7 @@ const SearchSidebar = ({
                         className={`h-9 flex items-center justify-center gap-1 rounded border text-sm ${active ? "bg-accent text-white border-accent" : "bg-tertiary hover:bg-highlight border-border text-text"}`}
                       >
                         <i className={`fas ${opt.icon}`}></i>
-                        {active && <i className={`fas ${catalogSortDirection === "asc" ? "fa-caret-up" : "fa-caret-down"} text-xs`}></i>}
+                        {active && opt.key !== "recommended" && <i className={`fas ${catalogSortDirection === "asc" ? "fa-caret-up" : "fa-caret-down"} text-xs`}></i>}
                       </button>
                     )
                   })}
@@ -1011,14 +1016,23 @@ const SearchSidebar = ({
                       const installState = e.target.value;
                       updateFilters({
                         installState,
-                        includeUninstalled: ['all', 'uninstalled'].includes(installState),
+                        includeUninstalled: ['all', 'uninstalled', 'discovery'].includes(installState),
+                        ...(['uninstalled', 'discovery'].includes(installState) && { updateAvailable: false }),
                       });
                     }}
                   >
                     <option value="installed">Installed titles</option>
                     <option value="all">Installed and uninstalled</option>
                     <option value="uninstalled">Uninstalled only</option>
+                    {(isCatalogMode || selectedFilters.installState === 'discovery') && (
+                      <option value="discovery">Discovery (not in library or wishlist)</option>
+                    )}
                   </select>
+                  {isCatalogMode && (
+                    <p className="text-[11px] text-muted mt-1">
+                      Uninstalled includes owned or linked titles without an actual install. Discovery excludes titles already in your library or wishlist.
+                    </p>
+                  )}
                 </div>
               )}
               {!isWishlistMode && (
@@ -1048,17 +1062,21 @@ const SearchSidebar = ({
                   {clearError && <div className="text-xs text-danger mt-1">{clearError}</div>}
                 </div>
               )}
-              {!isCatalogMode && (
-                <label className="flex items-center space-x-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={selectedFilters.updateAvailable || false}
-                    onChange={() => updateFilters({ updateAvailable: !selectedFilters.updateAvailable, excludeUpdateAvailable: false })}
-                    className="accent-accent -webkit-app-region-no-drag"
-                  />
-                  <span>Show only games with updates available</span>
-                </label>
-              )}
+              <label className="flex items-center space-x-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={selectedFilters.updateAvailable || false}
+                  onChange={() => updateFilters({
+                    updateAvailable: !selectedFilters.updateAvailable,
+                    excludeUpdateAvailable: false,
+                    ...(isCatalogMode && !selectedFilters.updateAvailable && {
+                      installState: 'installed', includeUninstalled: false,
+                    }),
+                  })}
+                  className="accent-accent -webkit-app-region-no-drag"
+                />
+                <span>{isCatalogMode ? 'Installed titles with updates available' : 'Show only games with updates available'}</span>
+              </label>
               {!isCatalogMode && (
                 <label className="flex items-center space-x-2 text-sm">
                   <input

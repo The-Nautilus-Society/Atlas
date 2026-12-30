@@ -53,6 +53,16 @@ describe('ActionBar renders Back', () => {
     expect(onBack).toHaveBeenCalledTimes(1)
   })
 
+  it('shows the compact gallery position beside sticky Back and not when unstuck', () => {
+    const navigation = { index: 2, total: 7 }
+    const { rerender } = render(<ActionBar game={game} navigation={navigation} showBack launchState="idle" />)
+    const counter = screen.getByRole('status', { name: 'Gallery position' })
+    expect(counter.textContent).toBe('3 / 7')
+    expect(counter.previousElementSibling).toBe(screen.getByTitle('Back'))
+    rerender(<ActionBar game={game} navigation={navigation} showBack={false} launchState="idle" />)
+    expect(screen.queryByRole('status', { name: 'Gallery position' })).toBeNull()
+  })
+
   it('hides Back when showBack is false', () => {
     render(<ActionBar game={game} showBack={false} launchState="idle" />)
     expect(screen.queryByTitle('Back')).toBeNull()

@@ -1,5 +1,6 @@
 'use strict'
 
+const { readBrowseBlacklist, editBrowseBlacklist, applyBrowseBlacklist } = require('../config/browseBlacklistRules')
 const { writeConfigAtomic } = require('../config/writeConfigAtomic')
 const { app, ipcMain, BrowserWindow, shell } = require('electron')
 const { BROWSE_MODE_ENABLED } = require('../features')
@@ -32,6 +33,7 @@ const { broadcastCollectionsChanged } = require('./collections')
 // Required directly for the same curated-ctx reason as tagOverrides above.
 const { addBlacklistEntry, removeBlacklistEntry, getBlacklistEntries } = require('../db/blacklist')
 const { parseCatalogRef } = require('../library/catalogRef')
+const { linkedBrowseRecordIds, mergeBrowsePresentation } = require('../db/catalogPresentation')
 
 // Every window, not just the sender: both delete paths use this helper so the
 // renderer always sees game-deleted + downloads-changed in one broadcast.
@@ -47,6 +49,7 @@ function broadcastGameDeleted(recordId) {
 // Repairs mutate shared tables and VACUUM takes an exclusive lock, so only one
 // may run at a time.
 let clientAuditRepairInFlight = false
+let clientAuditRun = null
 
 // Every window, not just the sender: the Settings list and Browse live in
 // different BrowserWindows, and each has to redraw when the other changes the
@@ -331,7 +334,9 @@ async function launchGame({ execPath, gamePath, extension, recordId, version, so
 }
 
 async function launchTrustedVersion(data, getTrustedVersion, launch = launchGame) {
-  const selectedVersion = await getTrustedVersion(data?.recordId, data?.version)
+  // Both detail and context-menu launches use the trusted DB row, not a
+  // renderer-supplied path or ambiguous display label when an ID is present.
+  const selectedVersion = await getTrustedVersion(data?.recordId, data?.version, data?.versionId)
   const execPath = selectedVersion.exec_path || ''
   const warning = await launch({
     execPath,
@@ -394,6 +399,29 @@ function registerGamesHandlers(ctx) {
       withholdLcDetails(withholdLcMediaCandidates(applyMediaSources(g, { sourceOrder, bannerFileExists: exists[i] })))
     if (Array.isArray(data)) return data.map(resolve)
     return resolve(data, 0)
+  }
+
+  // Hydrate local presentation only for the selected catalog page. Query
+  // exact mapped records, then keep catalog identity, counts and install state.
+  const withBrowsePresentation = async (rows) => {
+    const catalog = await withMedia(rows)
+    const ids = linkedBrowseRecordIds(catalog)
+    if (!ids.length) return catalog
+    try {
+      const local = await getGames(getAssetBasePath(), process.defaultApp, 0, null, {
+        includeUninstalled: true, skipPathValidation: true, mediaStorageMode: getMediaStorageMode(),
+      }, ids)
+      const originals = local.map(row => row.banner_url)
+      const verified = await Promise.all(local.map(bannerFileExists))
+      const resolved = await withMedia(local)
+      return mergeBrowsePresentation(catalog, resolved.map((row, i) => ({
+        ...row, localBannerVerified: verified[i] && row.banner_url === originals[i] &&
+          (/banner_custom_/i.test(String(row.banner_url || '')) || ['download', 'download-animated'].includes(row.banner_source)),
+      })))
+    } catch (error) {
+      console.warn('Could not hydrate Browse local card data:', error.message)
+      return catalog
+    }
   }
 
   ipcMain.handle('add-game', async (event, game) => {
@@ -522,13 +550,17 @@ function registerGamesHandlers(ctx) {
         offset,
         limit,
         includeTotal: args?.includeTotal === true,
-        filters: args?.filters || {},
+        filters: applyBrowseBlacklist(args?.filters || {}, ctx.appConfig),
         search: args?.search || {},
         mediaStorageMode: getMediaStorageMode(),
+        // Notify only after a complete published score generation is usable.
+        onRecommendationCacheReady: payload => BrowserWindow.getAllWindows().forEach(win => {
+          if (!win.isDestroyed()) win.webContents.send('recommendation-cache-ready', payload)
+        }),
       },
     )
-    if (Array.isArray(result)) return await withMedia(result)
-    return { ...result, games: await withMedia(result.games || []) }
+    if (Array.isArray(result)) return await withBrowsePresentation(result)
+    return { ...result, games: await withBrowsePresentation(result.games || []) }
   })
 
   // Count-only variant of get-catalog-games — runs just the COUNT query,
@@ -545,7 +577,7 @@ function registerGamesHandlers(ctx) {
         offset: 0,
         limit: 50,
         countOnly: true,
-        filters: args?.filters || {},
+        filters: applyBrowseBlacklist(args?.filters || {}, ctx.appConfig),
         search: args?.search || {},
         mediaStorageMode: getMediaStorageMode(),
       },
@@ -620,6 +652,18 @@ function registerGamesHandlers(ctx) {
     const result = await removeBlacklistEntry(identity)
     broadcastBlacklistUpdated({ removedFromWishlist: false })
     return result
+  })
+
+  // Rules live apart from named view presets and are read live from any window.
+  ipcMain.handle('browse-blacklist-rules', () => readBrowseBlacklist(ctx.appConfig))
+
+  // Persist before broadcasting; a failed write must not change the current Browse query.
+  ipcMain.handle('browse-blacklist-edit', (_, action) => {
+    const nextConfig = editBrowseBlacklist(ctx.appConfig, action)
+    writeConfigAtomic(configPath, nextConfig)
+    ctx.appConfig = nextConfig
+    broadcastBlacklistUpdated({ removedFromWishlist: false })
+    return readBrowseBlacklist(nextConfig)
   })
 
   // Raw rows, deliberately not passed through withMedia: the Settings list only
@@ -924,18 +968,32 @@ function registerGamesHandlers(ctx) {
   // repair exists, a `willChange` list so the UI can state the effect before the
   // user approves it. Nothing is modified until repair-client-audit-section is
   // called with a specific section id.
-  ipcMain.handle('run-client-audit', async () => {
+  ipcMain.handle('run-client-audit', async (event) => {
+    if (clientAuditRun || clientAuditRepairInFlight) return { success: false, error: 'Another check or repair is running.' }
+    const controller = new AbortController()
+    clientAuditRun = { owner: event.sender, controller }
     try {
-      return { success: true, ...(await runClientAudit(ctx)) }
+      return { success: true, ...(await runClientAudit({ ...ctx, signal: controller.signal })) }
     } catch (err) {
+      if (controller.signal.aborted) return { success: false, cancelled: true, error: 'Client check cancelled; nothing was changed.' }
       console.error('run-client-audit error:', err)
       return { success: false, error: err.message, sections: [] }
+    } finally {
+      clientAuditRun = null
     }
   })
 
+  // Request cancellation of the check started by this renderer. Stops at
+  // the next diagnostic checkpoint; never interrupts an unrelated DB write.
+  ipcMain.handle('cancel-client-audit', (event) => {
+    if (clientAuditRun?.owner !== event.sender) return { success: false }
+    clientAuditRun.controller.abort()
+    return { success: true }
+  })
+
   ipcMain.handle('repair-client-audit-section', async (event, sectionId) => {
-    if (clientAuditRepairInFlight) {
-      return { success: false, error: 'Another repair is already running.' }
+    if (clientAuditRepairInFlight || clientAuditRun) {
+      return { success: false, error: 'Another check or repair is already running.' }
     }
     clientAuditRepairInFlight = true
     try {

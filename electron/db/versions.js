@@ -19,6 +19,7 @@ const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { normalizeTagText, normalizeTagList } = require('./tagTokens')
 const { tokenPredicate, tagColumnExpr, stripSpaces, escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
+const { needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope, catalogScopePredicate, applyCatalogLibraryScope, invalidateCatalogPathValidation } = require('./catalogLibraryScope')
 
 // A search payload may carry `fields` (current) or `type` (legacy, still in
 // saved_filters.json). Neither means "use the default set".
@@ -348,6 +349,7 @@ const addVersion = async (game, recordId) => {
           console.error("Error adding or updating version:", err);
           reject(err);
         } else {
+          invalidateCatalogPathValidation(getDb(), recordId);
           resolve({ version });
         }
       },
@@ -398,6 +400,7 @@ const upsertVersion = async (game, recordId, { matchByPath = true } = {}) => {
             console.error("Error upserting version:", err);
             reject(err);
           } else {
+            invalidateCatalogPathValidation(getDb(), recordId);
             resolve({ version });
           }
         },
@@ -436,6 +439,7 @@ const upsertVersion = async (game, recordId, { matchByPath = true } = {}) => {
                   console.error("Error repairing version by exact path:", err);
                   reject(err);
                 } else {
+                  invalidateCatalogPathValidation(getDb(), recordId);
                   resolve();
                 }
               },
@@ -489,6 +493,7 @@ const updateVersion = (version, record_id) => {
             reject(new Error("Version not found"));
             return;
           }
+          invalidateCatalogPathValidation(getDb(), record_id);
           resolve({ success: true, changes: this.changes });
         },
       );
@@ -766,11 +771,20 @@ const applyLocalSortAggregates = (game, allVersions = [], installedVersions = []
   };
 };
 
-const getVersionForRecord = (recordId, version) => {
+// The exact rowid is scoped to the title and uses the same trusted launch/path
+// checks as the legacy label lookup. A missing ID must never select a sibling.
+const getVersionForRecord = (recordId, version, versionId) => {
   return new Promise((resolve, reject) => {
     const params = [recordId];
     let versionClause = "";
-    if (version) {
+    if (versionId != null) {
+      if (!Number.isSafeInteger(Number(versionId)) || Number(versionId) <= 0) {
+        reject(new Error("Invalid version ID"));
+        return;
+      }
+      versionClause = " AND v.rowid = ?";
+      params.push(Number(versionId));
+    } else if (version) {
       versionClause = " AND v.version = ?";
       params.push(version);
     }
@@ -1056,7 +1070,13 @@ const getGames = (
   offset = 0,
   limit = null,
   options = {},
+  recordIds = null,
 ) => {
+  // Internal Browse hydration only: keep both queries constrained to returned page IDs.
+  const scopedIds = recordIds == null ? null : [...new Set((Array.isArray(recordIds) ? recordIds : [])
+    .filter(id => Number.isSafeInteger(id) && id > 0))];
+  if (scopedIds && !scopedIds.length) return Promise.resolve([]);
+  const placeholders = scopedIds?.map(() => "?").join(", ");
   return new Promise((resolve, reject) => {
     const baseImagePath = getAssetBasePath(appPath, isDev);
     const bannerSelectFields = buildBannerSelectFields(
@@ -1159,9 +1179,10 @@ ${bannerJoinClauses}
         OR (gog_mappings.gog_id IS NULL AND atlas_mappings.atlas_id IS NOT NULL AND gog_data.atlas_id = atlas_mappings.atlas_id)
       LEFT JOIN tag_mappings ON games.record_id = tag_mappings.record_id
       LEFT JOIN tags ON tag_mappings.tag_id = tags.tag_id
+      ${scopedIds ? `WHERE games.record_id IN (${placeholders})` : ""}
       GROUP BY games.record_id
     `;
-    const params = [];
+    const params = scopedIds ? [...scopedIds] : [];
     if (limit !== null) {
       mainQuery += ` LIMIT ?`;
       params.push(limit);
@@ -1176,6 +1197,7 @@ ${bannerJoinClauses}
       SELECT versions.rowid AS version_id, record_id, version, game_path, exec_path, in_place, last_played, version_playtime, folder_size, date_added, playstate, source, source_app_id, steam_data.library_capsule AS steam_library_capsule
       FROM versions
       LEFT JOIN steam_data ON versions.source = 'steam' AND steam_data.steam_id = versions.source_app_id
+      ${scopedIds ? `WHERE versions.record_id IN (${placeholders})` : ''}
     `;
 
     // Execute main query
@@ -1187,7 +1209,7 @@ ${bannerJoinClauses}
       }
 
       // Execute versions query
-      getDb().all(versionsQuery, [], async (err, versionRows) => {
+      getDb().all(versionsQuery, scopedIds || [], async (err, versionRows) => {
         if (err) {
           console.error("Error fetching versions:", err);
           reject(err);
@@ -1328,54 +1350,131 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
     const { lastSeenFloor, ...restFilters } = options.filters
     resolved = { ...options, filters: restFilters }
   }
+  // Resolve live scope once for filtering and hydration; the snapshot is
+  // internal, never accepted from IPC options or a saved filter.
+  const { getCatalogIndexStatus, queryCatalogIndex } = require('./catalogIndex')
+  const relatedMode = ['creator', 'similar'].includes(resolved.relatedMode) ? resolved.relatedMode : null
+  const discovery = resolved.filters?.installState === 'discovery'
+  const recommended = discovery && resolved.recommendedOrder === true
+  const recommendedBrowse = resolved.filters?.browseSort === 'recommended'
+  const useRecommendationCache = recommended || recommendedBrowse
+  // Return a bounded ordered key window but hydrate only the first card.
+  // Normal Browse/Discovery filters and scores still compute the full ordering.
+  const discoveryQueue = discovery && resolved.discoveryQueue === true && !resolved.hydrateKeys
+  const exactDiscoveryKeys = discovery && Array.isArray(resolved.hydrateKeys)
+    && resolved.hydrateKeys.length > 0 ? resolved.hydrateKeys : null
+  const emptyRelated = { games: [], offset: 0, limit: 12, total: null, hasMore: false }
+  const scopeRequired = needsCatalogScope(resolved.filters)
+  const blacklistActive = !scopeRequired && await hasCatalogBlacklist(getDb())
+  const loadScope = async (indexedAliases = false) => {
+    const scope = await readCatalogLibraryScope(getDb(), {
+      validate: scopeRequired && !discovery, indexedAliases,
+      // Validating queued candidates needs only exact memberships and aliases
+      // for these keys. No whole-catalog external-id scan before each advance.
+      ...(exactDiscoveryKeys ? {keys: exactDiscoveryKeys} : {}),
+      excludeWishlist: resolved.filters?.installState === 'discovery' || Boolean(relatedMode),
+    })
+    // Transient session decisions use exact bound catalog keys, not persisted
+    // filters or arbitrary SQL. Ordinary Browse requests never exclude skips.
+    if (resolved.filters?.installState === 'discovery' && Array.isArray(resolved.discoveryExcludedKeys)) {
+      scope.discoveryExcludedKeys = resolved.discoveryExcludedKeys.filter(key =>
+        typeof key === 'string' && /^(atlas|steam|gog|lewdcorner):[0-9]+$/.test(key))
+    }
+    return scope
+  }
+  let scope = null
   if (resolved.filters?.updateAvailable !== true && !resolved.hydrateKeys) {
     try {
-      const { getCatalogIndexStatus, queryCatalogIndex } = require('./catalogIndex')
       const status = await getCatalogIndexStatus()
+      if (scopeRequired || blacklistActive || relatedMode) scope = await loadScope(status.ready)
       if (status.ready) {
         const rawOffset = Number.parseInt(options.offset, 10)
         const rawLimit = Number.parseInt(options.limit, 10)
         const offset = Number.isInteger(rawOffset) && rawOffset > 0 ? rawOffset : 0
-        const limit = Number.isInteger(rawLimit) ? Math.min(1000, Math.max(50, rawLimit)) : 250
+        const limit = relatedMode ? 12 : discoveryQueue ? 50 : Number.isInteger(rawLimit) ? Math.min(1000, Math.max(50, rawLimit)) : 250
         const countOnly = options.countOnly === true
         const includeTotal = options.includeTotal === true
 
+        const { getAffinityProfile, readRelatedProfile } = require('./catalogRecommendations')
+        let ranking = null
+        let recommendationGeneration = 0
+        if (relatedMode) {
+          ranking = await readRelatedProfile(getDb(), scope, resolved.relatedTo, relatedMode)
+          if (!ranking) return emptyRelated
+        } else if (useRecommendationCache) {
+          const { requestRecommendationCache } = require('./catalogRecommendationCache')
+          const cache = await requestRecommendationCache(getDb(), resolved.onRecommendationCacheReady)
+          recommendationGeneration = cache.generation
+          if (cache.generation) ranking = {mode:'cached', generation:cache.generation}
+          else if (recommended || discoveryQueue && recommendedBrowse) {
+            // A cold explicit Discovery queue still gets the real preference
+            // order rather than waiting for thousands of cache writes. Share
+            // its profile with the background job; the gallery is nonblocking.
+            const profile = await cache.profile || await getAffinityProfile(getDb(), false)
+            ranking = profile
+          }
+        }
         const { keys, total } = await queryCatalogIndex({
-          search: options.search, filters: resolved.filters,
-          offset, limit, includeTotal, countOnly,
+          search: options.search, filters: useRecommendationCache && ranking && !relatedMode
+            ? {...resolved.filters, browseSort:'recommended'} : resolved.filters,
+          offset, limit, includeTotal, countOnly, scope, ranking,
         })
         if (countOnly) {
           return { games: [], offset: 0, limit, total, hasMore: total > 0, countOnly: true }
         }
         if (keys.length === 0) {
-          return { games: [], offset, limit, total: includeTotal ? total : 0, hasMore: false }
+          return { games: [], offset, limit, total: includeTotal ? total : 0, hasMore: false, ...(recommendedBrowse ? {recommendationGeneration} : {}) }
         }
 
-        // Hydrate exactly these keys. Ordering is reapplied in JS from the index
-        // result, because restricting the branches drops the SQL ORDER BY.
+        // Hydrate only the first card for a Discovery queue. The succeeding
+        // keys are rechecked against live source metadata when displayed.
+        const hydrationKeys = discoveryQueue ? keys.slice(0, 1) : keys
         const hydrated = await getCatalogGamesFromUnion(appPath, isDev, {
-          ...resolved, hydrateKeys: keys, offset: 0, limit: keys.length,
+          ...resolved, hydrateKeys: hydrationKeys, offset: 0, limit: hydrationKeys.length,
           includeTotal: false, countOnly: false,
-        })
+        }, scope)
         const byKey = new Map(
           (hydrated.games || []).map((game) => [String(game.catalogKey), game]))
         const games = keys.map((key) => byKey.get(String(key))).filter(Boolean)
+          .map(game => relatedMode ? { ...game, isWishlisted: scope.wishlistKeys.has(game.catalogKey) } : game)
         return {
           games, offset, limit,
+          ...(discoveryQueue ? {candidateKeys: keys} : {}),
+          ...(recommendedBrowse ? {recommendationGeneration} : {}),
           total: includeTotal ? total : null,
-          hasMore: includeTotal ? offset + games.length < total : games.length >= limit,
+          hasMore: includeTotal ? offset + (discoveryQueue ? keys.length : games.length) < total : (discoveryQueue ? keys.length : games.length) >= limit,
         }
       }
     } catch (err) {
       // Any failure here falls through to the union path rather than failing the
       // browse request outright.
       console.warn('Catalog index path unavailable, falling back to full scan:', err.message)
+      scope = null
     }
   }
-  return getCatalogGamesFromUnion(appPath, isDev, resolved)
+  // A related row never substitutes an unrestricted catalog page while the
+  // index is rebuilding. Discovery can safely fall back to its live Browse order.
+  if (relatedMode) return emptyRelated
+  // If the index is unavailable, use live source metadata rather than
+  // trusting a stale alias projection. The update comparator uses this path.
+  if ((scopeRequired || blacklistActive) && !scope) scope = await loadScope()
+  let fallbackGeneration = 0
+  if (useRecommendationCache && !resolved.hydrateKeys) {
+    try {
+      const {requestRecommendationCache, readRecommendationGeneration} = require('./catalogRecommendationCache')
+      const status = await getCatalogIndexStatus()
+      fallbackGeneration = status.ready
+        ? (await requestRecommendationCache(getDb(), resolved.onRecommendationCacheReady)).generation
+        : await readRecommendationGeneration(getDb())
+    } catch { /* Cold or interrupted cache: retain live Browse order. */ }
+  }
+  const fallbackOptions = fallbackGeneration
+    ? {...resolved, filters:{...resolved.filters, browseSort:'recommended'}} : resolved
+  const result = await getCatalogGamesFromUnion(appPath, isDev, fallbackOptions, scope, fallbackGeneration)
+  return recommendedBrowse ? {...result, recommendationGeneration:fallbackGeneration} : result
 }
 
-const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
+const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null, recommendationGeneration = 0) => {
   return new Promise((resolve, reject) => {
     const rawOffset = Number.parseInt(options.offset, 10);
     const rawLimit = Number.parseInt(options.limit, 10);
@@ -1580,14 +1679,13 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
         OR catalog.external_ids LIKE '%"steam_id"%'
         OR catalog.siteUrl LIKE '%store.steampowered.com/app/%'
       )`);
-    } else if (browseSource === 'lewdcorner' && !hasGamesPlusAccess()) {
-      // Same as the index path: a Steam/GOG title listed despite a Games+ LC
-      // thread keeps source 'lewdcorner', but this filter shows Free threads only.
-      filterWhereParts.push(`catalog.source = ? AND catalog.lewdcornerTier = 'Free'`);
-      filterParams.push(browseSource);
-    } else if (['f95', 'lewdcorner', 'atlas'].includes(browseSource)) {
-      filterWhereParts.push('catalog.source = ?');
-      filterParams.push(browseSource);
+    } else if (browseSource === 'f95') {
+      filterWhereParts.push('catalog.f95_id IS NOT NULL');
+    } else if (browseSource === 'lewdcorner') {
+      filterWhereParts.push('catalog.lc_id IS NOT NULL');
+      if (!hasGamesPlusAccess()) filterWhereParts.push("catalog.lewdcornerTier = 'Free'");
+    } else if (browseSource === 'atlas') {
+      filterWhereParts.push('catalog.atlas_id IS NOT NULL');
     }
     addInFilter('catalog.category', filters.category);
     addNotInFilter('catalog.category', filters.excludedCategories);
@@ -1605,19 +1703,10 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
     const normalizedExcludesForTags = normalizeTagList(filters.excludedTags)
     addTagFilter(normalizedIncludesForTags, { logic: filters.tagLogic === 'OR' ? 'OR' : 'AND' });
     addTagFilter(normalizedExcludesForTags, { exclude: true });
-    if (filters.installState === 'installed') {
-      filterWhereParts.push('catalog.is_installed = 1');
-    } else if (filters.installState === 'uninstalled') {
-      filterWhereParts.push('catalog.is_installed = 0');
-    }
-    // Updates-available is only meaningful for installed entries, and is
-    // evaluated separately in JS below (see the updateAvailable branch) —
-    // version-string comparison isn't something to approximate in SQL. It
-    // still implies is_installed = 1 here so the count/page query this
-    // function falls through to for non-updateAvailable callers is at
-    // least scoped sensibly if both happen to be set.
-    if (filters.updateAvailable === true) {
-      filterWhereParts.push('catalog.is_installed = 1');
+    const scopeFilter = catalogScopePredicate('catalog.catalogKey', filters, scope)
+    if (scopeFilter) {
+      filterWhereParts.push(scopeFilter.sql)
+      filterParams.push(...scopeFilter.params)
     }
     // Favorites and personal rating are local-record concepts (favorite
     // flag lives on `games`, personal rating on `game_personal_ratings`) —
@@ -1675,7 +1764,11 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
     // Same clause as buildIndexWhere in catalogIndex.js. Without it a blacklisted
     // title reappears whenever Browse falls back to this path (index not ready
     // yet, updateAvailable, or a fast-path error).
-    filterWhereParts.push(buildBlacklistExclusionSql('catalog', 'catalog.is_installed = 1'));
+    const hideAllBlacklisted = filters.installState === 'discovery' || ['creator', 'similar'].includes(options.relatedMode)
+    filterWhereParts.push(buildBlacklistExclusionSql('catalog', hideAllBlacklisted ? '0' : scope
+      ? 'catalog.catalogKey IN (SELECT value FROM json_each(?))'
+      : 'catalog.is_installed = 1'));
+    if (scope && !hideAllBlacklisted) filterParams.push(JSON.stringify([...scope.recordsByKey.keys()]));
     // Generated from ratingCategories.js. The previous literal version listed
     // the columns by hand, still counted fappability, and treated an explicit 0
     // as a real score, so rating one category 0 dragged the average down instead
@@ -1748,7 +1841,9 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
       releaseDateAsc: 'newReleaseAsc',
     };
     const browseSortValue = String(filters.browseSort || 'threadUpdatedDesc');
-    const browseSort = browseSortAliases[browseSortValue] || browseSortValue;
+    // A cold recommendation cache uses the normal recent-update order; a
+    // valid generation is joined below. Recommended is not a retired sort.
+    const browseSort = browseSortValue === 'recommended' ? 'threadUpdatedDesc' : (browseSortAliases[browseSortValue] || browseSortValue);
     const orderByParsedDate = (field, direction, dateExpr) => {
       if (dateExpr === undefined) dateExpr = dateMsExpression(field);
       const nowMs = Date.now();
@@ -1801,6 +1896,11 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
                                 : browseSort === 'f95LatestOrderAsc'
                                   ? orderByNullableNumber('catalog.f95_latest_order', 'ASC')
                                   : 'ORDER BY title COLLATE NOCASE ASC, catalogKey ASC';
+    // Updates-available uses the live union and local version comparator, but
+    // its surviving rows should retain the same cached preference ordering.
+    const rankedOrder = recommendationGeneration
+      ? orderByClause.replace('ORDER BY ', 'ORDER BY COALESCE(rs.score,0) DESC, ')
+      : orderByClause;
     getTableColumns('f95_zone_data').then((f95Columns) => {
       const hasThreadUpdated = f95Columns.has('thread_updated')
       const threadUpdatedSelect = hasThreadUpdated
@@ -1913,7 +2013,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
           MIN(gog_data.gog_id) as gog_id,
           MIN(gog_data.release_date) AS gog_release_date,
           MIN(gog_data.developer) AS gog_developer,
-          '' AS tags
+          atlas_data.tags AS tags
         FROM atlas_data
         LEFT JOIN f95_zone_data ON atlas_data.atlas_id = f95_zone_data.atlas_id
         LEFT JOIN lewdcorner_data ON atlas_data.atlas_id = lewdcorner_data.atlas_id
@@ -2248,6 +2348,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
       const catalogJoins = `
         LEFT JOIN games AS local_games ON local_games.record_id = catalog.local_record_id
         LEFT JOIN game_personal_ratings AS local_ratings ON local_ratings.record_id = catalog.local_record_id
+        ${recommendationGeneration ? 'LEFT JOIN catalog_recommendation_scores rs ON rs.catalog_key = catalog.catalogKey AND rs.generation = '+Number(recommendationGeneration) : ''}
       `;
 
       // Hydration is already restricted to one page of keys and reordered in JS
@@ -2259,7 +2360,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
         FROM (${query}) catalog
         ${catalogJoins}
         ${whereClause}
-        ${hydrating ? '' : orderByClause}
+        ${hydrating ? '' : rankedOrder}
         LIMIT ? OFFSET ?
       `;
       const countQuery = `
@@ -2287,11 +2388,8 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
         installedVersionCount: row.is_installed ? 1 : 0,
         totalVersionCount: row.is_installed ? 1 : 0,
         hasInstalledVersion: row.is_installed === 1,
-        // Plain catalog rows never carry the local version history needed
-        // to know this (see the updateAvailable branch below, which
-        // computes it for real for that specific case) — left false here
-        // rather than paying for an extra versions lookup on every single
-        // Browse page just to populate a badge most rows don't need.
+        // The page scope enrichment supplies actual install/update badges
+        // without attaching full local version payloads to catalog rows.
         isUpdateAvailable: false,
         isCatalogEntry: true,
         isMetadataOnly: true,
@@ -2309,7 +2407,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
           const atlasIds = Array.from(
             new Set(
               (gamesList || [])
-                .filter((g) => g && g.isCatalogEntry && g.atlas_id != null)
+                .filter((g) => g && g.isCatalogEntry && g.atlas_id != null && !g.local_record_id)
                 .map((g) => g.atlas_id),
             ),
           );
@@ -2351,7 +2449,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
                 return Array.from(new Set(all));
               };
               for (const g of gamesList) {
-                if (!g || !g.isCatalogEntry || g.atlas_id == null) continue;
+                if (!g || !g.isCatalogEntry || g.atlas_id == null || g.local_record_id) continue;
                 const fetched = byAtlas.get(g.atlas_id) || [];
                 const fetchedIds = new Set(fetched.map((s) => String(s.steam_id)));
                 // Merge in manually-linked appids that have no steam_data row
@@ -2391,10 +2489,9 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
       // the exact same version-string comparison logic local mode uses
       // (getIsUpdateAvailable: numeric-aware version comparison, "Final"
       // handling, etc.), which depends on each row's actual local version
-      // history. Fetch the (bounded — only the is_installed subset, see
-      // the WHERE clause this implies above) candidate rows, pull their
-      // version history in one follow-up query, and filter/paginate/count
-      // in JS instead of in SQL. Checked BEFORE the generic countOnly
+      // history. The scope snapshot already checked which local paths exist.
+      // Fetch only those candidates and compare/filter/paginate/count in JS.
+      // Checked BEFORE the generic countOnly
       // branch below since a countOnly + updateAvailable request (exactly
       // what previewing the "Updates available" saved filter's count
       // does) needs this same JS comparison too, not the plain SQL count.
@@ -2404,7 +2501,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
           FROM (${query}) catalog
           ${catalogJoins}
           ${whereClause}
-          ${orderByClause}
+          ${rankedOrder}
         `;
         getDb().all(candidateQuery, queryParams, (err, candidateRows) => {
           if (err) {
@@ -2412,57 +2509,20 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
             reject(err);
             return;
           }
-          const rows = candidateRows || [];
-          const recordIds = [...new Set(
-            rows.map((row) => row.local_record_id).filter((id) => id !== null && id !== undefined),
-          )];
-          if (recordIds.length === 0) {
-            const total = 0;
-            if (countOnly) {
-              resolve({ games: [], offset: 0, limit, total, hasMore: false, countOnly: true });
-            } else {
-              resolve({ games: [], offset, limit, total: includeTotal ? total : null, hasMore: false });
-            }
+          const matchingRows = (candidateRows || [])
+            .map((row) => applyCatalogLibraryScope(mapCatalogRow(row), scope))
+            .filter((game) => game.isUpdateAvailable);
+          const total = matchingRows.length;
+          if (countOnly) {
+            resolve({ games: [], offset: 0, limit, total, hasMore: total > 0, countOnly: true });
             return;
           }
-          getDb().all(
-            `SELECT record_id, version, date_added FROM versions WHERE record_id IN (${recordIds.map(() => '?').join(', ')})`,
-            recordIds,
-            (versionsErr, versionRows) => {
-              if (versionsErr) {
-                console.error("Error fetching local versions for updateAvailable:", versionsErr);
-                reject(versionsErr);
-                return;
-              }
-              const versionsByRecord = new Map();
-              for (const versionRow of versionRows || []) {
-                if (!versionsByRecord.has(versionRow.record_id)) versionsByRecord.set(versionRow.record_id, []);
-                versionsByRecord.get(versionRow.record_id).push({ version: versionRow.version });
-              }
-              const matchingRows = rows.filter((row) =>
-                getIsUpdateAvailable(
-                  row.latestVersion,
-                  versionsByRecord.get(row.local_record_id) || [],
-                ),
-              );
-              const total = matchingRows.length;
-              if (countOnly) {
-                resolve({ games: [], offset: 0, limit, total, hasMore: total > 0, countOnly: true });
-                return;
-              }
-              const games = matchingRows.slice(offset, offset + limit).map((row) => ({
-                ...mapCatalogRow(row),
-                isUpdateAvailable: true,
-              }));
-              resolve({
-                games,
-                offset,
-                limit,
-                total: includeTotal ? total : null,
-                hasMore: offset + games.length < total,
-              });
-            },
-          );
+          const games = matchingRows.slice(offset, offset + limit);
+          resolve({
+            games, offset, limit,
+            total: includeTotal ? total : null,
+            hasMore: offset + games.length < total,
+          });
         });
         return;
       }
@@ -2481,14 +2541,24 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
       }
 
       const finish = (total = null) => {
-        getDb().all(pagedQuery, [...queryParams, limit, offset], (err, rows) => {
+        getDb().all(pagedQuery, [...queryParams, limit, offset], async (err, rows) => {
         if (err) {
           console.error("Error fetching AtlasDB catalog games:", err);
           reject(err);
           return;
         }
 
-        const games = (rows || []).map(mapCatalogRow);
+        let games;
+        try {
+          const mapped = (rows || []).map(mapCatalogRow);
+          const rowScope = scope && (scope.validated || filters.installState === 'discovery')
+            ? scope
+            : await readCatalogLibraryScope(getDb(), { keys: mapped.map((game) => game.catalogKey) });
+          games = mapped.map((game) => applyCatalogLibraryScope(game, rowScope));
+        } catch (scopeErr) {
+          reject(scopeErr);
+          return;
+        }
 
         const threadUpdatedCount = games.filter((game) => game.threadUpdated).length;
         const threadPublishDateCount = games.filter((game) => game.threadPublishDate).length;

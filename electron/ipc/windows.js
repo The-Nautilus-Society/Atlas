@@ -220,6 +220,15 @@ async function handleContextAction(data, sender, ctx) {
         .catch((err) => console.error("Context remove from collection failed:", err));
       break;
     }
+    case "setCollectionHiddenFromLibrary": {
+      // Broadcast the new membership visibility to every library window.
+      const { setCollectionHiddenFromLibrary } = require("../db/collections");
+      const { broadcastCollectionsChanged } = require("./collections");
+      const result = await setCollectionHiddenFromLibrary(data.collectionId, data.hideFromLibrary);
+      if (result.success) broadcastCollectionsChanged();
+      else console.error("Collection visibility update failed:", result.error);
+      return result;
+    }
     case "collectionRenameRequested": {
       // Same reason as newCollectionWithGame: native menus can't prompt, so the
       // renderer owns the dialog.
@@ -270,6 +279,18 @@ async function handleContextAction(data, sender, ctx) {
       const { addBlacklistEntry } = require("../db/blacklist");
       let result;
       try {
+        if (data.kind === 'creator') {
+          const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(sender) || ctx.mainWindow, {
+            type: "question",
+            buttons: ["Hide creator", "Cancel"],
+            defaultId: 1,
+            cancelId: 1,
+            title: "Hide Creator from Browse",
+            message: `Hide games by "${data.creator}" from Browse?`,
+            detail: "Titles already in your library and your wishlist are kept. You can undo this in Settings > Blacklist.",
+          });
+          if (response !== 0) return { success: true, cancelled: true };
+        }
         result = await addBlacklistEntry(data);
       } catch (err) {
         console.error("blacklistGame failed", err);
@@ -329,6 +350,9 @@ function processTemplate(items, sender, ctx) {
         // come through this path; game menus use the React one.
         Promise.resolve(handleContextAction(data, sender, ctx))
           .then((result) => {
+            if (data.action === "setCollectionHiddenFromLibrary" && result?.success === false) {
+              return dialog.showErrorBox("Could not change collection visibility", result.error);
+            }
             if (data.action === "launch" && result?.warning) {
               return dialog.showMessageBox({ type: "warning", message: result.warning });
             }
@@ -336,6 +360,7 @@ function processTemplate(items, sender, ctx) {
           .catch((err) => {
             console.error("Context action failed:", err);
             if (data.action === "launch") dialog.showErrorBox("Could not launch this game", err.message);
+            if (data.action === "setCollectionHiddenFromLibrary") dialog.showErrorBox("Could not change collection visibility", err.message);
           });
         ctx.contextMenuData.delete(id);
       };
@@ -362,6 +387,17 @@ module.exports = function registerWindowsHandlers(ctx) {
       return false
     }
   }
+
+  // Only the trusted primary renderer may update Atlas's own Windows taskbar
+  // overlay. Embedded pages, secondary windows and subframes cannot set it.
+  ipcMain.handle('set-notification-badge', async (event, count) => {
+    const win = ctx.mainWindow
+    if (process.platform !== 'win32' || !win || win.isDestroyed() ||
+        event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return false
+    try {
+      return await require('../notificationBadge').setNotificationBadge(win, count)
+    } catch { return false }
+  })
 
   ipcMain.handle('minimize-window', () => {
     const win = BrowserWindow.getFocusedWindow()

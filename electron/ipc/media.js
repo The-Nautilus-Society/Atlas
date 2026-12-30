@@ -232,17 +232,26 @@ module.exports = function registerMediaHandlers(ctx) {
     ctx.appConfig = next
   }
 
-  ipcMain.handle('get-selected-banner-template', async () => {
+  const bannerScopeKeys = new Map([
+    ['library', 'libraryBannerTemplate'], ['browse', 'browseBannerTemplate'],
+    ['wishlist', 'wishlistBannerTemplate'], ['favorites', 'favoritesBannerTemplate'],
+  ])
+  ipcMain.handle('get-selected-banner-template', async (_event, scope) => {
     try {
-      return ctx.appConfig?.Appearance?.bannerTemplate || 'Default'
+      if (scope == null) return ctx.appConfig?.Appearance?.bannerTemplate || 'Default'
+      const key = bannerScopeKeys.get(scope)
+      return key ? ctx.appConfig?.Appearance?.[key] || null : null
     } catch {
-      return 'Default'
+      return scope == null ? 'Default' : null
     }
   })
 
-  ipcMain.handle('set-selected-banner-template', async (event, template) => {
+  ipcMain.handle('set-selected-banner-template', async (event, template, scope) => {
     try {
-      persistAppearance({ bannerTemplate: template })
+      const key = scope == null ? 'bannerTemplate' : bannerScopeKeys.get(scope)
+      if (!key) return { success: false, error: 'Unknown banner view' }
+      if (template != null && typeof template !== 'string') return { success: false, error: 'Invalid banner preset' }
+      persistAppearance({ [key]: scope == null ? template : (template || undefined) })
       broadcastBannerLayoutUpdated()
       return { success: true }
     } catch (err) {

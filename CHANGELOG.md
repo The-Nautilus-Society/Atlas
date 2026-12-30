@@ -6,6 +6,34 @@ Stable release history. Nightly builds are tracked in
 0.9.14 is explained in [legacy-tag-history.md](./legacy-tag-history.md).
 
 
+## 0.9.22
+
+### Browse, discovery and title details
+
+- Browse now has installed, uninstalled, available-update and Discovery filters, including wishlist/install interaction, source filters, creator hiding, and independent banner presets (#354, #576).
+- Use Discovery Queue to review unseen titles, wishlist, download, skip or blacklist without leaving the detail view (#579). Optional Recommended for you gallery/queue order uses a shared local cache and primarily matches individual favorite titles, including unrated favorites. Personal ratings, creator/tag affinity, blacklist feedback, source quality and recent releases refine the order; filters always remain live (#586, #603).
+- Related Titles show the same creator or similar games in a configurable movable detailed-page panel with banner size, wrapping or split-row options (#588). Navigate left/right within the originating gallery and keep the position beside Back; display the original title name and dismiss media previews before Back leaves the title (#569, #580, #583, #587).
+
+### Quality of life, background work and safety
+
+- Notification history and the Windows unread taskbar indicator; configurable global Browse exclusions; collection opt-out from the main library; cached F95 changelogs with cancellable background refresh; exact installed-version Play picker; and read-only Client Check diagnostics/cache estimates with cancellation (#590, #591, #593–#596, scoped initial enhancements).
+- Fix the production Settings rendering regression, remove redundant update/backup confirmation, use saved theme for cold backup progress, default new backup histories to five, and prune obsolete authenticated updater manifests (#567).
+- Strengthen per-installation updater isolation and verify separate registered installations; support returning from authenticated compatible developer test origins to a supported official channel (#561, #600). Older unsigned developer artifacts still need a manual bridge.
+
+Special thanks to @adzzse for the ideas and implementation references in [adzzse/Atlas](https://github.com/adzzse/Atlas) that inspired the six quality-of-life improvements.
+
+## 0.9.21
+
+- Signed updater verification release. No runtime changes from 0.9.20; provides a real published target for direct Windows upgrades and channel-switch testing (#567).
+
+## 0.9.20
+
+### Windows updater
+
+- Signed per-installation ZIP updates for writable Windows installs, with a verified cold database backup, safe restart, rollback and startup acknowledgment (#561, #567).
+- Stable and Nightly updates use the selected channel and support direct upgrades, including switching back to Stable. The Windows installer is not used for automatic updates.
+- Older clients require a one-time manual signed ZIP update. Protected Program Files installations must migrate to a writable folder for automatic updates or continue manual updating. See the README for instructions.
+
 ## 0.9.19
 
 ### Important Windows update information

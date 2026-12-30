@@ -49,6 +49,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   removeBlacklistEntry: (identity) =>
     ipcRenderer.invoke("blacklist-remove", identity),
   getBlacklistEntries: () => ipcRenderer.invoke("blacklist-list"),
+  getBrowseBlacklistRules: () => ipcRenderer.invoke('browse-blacklist-rules'),
+  editBrowseBlacklistRules: (action) => ipcRenderer.invoke('browse-blacklist-edit', action),
   validateLibraryPaths: () => ipcRenderer.invoke("validate-library-paths"),
   checkUpdates: () => ipcRenderer.invoke("check-updates"),
   checkAppUpdate: () => ipcRenderer.invoke("check-app-update"),
@@ -58,6 +60,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("download-and-install-app-update"),
   installAppUpdate: () => ipcRenderer.invoke("install-app-update"),
   checkDbUpdates: () => ipcRenderer.invoke("check-db-updates"),
+  // Count only: native overlay cannot be affected by embedded web pages.
+  setNotificationBadge: (count) => ipcRenderer.invoke("set-notification-badge", count),
   minimizeWindow: () => ipcRenderer.invoke("minimize-window"),
   maximizeWindow: () => ipcRenderer.invoke("maximize-window"),
   closeWindow: () => {
@@ -142,6 +146,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getCatalogIndexStatus: () => ipcRenderer.invoke("get-catalog-index-status"),
   rebuildCatalogIndex: () => ipcRenderer.invoke("rebuild-catalog-index"),
   runClientAudit: () => ipcRenderer.invoke("run-client-audit"),
+  cancelClientAudit: () => ipcRenderer.invoke("cancel-client-audit"),
   repairClientAuditSection: (sectionId) =>
     ipcRenderer.invoke("repair-client-audit-section", sectionId),
   auditSeasonMerges: () => ipcRenderer.invoke("audit-season-merges"),
@@ -197,11 +202,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSystemFonts: () => ipcRenderer.invoke("get-system-fonts"),
 
   // ─── FIXED: Added missing banner template getter ────────────────────────
-  getSelectedBannerTemplate: () =>
-    ipcRenderer.invoke("get-selected-banner-template"),
+  getSelectedBannerTemplate: (scope) =>
+    ipcRenderer.invoke("get-selected-banner-template", scope),
 
-  setSelectedBannerTemplate: (template) =>
-    ipcRenderer.invoke("set-selected-banner-template", template),
+  setSelectedBannerTemplate: (template, scope) =>
+    ipcRenderer.invoke("set-selected-banner-template", template, scope),
   getCustomBannerLayout: () =>
     ipcRenderer.invoke("get-custom-banner-layout"),
   setCustomBannerLayout: (layout) =>
@@ -404,6 +409,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   hostsRemoveAccount: (params) => ipcRenderer.invoke("hosts-remove-account", params),
   hostsQuota: (params) => ipcRenderer.invoke("hosts-quota", params),
   hostsMegaSelfTest: () => ipcRenderer.invoke("hosts-mega-selftest"),
+  getCachedF95Changelog: (params) => ipcRenderer.invoke("f95-changelog-cache-get", params),
   updateLinksGet: (params) => ipcRenderer.invoke("update-links-get", params),
   updateLinksClearCache: (params) => ipcRenderer.invoke("update-links-clear-cache", params),
   // Clears Chromium's HTTP disk cache, the "web" cache of streamed remote
@@ -503,6 +509,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Returns its own unsubscriber rather than relying on removeAllListeners, so
   // a Settings window closing cannot tear down a listener the main library
   // window still holds for the same channel.
+  onRecommendationCacheReady: (callback) => {
+    const handler = (event, payload) => callback(payload);
+    ipcRenderer.on("recommendation-cache-ready", handler);
+    return () => ipcRenderer.removeListener("recommendation-cache-ready", handler);
+  },
   onCatalogIndexProgress: (callback) => {
     const handler = (event, payload) => callback(payload);
     ipcRenderer.on("catalog-index-progress", handler);

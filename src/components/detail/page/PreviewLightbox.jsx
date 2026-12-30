@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import SafeImage from '../../ui/SafeImage.jsx'
 import DashVideo from './DashVideo.jsx'
 import { toMediaSrc } from '../../../utils/mediaSrc.js'
+import { PREVIEW_BACK_EVENT } from '../../../lib/keyboardShortcuts.js'
 
 // Navigation buttons scale with the viewport so they stay comfortably sized
 // on high-resolution displays (past 1080p) while keeping a sane minimum.
@@ -50,15 +51,27 @@ export default function PreviewLightbox({ previews, lightboxIndex, onClose, onPr
   const navRef = useRef({ onClose, onPrev, onNext })
   navRef.current = { onClose, onPrev, onNext }
   useEffect(() => {
-    if (lightboxIndex === null) return
+    if (!raw) return
+    // The global shortcut router must spend this Back on the viewer, not
+    // also advance history underneath it.
+    const onBack = (event) => {
+      if (event.defaultPrevented) return
+      event.preventDefault()
+      navRef.current.onClose()
+    }
     const onKey = (e) => {
-      if (e.key === 'Escape') navRef.current.onClose()
+      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return
+      if (e.key === 'Escape') onBack(e)
       else if (e.key === 'ArrowLeft') navRef.current.onPrev()
       else if (e.key === 'ArrowRight') navRef.current.onNext()
     }
+    window.addEventListener(PREVIEW_BACK_EVENT, onBack)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [lightboxIndex, previews.length])
+    return () => {
+      window.removeEventListener(PREVIEW_BACK_EVENT, onBack)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [raw])
 
   if (lightboxIndex === null || !previews[lightboxIndex]) return null
 

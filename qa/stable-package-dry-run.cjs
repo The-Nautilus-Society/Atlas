@@ -4,7 +4,7 @@ const fs=require('fs'),path=require('path'),crypto=require('crypto'),assert=requ
 const { publishPlatform }=require('../scripts/publish-os-release')
 const { signWindowsPackage }=require('../scripts/sign-windows-update')
 const version=require('../package.json').version
-assert.equal(version,'0.9.19')
+assert.equal(version,'0.9.22')
 assert.equal(process.env.GITHUB_ACTIONS,'true')
 const platform=process.platform==='win32'?'windows':'linux'
 const dir=path.resolve('release')

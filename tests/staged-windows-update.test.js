@@ -43,7 +43,7 @@ describe('offline signed Windows update transaction', () => {
     // accepted from the downloaded payload or its manifest.
     const keys = crypto.generateKeyPairSync('ed25519')
     privateKey = keys.privateKey
-    fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-stage-test-')))
+    fixture = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-stage-test-')))
     installDir = path.join(fixture, 'Atlas A')
     otherDir = path.join(fixture, 'Atlas B')
     payloadDir = path.join(fixture, 'payload')

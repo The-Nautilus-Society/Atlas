@@ -116,6 +116,13 @@ export function shouldClearFiltersOnKey(event, { selectedGame, libraryView, isTe
   return !selectedGame && libraryView === 'grid' && !isTextInput
 }
 
+// Give an open preview first refusal on Back, independent of its binding and
+// the history index. A cancelled request means the viewer spent the action.
+export const PREVIEW_BACK_EVENT = 'atlas:preview-back'
+export function closeOpenPreview() {
+  return !window.dispatchEvent(new Event(PREVIEW_BACK_EVENT, { cancelable: true }))
+}
+
 export function comboFromMouseEvent(event) {
   if (!event) return null
   if (event.button === 1) return 'Mouse1'

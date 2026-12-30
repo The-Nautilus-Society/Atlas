@@ -79,6 +79,7 @@ const COLLECTIONS_DDL = [
      id INTEGER PRIMARY KEY AUTOINCREMENT,
      name TEXT NOT NULL,
      color TEXT,
+     hide_from_library INTEGER NOT NULL DEFAULT 0,
      sort_order INTEGER NOT NULL DEFAULT 0,
      created_at INTEGER,
      updated_at INTEGER
@@ -113,6 +114,7 @@ async function getCollections() {
       c.id,
       c.name,
       c.color,
+      c.hide_from_library,
       c.sort_order,
       c.created_at,
       c.updated_at,
@@ -126,6 +128,7 @@ async function getCollections() {
     id: row.id,
     name: row.name,
     color: row.color || null,
+    hideFromLibrary: row.hide_from_library === 1,
     sortOrder: row.sort_order,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -241,6 +244,19 @@ async function setCollectionColor(collectionId, color) {
   return { success: true, id }
 }
 
+// Store visibility on the collection, not each title; memberships stay intact.
+async function setCollectionHiddenFromLibrary(collectionId, hideFromLibrary) {
+  const id = normalizeId(collectionId)
+  if (!id) return { success: false, error: 'Invalid collection' }
+  if (typeof hideFromLibrary !== 'boolean') return { success: false, error: 'Invalid visibility' }
+  const result = await run(
+    `UPDATE collections SET hide_from_library = ?, updated_at = ? WHERE id = ?`,
+    [hideFromLibrary ? 1 : 0, now(), id],
+  )
+  if (!result.changes) return { success: false, error: 'Collection not found' }
+  return { success: true, id, hideFromLibrary }
+}
+
 // Deleting a collection only removes the grouping. Its titles fall back to
 // Uncategorized automatically because membership rows go with it (the FK is
 // ON DELETE CASCADE, but foreign_keys pragma state varies, so the child delete
@@ -327,6 +343,7 @@ module.exports = {
   createCollection,
   renameCollection,
   setCollectionColor,
+  setCollectionHiddenFromLibrary,
   deleteCollection,
   addGameToCollection,
   removeGameFromCollection,

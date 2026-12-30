@@ -28,6 +28,11 @@ describe('wishlist-updated catalog refetch rule', () => {
     expect(shouldRefetchCatalog({ source: 'context-menu' }, { wishlistOnly: true }, true)).toBe(true)
   })
 
+  test('context-menu wishlist toggles refresh Discovery immediately', () => {
+    expect(shouldRefetchCatalog({ source: 'context-menu' }, { installState: 'discovery' }, true)).toBe(true)
+    expect(shouldRefetchCatalog({ source: 'context-menu' }, { installState: 'uninstalled' }, true)).toBe(false)
+  })
+
   test('extension writes always refetch', () => {
     expect(shouldRefetchCatalog({ source: 'extension' }, { wishlistOnly: false }, true)).toBe(true)
   })
