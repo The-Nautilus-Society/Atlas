@@ -725,7 +725,11 @@ function normalizeAppUpdateBranch(value) {
 }
 
 function getDefaultAppUpdateBranch() {
-  return app.getVersion().includes('-nightly') ? 'nightly' : 'stable'
+  return isTestBuild() || app.getVersion().includes('-nightly') ? 'nightly' : 'stable'
+}
+
+function isTestBuild() {
+  return /^\d+\.\d+\.\d+-test\.\d+\.\d+$/.test(app.getVersion())
 }
 
 // The config key under [Updates] that stores the last-installed version for
@@ -764,6 +768,7 @@ function setInstalledVersionForBranch(branch, version) {
 // stored version is left untouched (it reflects what was last installed from
 // there, or nothing).
 function recordRunningBuildVersion() {
+  if (isTestBuild()) return // never record a disposable build as an official installed baseline
   const runningBranch = getDefaultAppUpdateBranch()
   setInstalledVersionForBranch(runningBranch, app.getVersion())
 }
@@ -875,7 +880,7 @@ function configureAppUpdateBranch(branch, { resetStatus = false } = {}) {
   // installed on that channel. Electron compares strictly greater, so use a
   // discovery sentinel for the other channel and enforce the actual baseline
   // on the available event and signed staging path below.
-  const baselineString = normalizedBranch === getDefaultAppUpdateBranch() ? getInstalledVersionForBranch(normalizedBranch) : '0.0.0'
+  const baselineString = !isTestBuild() && normalizedBranch === getDefaultAppUpdateBranch() ? getInstalledVersionForBranch(normalizedBranch) : '0.0.0'
   let parsedBaseline = null
   try {
     const ExistingSemVer = autoUpdater.currentVersion && autoUpdater.currentVersion.constructor

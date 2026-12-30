@@ -47,7 +47,7 @@ jobs:
           $root = node -e "process.stdout.write(require('node:fs').realpathSync.native(process.argv[1]))" $root
           if ($LASTEXITCODE -ne 0) { throw 'Cannot canonicalize fixture root' }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          foreach ($version in @('0.9.19','0.9.19-nightly.1','0.9.20','0.9.20-nightly.900')) {
+          foreach ($version in @('0.9.19','0.9.19-nightly.1','0.9.20','0.9.20-nightly.900','0.9.19-test.1.1')) {
             npm version $version --no-git-tag-version --allow-same-version
             if ($LASTEXITCODE -ne 0) { throw 'Version preparation failed' }
             $out = Join-Path $root $version
@@ -56,9 +56,9 @@ jobs:
             $runtime = Join-Path $out 'win-unpacked'
             $zip = Join-Path $out "Atlas-$version-windows-x64.zip"
             [System.IO.Compression.ZipFile]::CreateFromDirectory($runtime, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-            $channel = if ($version.Contains('-nightly.')) { 'nightly' } else { 'stable' }
+            $channel = if ($version.Contains('-test.')) { 'test' } elseif ($version.Contains('-nightly.')) { 'nightly' } else { 'stable' }
             $env:ATLAS_WINDOWS_SIGNING_PRIVATE_KEY = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'atlas-fixture-private.pem') -Raw
-            node scripts/sign-windows-update.js $runtime $zip $version $channel
+            if ($channel -eq 'test') { node scripts/sign-windows-update.js $runtime $zip $version $channel --test-origin } else { node scripts/sign-windows-update.js $runtime $zip $version $channel }
             Remove-Item Env:ATLAS_WINDOWS_SIGNING_PRIVATE_KEY
             if ($LASTEXITCODE -ne 0) { throw 'Fixture signing failed' }
           }

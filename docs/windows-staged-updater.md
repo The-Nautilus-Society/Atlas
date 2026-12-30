@@ -170,3 +170,133 @@ installations, normal library startup, failed-probe rollback and interrupted
 rename recovery. Local tests additionally cover authenticated manifest caching,
 transition policy and conservative cleanup. Actual protected-directory
 activation remains deferred.
+
+
+## One-off Windows test builds: verified return to Stable/Nightly
+
+A feature-branch artifact is not a release. The Windows QA workflow stamps
+`MAJOR.MINOR.PATCH-test.RUN_ID.RUN_ATTEMPT` and remains unsigned, read-only
+and artifact-only. The test version is never recorded as a Stable or Nightly
+baseline. Both official channels can offer the most recently installed
+release again, but cannot select a version below that channel's last installed
+version. There is no test update feed, release tag, or remote test inventory.
+
+A **maintainer-reviewed signed test-origin bundle** is needed for an automatic
+return. It carries the exact test runtime's schema-2 signed inventory in the
+local portable data folder. Unsigned artifacts, a missing/invalid manifest, or
+an edited runtime still need a manual ZIP update. The target must itself be
+an official signed release with signed `testOriginProtocol: 1` and
+`activationProtocol: 1`. Older official builds cannot complete a new origin's
+cold request/rollback protocol, so the app refuses those targets before
+downloading or replacing any runtime. Release a compatible Nightly first,
+then a compatible Stable through the ordinary stable review; test-origin
+builds must contain this protocol too. Do not change old tags or signatures.
+
+### Maintainer-only preparation (no branch secrets)
+
+Do not copy the Atlas production signing key into a feature-branch workflow,
+or grant an arbitrary test workflow access to release environments. A signed
+test origin is trusted executable code: require a review of the exact SHA,
+successful QA on that workflow run, immutable artifact ID/digest, and explicit
+maintainer authorization, even though a test origin is never a feed target.
+A signed test-origin manifest cannot be used as an official next manifest.
+The key is the existing Atlas release key, not a new branch-specific pin.
+
+Initially sign only on an isolated trusted signing computer using a reviewed
+checkout of this protocol and its trusted dependencies. Treat the downloaded
+candidate artifact only as data: never execute the test package, its scripts,
+or run dependency installation from it on the signer. Verify the selected
+artifact digest against the approved run and extract to a fresh disposable
+staging directory (no user files or existing Atlas installation). Keep the
+candidate away from private keys; use the trusted copy of the already-reviewed
+signer. The checked-in Windows signing script has an explicit
+`--test-origin` option and checks that ASAR package version and existing
+public pin exactly match the trusted inputs. Use the same archive verification
+and malware/QA gates as ordinary releases.
+
+On the trusted Windows computer, with the reviewed candidate runtime extracted
+and its **empty** `portable.txt` marker separated (not deleting a marker in a
+real installed client), and an archive path in a fresh output directory:
+
+```powershell
+# $runtime = canonical disposable extracted runtime path, no portable.txt/data
+# $version = exact reviewed build version, e.g. 0.9.21-test.12345678.1
+# $out = new empty output directory; private key remains outside repository
+$zip = Join-Path $out "Atlas-$version-windows-x64.zip"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($runtime, $zip)
+# Provision ATLAS_WINDOWS_SIGNING_PRIVATE_KEY only on the trusted signer.
+try {
+  node scripts/sign-windows-update.js $runtime $zip $version test --test-origin
+  if ($LASTEXITCODE -ne 0) { throw 'Test origin signing failed' }
+} finally { Remove-Item Env:ATLAS_WINDOWS_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue }
+& scripts/verify-windows-update-zip.ps1 -ArchivePath $zip
+# Compose a DIFFERENT delivery archive after successfully verifying the runtime.
+New-Item -ItemType Directory -Path (Join-Path $runtime 'data') | Out-Null
+Copy-Item -LiteralPath "$zip.staged.json" -Destination (Join-Path $runtime "data/.atlas-runtime-$version.json")
+Copy-Item -LiteralPath "$zip.staged.sig" -Destination (Join-Path $runtime "data/.atlas-runtime-$version.sig")
+New-Item -ItemType File -Path (Join-Path $runtime 'portable.txt') | Out-Null
+$bundle = Join-Path $out "Atlas-$version-signed-test-origin.zip"
+[System.IO.Compression.ZipFile]::CreateFromDirectory($runtime, $bundle)
+Get-FileHash -Algorithm SHA256 -LiteralPath $bundle
+```
+
+The delivery bundle is a portable test artifact, not the signed official
+archive; no user database is included. Extract into a new writable test
+installation. This verifies the runtime transition, not whether an experimental schema migration can be read by an older official version. Use a disposable library or a separately verified backup when testing schema changes. Use only this signed bundle, never an unsigned copy with an
+invented inventory. The application verifies all signed old runtime bytes
+again during staging, then uses its ordinary verified cold backup, restart,
+probe, health acknowledgement, rollback and conservative cleanup. The
+current test inventory and authenticated rollback are retained exactly as
+ordinary versions are. Test artifacts remain off the official release feed.
+
+### Optional hosted maintainer signing (disabled by default)
+
+The existing Nightly workflow has a separate manual dispatch mode,
+`sign-test-origin`, with no release publishing or tag-writing permissions.
+It accepts only a fresh dispatch by CuddleBear92 on the exact Nightly ref.
+The normal build and publication jobs are excluded. The independent
+unprivileged validation job confirms the immutable QA artifact and strictly
+scans its extracted runtime. The signing job uses the same existing
+Nightly-only `atlas-windows-signing` environment, independently verifies
+the same digest again, and exposes the existing secret only to the trusted
+signing step. No candidate checkout, code execution or dependency
+installation occurs; no runtime or artifact is uploaded to a release.
+
+**Before enabling:** verify the environment's exact Nightly branch policy and
+that only trusted maintainers can modify the signing workflow/code on that
+ref. If other contributors can push signing code, require independent
+environment approval or protect that ref before enabling; deletion and
+non-fast-forward protection alone do not establish review. An owner-only
+dispatch cannot compensate for an untrusted mutable signer. This workflow is
+disabled until a repository administrator deliberately sets
+`ATLAS_TEST_ORIGIN_SIGNING_ENABLED=true` after that review. Do not broaden
+the signing environment to feature branches, or add a repository-level key.
+
+From a one-off feature branch containing the protocol, run the existing
+disposable packaged QA workflow, wait for the exact successful Windows
+artifact and review the changes/QA. The Windows artifact name is
+`atlas-browse-test-win-<head SHA>`. Find the immutable artifact ID and
+`sha256:...` digest in its GitHub Actions API metadata. From the trusted
+Nightly branch, dispatch once with the reviewed values:
+
+```sh
+gh workflow run nightly.yml --ref nightly \
+  -f operation=sign-test-origin \
+  -f test_artifact_id=APPROVED_ARTIFACT_ID \
+  -f test_run_id=APPROVED_QA_RUN_ID \
+  -f test_run_attempt=APPROVED_RUN_ATTEMPT \
+  -f test_head_sha=REVIEWED_40_CHARACTER_SHA \
+  -f test_artifact_digest=sha256:REVIEWED_64_CHARACTER_DIGEST \
+  -f test_branch=REVIEWED_FEATURE_BRANCH
+```
+
+The returned `atlas-signed-test-origin-<artifact ID>` Actions artifact contains
+only the signed portable bundle and its digest; extract the bundle manually
+into a new writable test location. No release is published. Do not re-run a
+signing attempt: review the exact approved inputs and dispatch anew.
+ClamAV refresh/scan failure, expired artifacts, wrong run/attempt/digest,
+missing secrets and unsupported older official targets all fail closed.
+No hosted signer enablement or signing key provisioning is performed by this
+source change. Native hosted validation with disposable keys and test
+artifacts is required before enabling production signing.
