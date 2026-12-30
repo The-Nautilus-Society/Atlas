@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import {test, expect, vi, afterEach} from 'vitest'
 import {render, screen, cleanup, fireEvent, act, waitFor} from '@testing-library/react'
-import RelatedTitles from '../src/components/detail/page/RelatedTitles.jsx'
+import RelatedTitlesPanel, { useRelatedTitles } from '../src/components/detail/page/RelatedTitles.jsx'
 import GameDetailPage from '../src/components/detail/GameDetailPage.jsx'
+import { DEFAULT_DETAIL_LAYOUT, normalizeDetailLayout } from '../src/components/detail/page/DetailPanelGrid.jsx'
 import {backFromDetail, createHistory, pushSnapshot} from '../src/lib/navigationHistory.js'
 
+function RelatedTitles({game,...props}) {
+  const related=useRelatedTitles(game)
+  return <RelatedTitlesPanel key={related.identity} groups={related.groups} {...props}/>
+}
 const api = window.electronAPI
 const parent = {record_id:7,title:'Parent fixture',creator:'QA Team',versions:[]}
 const card = (id,title) => ({catalogKey:'atlas:'+id,record_id:'catalog:'+id,title,creator:'QA Team',isCatalogEntry:true,versions:[]})
@@ -61,4 +66,87 @@ test('detail Back returns to original title for related children, then uncovers 
   const back=backFromDetail(history)
   expect(back.snapshot).toEqual(source)
   expect(backFromDetail(back.history).snapshot).toEqual(gallery)
+})
+
+test('creator row appears without waiting for similarity; the old response cannot replace a different detail', async()=>{
+  const resolvers = new Map()
+  fixtureApi()
+  getCatalogGames.mockImplementation(({options})=>new Promise(resolve=>{
+    resolvers.set(options.relatedTo.recordId+':'+options.relatedMode, resolve)
+  }))
+  const page=render(<RelatedTitles game={parent} onSelect={()=>{}}/>)
+  expect(screen.getByRole('status').textContent).toContain('Loading related titles')
+  await act(async()=>resolvers.get('7:creator')({games:[creator]}))
+  expect(screen.getByRole('button',{name:'Open Creator fixture'})).toBeTruthy()
+  expect(screen.getByRole('button',{name:/Similar titles/}).disabled).toBe(true)
+  page.rerender(<RelatedTitles game={{...parent,record_id:10}} onSelect={()=>{}}/>)
+  await act(async()=>resolvers.get('7:similar')({games:[similar]}))
+  expect(screen.queryByRole('button',{name:'Open Similar fixture'})).toBeNull()
+  await act(async()=>{
+    resolvers.get('10:creator')({games:[]})
+    resolvers.get('10:similar')({games:[similar]})
+  })
+  expect(screen.getByRole('button',{name:'Open Similar fixture'})).toBeTruthy()
+})
+
+test('older detail layouts append one full-width related panel, saved placement wins',()=>{
+  const old={rows:[{type:'columns',columns:[{mode:'flex'},{mode:'fixed',px:422}],cells:[['previews'],['rating']]}]}
+  const ids=['previews','rating','related']
+  const migrated=normalizeDetailLayout(old,ids)
+  expect(migrated.rows[0]).toMatchObject(old.rows[0])
+  expect(migrated.rows[1]).toEqual({type:'full',panels:['related']})
+  const positioned={rows:[{type:'columns',columns:old.rows[0].columns,cells:[['previews','related'],['rating']]}]}
+  expect(normalizeDetailLayout(positioned,ids).rows[0].cells).toEqual(positioned.rows[0].cells)
+  expect(DEFAULT_DETAIL_LAYOUT.rows.at(-1)).toEqual({type:'full',panels:['related']})
+})
+
+test('related block participates in native drag-drop editor and size changes preview and persist', async()=>{
+  let config={Appearance:{detailRelatedSplit:false,detailRelatedBannerSize:'normal'}}
+  fixtureApi(undefined,config)
+  window.electronAPI.getConfig=async()=>config
+  window.electronAPI.saveSettings.mockImplementation(async next=>{config=next;return {success:true}})
+  let page
+  await act(async()=>{page=render(<GameDetailPage game={parent} onOpenRelated={()=>{}}/>)})
+  await screen.findByRole('button',{name:'Open Creator fixture'})
+  fireEvent.click(screen.getByTitle('Edit panel layout'))
+  const related=screen.getByTestId('related-titles')
+  const drag=related.parentElement.parentElement.querySelector('[title="Drag to move this panel"]')
+  expect(drag).toBeTruthy()
+  await act(async()=>fireEvent.change(screen.getByLabelText('Related banner size'),{target:{value:'small'}}))
+  expect(screen.getByRole('button',{name:'Open Creator fixture'}).style.zoom).toBe('0.6')
+  expect(config.Appearance.detailRelatedBannerSize).toBe('small')
+  await act(async()=>fireEvent.change(screen.getByLabelText('Related display'),{target:{value:'grid'}}))
+  expect(screen.getByTestId('related-banner-row').classList.contains('flex-wrap')).toBe(true)
+  expect(config.Appearance.detailRelatedDisplay).toBe('grid')
+  expect(getCatalogGames).toHaveBeenCalledTimes(2)
+  fireEvent.dragStart(drag)
+  await act(async()=>fireEvent.drop(screen.getByText('Drop here for a full-width row (top)')))
+  const saved=JSON.parse(config.Appearance.detailLayout)
+  expect(saved.rows[0]).toEqual({type:'full',panels:['related']})
+  expect(config.Appearance.detailRelatedBannerSize).toBe('small')
+  expect(config.Appearance.detailRelatedDisplay).toBe('grid')
+  expect(getCatalogGames).toHaveBeenCalledTimes(2)
+  page.unmount()
+  await act(async()=>{page=render(<GameDetailPage game={parent} onOpenRelated={()=>{}}/>)})
+  await screen.findByRole('button',{name:'Open Creator fixture'})
+  expect(screen.getByRole('button',{name:'Open Creator fixture'}).style.zoom).toBe('0.6')
+  fireEvent.click(screen.getByTitle('Edit panel layout'))
+  expect(screen.getByLabelText('Related banner size').value).toBe('small')
+  expect(screen.getByLabelText('Related display').value).toBe('grid')
+  await act(async()=>fireEvent.click(screen.getByText('Reset to defaults')))
+  expect(config.Appearance.detailRelatedBannerSize).toBe('normal')
+  expect(config.Appearance.detailRelatedDisplay).toBe('row')
+  expect(JSON.parse(config.Appearance.detailLayout).rows.at(-1)).toEqual({type:'full',panels:['related']})
+})
+
+test('related panel can be arranged even if the current title has no matches', async()=>{
+  fixtureApi({creator:[],similar:[]})
+  await act(async()=>render(<GameDetailPage game={parent} onOpenRelated={()=>{}}/>))
+  await waitFor(()=>expect(screen.queryByRole('status',{name:'Loading related titles…'})).toBeNull())
+  expect(screen.queryByTestId('related-titles')).toBeNull()
+  fireEvent.click(screen.getByTitle('Edit panel layout'))
+  const placeholder=screen.getByText('No matching titles for this game.')
+  const drag=placeholder.parentElement.parentElement.parentElement.querySelector('[title="Drag to move this panel"]')
+  expect(drag).toBeTruthy()
+  expect(getCatalogGames).toHaveBeenCalledTimes(2)
 })

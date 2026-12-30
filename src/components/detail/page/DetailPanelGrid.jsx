@@ -32,6 +32,7 @@ export const DEFAULT_DETAIL_LAYOUT = {
         ['versions', 'rating', 'details', 'links', 'tags'],
       ],
     },
+    { type: 'full', panels: ['related'] },
   ],
 }
 
@@ -109,7 +110,10 @@ export function normalizeDetailLayout(layout, availableIds) {
   const lastBand = [...rows].reverse().find((r) => r.type === 'columns')
   for (const id of availableIds) {
     if (seen.has(id)) continue
-    lastBand.cells[lastBand.cells.length - 1].push(id)
+    // Older saved layouts predate related titles. Preserve every existing
+    // position and append the new panel as a full-width row, just as before.
+    if (id === 'related') rows.push({ type: 'full', panels: [id] })
+    else lastBand.cells[lastBand.cells.length - 1].push(id)
     seen.add(id)
   }
 

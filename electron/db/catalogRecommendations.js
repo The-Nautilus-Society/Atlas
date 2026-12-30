@@ -136,7 +136,8 @@ const readRelatedProfile = async (db, scope, identity, mode) => {
   const item = features(source, local)
   // The exact shared creator is excluded from similarity, including in
   // split-row mode. Unknown is absence, not a shared creator identity.
-  if (mode === 'creator' && !item.creator) return null
+  // Creator matching has no similarity score: skip the tag-frequency/count scan.
+  if (mode === 'creator') return item.creator ? {mode, creator: item.creator, excludeKeys: [...keys]} : null
   if (mode === 'similar' && !item.tags.length) return null
   const profile = await weightProfile(db, {tags: new Map(item.tags.map(tag => [tag, 1])), creators: new Map()})
   return {...profile, mode, creator: item.creator, excludeKeys: [...keys]}
@@ -161,12 +162,25 @@ const rankingSql = ranking => {
   if (mode === 'creator') {
     return {withSql: '', joins: '', condition: conditions.map(c => ' AND '+c).join(''), params: [], whereParams, order: ''}
   }
-  const score = "(COALESCE(ts.score,0) / (1.0 + 0.12 * (LENGTH(COALESCE(ci.tags_filter,'')) - LENGTH(REPLACE(COALESCE(ci.tags_filter,''), ',', '')))) + COALESCE(cw.weight,0))"
-  if (mode === 'similar') conditions.push('COALESCE(ts.score,0) > 0')
+  const tagScore = "COALESCE(ts.score,0) / (1.0 + 0.12 * (LENGTH(COALESCE(ci.tags_filter,'')) - LENGTH(REPLACE(COALESCE(ci.tags_filter,''), ',', ''))))"
+  const tagCtes = `tw AS MATERIALIZED (SELECT key AS tag, CAST(value AS REAL) AS weight FROM json_each(?)),
+    ts AS MATERIALIZED (SELECT cit.catalog_key, SUM(tw.weight) AS score
+      FROM tw JOIN catalog_index_tags cit ON cit.tag=tw.tag GROUP BY cit.catalog_key)`
+  if (mode === 'similar') {
+    // Similarity has no creator bonus and requires a positive matching tag
+    // score, so only indexed posting-list candidates can survive. Do not
+    // left-join an empty creator table or scan unmatched catalog rows.
+    conditions.push('ts.score > 0')
+    return {
+      withSql: `WITH ${tagCtes}`,
+      joins: ' JOIN ts ON ts.catalog_key=ci.catalog_key',
+      condition: conditions.map(c => ' AND '+c).join(''),
+      params: [JSON.stringify(tagWeights)], whereParams, order: tagScore + ' DESC, ',
+    }
+  }
+  const score = "(" + tagScore + " + COALESCE(cw.weight,0))"
   return {
-    withSql: `WITH tw AS MATERIALIZED (SELECT key AS tag, CAST(value AS REAL) AS weight FROM json_each(?)),
-      ts AS MATERIALIZED (SELECT cit.catalog_key, SUM(tw.weight) AS score
-        FROM tw JOIN catalog_index_tags cit ON cit.tag=tw.tag GROUP BY cit.catalog_key),
+    withSql: `WITH ${tagCtes},
       cw AS MATERIALIZED (SELECT key AS creator, CAST(value AS REAL) AS weight FROM json_each(?))`,
     joins: ` LEFT JOIN ts ON ts.catalog_key=ci.catalog_key LEFT JOIN cw ON cw.creator=${creatorExpr}`,
     condition: conditions.map(c => ' AND '+c).join(''),
