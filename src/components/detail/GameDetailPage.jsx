@@ -18,6 +18,7 @@ import HoverVideo from './page/HoverVideo.jsx'
 import DetailPanelGrid, { DEFAULT_DETAIL_LAYOUT } from './page/DetailPanelGrid.jsx'
 import DetailTagsPanel from './page/DetailTagsPanel.jsx'
 import RelatedTitles, { normalizeRelatedBannerSize, normalizeRelatedDisplay, useRelatedTitles } from './page/RelatedTitles.jsx'
+import { THUMBNAIL_WIDTHS, normalizeThumbnailWidth, thumbnailGridColumns } from './page/thumbnailSizing.js'
 import DetailMetadataPanel, { DetailMetadataFieldsControl, DEFAULT_DETAIL_METADATA_FIELDS, normalizeDetailMetadataFields } from './page/DetailMetadataPanel.jsx'
 import { isSecondaryModeClick, detailFieldForLabel, escClosesDetail } from '../../utils/metadataSearch.js'
 import SafeImage from '../ui/SafeImage.jsx'
@@ -36,7 +37,7 @@ import { buildThreadUrl } from '../downloads/threadUrl.js'
 import { parseExternalIds } from './externalLinks.js'
 import InstallSourceModal from './page/InstallSourceModal.jsx'
 import PlayVersionModal from './page/PlayVersionModal.jsx'
-import { resolveInstallSources } from './page/installSources.js'
+import { parseSourceOrder, resolveInstallSources } from './page/installSources.js'
 import { ExternalLinksBar } from './ExternalLinksSection.jsx'
 import ExternalLinksEditor from './ExternalLinksEditor.jsx'
 import PlaystatePicker from '../ui/PlaystatePicker.jsx'
@@ -244,7 +245,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // under Appearance.detailLayout). editingLayout toggles drag-and-drop.
   const [detailLayout, setDetailLayout] = useState(DEFAULT_DETAIL_LAYOUT)
   const [relatedSplit, setRelatedSplit] = useState(false)
-  const [relatedBannerSize, setRelatedBannerSize] = useState('normal')
+  const [relatedBannerSize, setRelatedBannerSize] = useState(480)
   const [relatedDisplay, setRelatedDisplay] = useState('row')
   // Keep fetched groups above the movable grid: toggling editing, dragging the
   // panel or changing card sizing must not refetch the recommendation queries.
@@ -688,8 +689,6 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // never hides an installed title, so the button is not offered for one.
   const canBlacklist = canManageWishlist && game.hasInstalledVersion !== true
   const gogId = getMappedGogId(game)
-  const canLaunch = runnableVersions.length > 0
-  const canInstallFromDetail = !canLaunch && (canManageWishlist || canManageLocalTitle || game.hasInstalledVersion === false)
   const importPanelMode = canManageWishlist ? 'catalog' : 'local'
   const latestVersion = game.latestVersion || game.latest_version || ''
   const versionOptions = sortVersionsDesc(game.versions || [])
@@ -712,10 +711,16 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const actionVersionIsSteam =
     actionVersion?.source === 'steam' ||
     (!actionVersion?.source && isSteamInstallPath(actionVersion?.game_path))
-  const activeSteamAppId =
-    (actionVersion?.source === 'steam' && actionVersion?.source_app_id)
-      ? String(actionVersion.source_app_id)
-      : steamAppId
+  const activeSteamAppId = actionVersionIsSteam
+    ? String(actionVersion.source_app_id ?? actionVersion.sourceAppId ?? steamAppId)
+    : steamAppId
+  // A selected missing Steam season must never launch another installed season.
+  // Keep the usual multi-source install picker for an untouched uninstalled title.
+  const specificSteamInstall = launchState === LAUNCH_STATE.IDLE && actionVersionIsSteam
+    && /^\d+$/.test(activeSteamAppId) && (actionVersion.isInstalled === false || actionVersion.installState === 'missing')
+    && (runnableVersions.length > 0 || manualSelectionRecordRef.current === game.record_id)
+  const canLaunch = runnableVersions.length > 0 && !specificSteamInstall
+  const canInstallFromDetail = !canLaunch && (canManageWishlist || canManageLocalTitle || game.hasInstalledVersion === false)
   const steam = isSteamGame(game)
   const developer = resolveDeveloper(game)
   const categories = splitCsv(game.category)
@@ -932,7 +937,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     hasMirrors: Boolean(onOpenUpdate),
     hasSteamInstall: typeof steamInstall === 'function',
     gogStoreUrl: gogInstallUrl,
-    sourceOrder: metadataSourceOrder,
+    sourceOrder: specificSteamInstall && parseSourceOrder(metadataSourceOrder).includes('steam') ? 'steam' : metadataSourceOrder,
   })
 
   const uninstallVersionSteam = version => {
@@ -1303,39 +1308,68 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     setDetailLayout(layout)
     const patch = { detailLayout: JSON.stringify(layout) }
     if (reset) {
-      setRelatedSplit(false); setRelatedBannerSize('normal'); setRelatedDisplay('row')
+      setRelatedSplit(false); setRelatedBannerSize(480); setRelatedDisplay('row')
       setPanelPrefs({}); setDetailFields(DEFAULT_DETAIL_METADATA_FIELDS)
       Object.assign(patch, { detailRelatedSplit:false, detailRelatedBannerSize:'normal', detailRelatedDisplay:'row', detailPanelPrefs:'{}', detailMetadataFields:JSON.stringify(DEFAULT_DETAIL_METADATA_FIELDS) })
     }
     saveAppearance(patch)
   }
-  const changeRelatedOption = (key, value, setValue) => { setValue(value); saveAppearance({ [key]: value }) }
+  const changeRelatedSplit = value => {
+    setRelatedSplit(value)
+    const patch = {detailRelatedSplit:value}
+    if (value && !panelPrefs.relatedSimilar) {
+      const next = {...panelPrefs, relatedSimilar:{...panelPrefs.related, maxWidth:widthForPanel('related'), display:displayForPanel('related')}}
+      setPanelPrefs(next)
+      patch.detailPanelPrefs = JSON.stringify(next)
+    }
+    saveAppearance(patch)
+  }
   const updatePanel = (id, patch) => {
     const next = { ...panelPrefs, [id]: { ...panelPrefs[id], ...patch } }
     setPanelPrefs(next); saveAppearance({ detailPanelPrefs: JSON.stringify(next) })
   }
   const hideHeading = id => panelPrefs[id]?.hideHeading === true
-  const cap = Number(panelPrefs.previews?.maxWidth ?? 208)
-  const previewWidth = [0,120,160,208,280,360,480].includes(cap) ? cap : 208
+  const widthForPanel = id => normalizeThumbnailWidth(panelPrefs[id]?.maxWidth ?? (id === 'relatedSimilar' ? panelPrefs.related?.maxWidth : undefined), id === 'previews' ? 208 : relatedBannerSize)
+  const previewWidth = widthForPanel('previews')
+  const displayForPanel = id => normalizeRelatedDisplay(panelPrefs[id]?.display ?? (id === 'relatedSimilar' ? panelPrefs.related?.display : undefined) ?? relatedDisplay)
+  const thumbnailOption = id => <label className="flex items-center justify-between gap-3">Maximum thumbnail width <select className="bg-primary border border-border p-1" value={widthForPanel(id)} onChange={e=>updatePanel(id,{maxWidth:Number(e.target.value)})}>{THUMBNAIL_WIDTHS.map(v=><option key={v} value={v}>{v ? v+' px':'Unlimited'}</option>)}</select></label>
+  const renderRelated = (id, mode) => {
+    const available = mode ? related.groups[mode] === null || Boolean(related.groups[mode]?.length) : relatedAvailable
+    return onOpenRelated && !navigation?.discovery && (available || editingLayout)
+      ? <RelatedTitles key={related.identity} groups={related.groups} mode={mode} editing={editingLayout} bannerSize={widthForPanel(id)} display={displayForPanel(id)} hideHeading={hideHeading(id)} onSelect={onOpenRelated}/>
+      : editingLayout ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">{mode === 'creator' ? 'Same creator' : mode === 'similar' ? 'Similar titles' : 'Related titles'}</h2><p className="text-sm text-muted">Unavailable in this view.</p></section> : null
+  }
   const headingOption = id => <label className="flex items-center gap-2"><input type="checkbox" checked={!hideHeading(id)} onChange={e => updatePanel(id, {hideHeading:!e.target.checked})}/> Show panel heading and count</label>
-  const panelOptions = Object.fromEntries(Object.entries({videos:'Videos',previews:'Previews',versions:'Versions',cover:'Cover',description:'Description',details:'Details',tags:'Tags',related:'Related titles'}).map(([id,title])=>[id,{title,content:<div className="space-y-3">
+  const panelOptions = Object.fromEntries(Object.entries({videos:'Videos',previews:'Previews',versions:'Versions',cover:'Cover',description:'Description',details:'Details',tags:'Tags',related:relatedSplit ? 'Same creator' : 'Related titles', ...(relatedSplit ? {relatedSimilar:'Similar titles'} : {})}).map(([id,title])=>[id,{title,content:<div className="space-y-3">
     {headingOption(id)}
     {id === 'details' && <DetailMetadataFieldsControl metadataRows={metadataRows} fields={detailFields} onFieldsChange={fields => { setDetailFields(fields); saveAppearance({detailMetadataFields:JSON.stringify(fields)}) }}/>}
-    {id === 'previews' && <label className="flex items-center justify-between gap-3">Maximum thumbnail width <select className="bg-primary border border-border p-1" value={previewWidth} onChange={e=>updatePanel(id,{maxWidth:Number(e.target.value)})}>{[120,160,208,280,360,480,0].map(v=><option key={v} value={v}>{v ? v+' px':'Unlimited'}</option>)}</select></label>}
+    {['previews','related','relatedSimilar'].includes(id) && thumbnailOption(id)}
     {id === 'versions' && <label className="flex items-center gap-2"><input type="checkbox" checked={panelPrefs.versions?.visible === true} onChange={e=>updatePanel(id,{visible:e.target.checked})}/> Show Versions panel</label>}
-    {id === 'related' && <><label className="flex items-center gap-2"><input type="checkbox" checked={relatedSplit} onChange={e=>changeRelatedOption('detailRelatedSplit',e.target.checked,setRelatedSplit)}/> Split related title rows</label><label className="flex items-center gap-2">Related banner size <select value={relatedBannerSize} onChange={e=>changeRelatedOption('detailRelatedBannerSize',normalizeRelatedBannerSize(e.target.value),setRelatedBannerSize)}>{['normal','compact','small'].map(v=><option key={v}>{v}</option>)}</select></label><label className="flex items-center gap-2">Related display <select value={relatedDisplay} onChange={e=>changeRelatedOption('detailRelatedDisplay',normalizeRelatedDisplay(e.target.value),setRelatedDisplay)}><option value="row">Horizontal row</option><option value="grid">Wrapping grid</option></select></label></>}
+    {id === 'related' && <label className="flex items-center gap-2"><input type="checkbox" checked={relatedSplit} onChange={e=>changeRelatedSplit(e.target.checked)}/> Split related title rows</label>}
+    {['related','relatedSimilar'].includes(id) && <label className="flex items-center gap-2">Related display <select value={displayForPanel(id)} onChange={e=>updatePanel(id,{display:normalizeRelatedDisplay(e.target.value)})}><option value="row">Horizontal row</option><option value="grid">Wrapping grid</option><option value="vertical">Vertical scrolling list</option></select></label>}
   </div>}]))
   const versionPicker = {
-    versions: versionOptions.filter(v => v.isInstalled === true), selectedVersionId: selectedVersion?.version_id,
+    versions: versionOptions, selectedVersionId: selectedVersion?.version_id,
     onSelectVersion: selectVersion, onManageVersions: canManageLocalTitle ? () => openProperties('Versions') : null,
     getSteamAppId: getVersionSteamAppId, onOpenSteam: openVersionSteam, onOpenFolder: openVersionFolder,
     onVersionProperties: canManageLocalTitle ? () => openProperties('Versions') : null, onUninstallSteam: canManageLocalTitle ? uninstallVersionSteam : null,
     onSetPlaystate: canManageLocalTitle ? (v,next) => handleSetVersionPlaystate(v.version_id,next) : null,
     titlePlaystate, onSetTitlePlaystate: canManageLocalTitle ? handleSetTitlePlaystate : null, onOpenChange:setVersionPickerOpen,
   }
+  // AtlasDB sends store IDs and DLC parents, but not admin-authored labels.
+  // Reuse an exact local provider version name where available; otherwise show
+  // the actual provider ID rather than guess a title.
+  const titleForLink = link => {
+    const source = ['steam_appid','steam_id'].includes(link.key) ? 'steam'
+      : ['gog_id','gog_appid'].includes(link.key) ? 'gog' : null
+    if (!source) return link
+    const version = versionOptions.find(v=>v.source===source && String(v.source_app_id ?? v.sourceAppId)===String(link.value))
+    return version?.version ? {...link,title:version.version} : link
+  }
+  const titledLinks = externalLinkGroups.map(group=>({...titleForLink(group),dlc:(group.dlc || []).map(titleForLink)}))
   const bannerLinks = websiteUrl && !externalLinkGroups.some(g=>g.url===websiteUrl)
-    ? [...externalLinkGroups,{key:'website',label:'Website',value:websiteUrl,url:websiteUrl,dlc:[]}]
-    : externalLinkGroups
+    ? [...titledLinks,{key:'website',label:'Website',value:websiteUrl,url:websiteUrl,dlc:[]}]
+    : titledLinks
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
@@ -1683,32 +1717,20 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             ) : null,
             previews: (
               <section className="border border-border bg-secondary" style={{ padding: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {!hideHeading('previews') && <h2 className="text-lg font-semibold">Previews</h2>}
-                    {canManageLocalTitle && (
-                      <button
-                        type="button"
-                        onClick={() => openProperties('Media')}
-                        aria-label="Edit previews"
-                        title="Edit previews"
-                        className="text-muted hover:text-accent"
-                      >
-                        <i className="fas fa-pen text-xs" aria-hidden="true"></i>
-                      </button>
-                    )}
-                  </div>
-                  {!hideHeading('previews') && <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>{imagePreviews.length} available</span>}
-                </div>
+                {!hideHeading('previews') && <div className="flex items-center justify-between mb-2">
+                  <h2 className="text-lg font-semibold">Previews</h2>
+                  <span style={{fontSize:11,color:'var(--color-muted)'}}>{imagePreviews.length} available</span>
+                </div>}
                 {imagePreviews.length > 0 ? (
                   <div
                     className="grid gap-3"
-                    style={{ gridTemplateColumns: previewWidth ? `repeat(auto-fill,minmax(min(100%, ${previewWidth}px), ${previewWidth}px))` : `repeat(${Math.min(4, Math.max(1, imagePreviews.length))}, minmax(0, 1fr))` }}
+                    style={{ gridTemplateColumns: thumbnailGridColumns(previewWidth, imagePreviews.length) }} data-testid="preview-thumbnail-grid"
                   >
                     {imagePreviews.map(({ url: preview, index }) => (
                       <div
                         key={`${preview}-${index}`}
-                        className="border border-border overflow-hidden aspect-video cursor-pointer hover:border-accent transition-colors relative"
+                        className="border border-border overflow-hidden aspect-video cursor-pointer hover:border-accent transition-colors relative w-full"
+                        style={{maxWidth:previewWidth || undefined}}
                         onClick={() => setLightboxIndex(index)}
                         title="Click to view"
                       >
@@ -1732,6 +1754,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                     {previewsLoading ? 'Loading previews...' : 'No previews available'}
                   </div>
                 )}
+                {canManageLocalTitle && <div className="flex justify-end mt-1">
+                  <button type="button" onClick={() => openProperties('Media')} aria-label="Edit previews" title="Edit previews" className="text-muted hover:text-accent"><i className="fas fa-pen text-xs" aria-hidden="true"/></button>
+                </div>}
               </section>
             ),
             versions: panelPrefs.versions?.visible === true ? (
@@ -1788,9 +1813,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             // override exists the editor is the source of truth; otherwise it
             // seeds from the catalog list, which is also what detailTags shows
             // for records the user has never touched.
-            related: onOpenRelated && !navigation?.discovery && (relatedAvailable || editingLayout)
-              ? <RelatedTitles key={related.identity} groups={related.groups} split={relatedSplit} editing={editingLayout} bannerSize={relatedBannerSize} display={relatedDisplay} hideHeading={hideHeading('related')} onSelect={onOpenRelated} />
-              : editingLayout ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">Related titles</h2><p className="text-sm text-muted">Unavailable in this view.</p></section> : null,
+            related: renderRelated('related', relatedSplit ? 'creator' : null),
+            ...(relatedSplit ? {relatedSimilar:renderRelated('relatedSimilar','similar')} : {}),
             tags: (tagsEditable
               ? (tagState.tags.length > 0 || tagState.catalogTags.length > 0 || tagState.loading)
               : detailTags.length > 0) ? (

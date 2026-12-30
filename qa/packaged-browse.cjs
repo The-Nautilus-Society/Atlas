@@ -267,6 +267,17 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
         await main.getByTitle('Click to view').first().click()
         await close.waitFor()
         await eventually(()=>preview.evaluate(img=>img.complete && img.naturalWidth>0),'Expected decoded local image')
+        if(name==='middle mouse'){
+          const widths=await main.getByTestId('preview-thumbnail-grid').evaluate(el=>{
+            const thumb=el.firstElementChild
+            const before=thumb.getBoundingClientRect().width
+            el.style.width='100px'
+            const narrow=thumb.getBoundingClientRect().width
+            el.style.width=''
+            return {before,narrow}
+          })
+          assert(widths.before<=209 && widths.narrow<widths.before && widths.narrow<=101,'Responsive preview width: '+JSON.stringify(widths))
+        }
         await first()
         await close.waitFor({state:'detached'})
         assert(await heading.isVisible(),name+' also left the title')
@@ -304,24 +315,41 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
       const related=main.getByTestId('related-titles')
       assert(await related.evaluate(node=>!!node.parentElement.parentElement.querySelector('[title="Drag to move this panel"][draggable="true"]')))
       await main.getByRole('button',{name:'Related titles settings'}).click()
-      await main.getByLabel('Related banner size').selectOption('small')
+      await main.getByLabel('Maximum thumbnail width').selectOption('280')
       await main.getByLabel('Related display').selectOption('grid')
-      await eventually(async()=>await row.first().evaluate(el=>el.classList.contains('flex-wrap')&&el.firstElementChild.style.zoom==='0.6'),'Related grid or small banner setting not applied')
+      await eventually(async()=>await row.first().evaluate(el=>el.dataset.display==='grid' && el.firstElementChild.style.maxWidth==='280px'),'Related grid or small banner setting not applied')
       await shot(main,'16a-related-grid-settings')
       await main.getByLabel('Split related title rows').check()
       await eventually(async()=>await row.count()===2,'Split layout missing')
-      await main.getByRole('dialog',{name:'Related titles settings'}).getByRole('button',{name:'Done'}).click()
+      await main.getByRole('dialog',{name:'Same creator settings'}).getByRole('button',{name:'Done'}).click()
+      await main.getByRole('button',{name:'Similar titles settings'}).click()
+      await main.getByLabel('Maximum thumbnail width').selectOption('160')
+      await main.getByLabel('Related display').selectOption('vertical')
+      await main.getByRole('dialog',{name:'Similar titles settings'}).getByRole('button',{name:'Done'}).click()
+      await eventually(async()=>await main.getByRole('region',{name:'Similar titles'}).getByTestId('related-banner-row').getAttribute('data-display')==='vertical','Separate vertical related panel missing')
       await main.getByRole('button',{name:'Done',exact:true}).click()
       await row.first().scrollIntoViewIfNeeded()
       await shot(main,'16-split-related-rows')
+      const creatorSection=main.getByRole('region',{name:'Same creator'})
+      const geometry=await creatorSection.evaluate(el=>{
+        const card=el.querySelector('[data-testid="related-banner-row"] > div')
+        const banner=card.querySelector('.banner-root')
+        const before=banner.getBoundingClientRect().width
+        el.style.width='200px'
+        const narrow=banner.getBoundingClientRect().width
+        const cell=card.getBoundingClientRect().width
+        el.style.width=''
+        return {before,narrow,cell}
+      })
+      assert(geometry.before<=281 && geometry.narrow<geometry.before && Math.abs(geometry.narrow-geometry.cell)<2, 'Banner must scale to fixed column: '+JSON.stringify(geometry))
       await main.getByRole('button',{name:'Back',exact:true}).first().click()
       await card('QA Installed Update').first().click()
       await eventually(async()=>await row.count()===2,'Split layout did not persist')
       await main.getByTitle('Edit panel layout').click()
-      await main.getByRole('button',{name:'Related titles settings'}).click()
-      assert.equal(await main.getByLabel('Related banner size').inputValue(),'small')
+      await main.getByRole('button',{name:'Same creator settings'}).click()
+      assert.equal(await main.getByLabel('Maximum thumbnail width').inputValue(),'280')
       assert.equal(await main.getByLabel('Related display').inputValue(),'grid')
-      await main.getByLabel('Related banner size').selectOption('normal')
+      await main.getByLabel('Maximum thumbnail width').selectOption('480')
       await main.getByLabel('Related display').selectOption('row')
       await main.getByLabel('Split related title rows').uncheck()
       await main.getByRole('dialog',{name:'Related titles settings'}).getByRole('button',{name:'Done'}).click()
@@ -442,9 +470,16 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
       await card('QA Installed Current').first().click()
       await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
       await main.getByRole('button',{name:'Choose version or install options'}).click()
-      const picker=main.getByRole('dialog',{name:'Choose installed version'})
+      const picker=main.getByRole('dialog',{name:'Choose version'})
       await picker.getByText('2.0',{exact:true}).waitFor()
       await picker.getByText('1.5',{exact:true}).waitFor()
+      await picker.getByRole('button',{name:/QA Steam Season Not installed/}).waitFor()
+      await picker.getByRole('button',{name:/QA Steam Season Not installed/}).click()
+      await main.getByRole('button',{name:'INSTALL',exact:true}).waitFor()
+      await main.getByRole('button',{name:'Choose version or install options'}).click()
+      await picker.getByRole('button',{name:/2.0 Installed/}).click()
+      await main.getByRole('button',{name:'PLAY',exact:true}).waitFor()
+      await main.getByRole('button',{name:'Choose version or install options'}).click()
       await shot(main,'14-exact-play-picker')
       await main.keyboard.press('Escape')
       await picker.waitFor({state:'detached'})

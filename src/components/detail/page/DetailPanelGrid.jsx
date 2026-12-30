@@ -114,7 +114,7 @@ export function normalizeDetailLayout(layout, availableIds) {
     if (seen.has(id)) continue
     // Older saved layouts predate related titles. Preserve every existing
     // position and append the new panel as a full-width row, just as before.
-    if (id === 'related') rows.push({ type: 'full', panels: [id] })
+    if (id === 'related' || id === 'relatedSimilar') rows.push({ type: 'full', panels: [id] })
     else lastBand.cells[lastBand.cells.length - 1].push(id)
     seen.add(id)
   }
@@ -140,7 +140,7 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
   const availableIds = Object.keys(panels).filter((id) => panels[id] != null)
   const norm = normalizeDetailLayout(layout, availableIds)
 
-  const commit = (rows) => onLayoutChange?.({ rows })
+  const commit = (rows) => onLayoutChange?.({ rows: rows.filter(row => row.type !== 'full' || row.panels.length > 0) })
 
   // Remove an id from wherever it currently sits (mutates a deep copy).
   const removeFrom = (rows, id) => {

@@ -30,5 +30,5 @@ export function providerIcon({ key, url, label } = {}) {
   // Match the entire hostname or a genuine subdomain, never a lookalike suffix.
   const domain = Object.keys(hostAliases).find(base => host === base || host.endsWith('.' + base))
   const provider = domain ? hostAliases[domain] : keyAliases[key] || (key && (icons[key] || initials[key]) ? key : null)
-  return { image: icons[provider] || null, initials: initials[provider] || (host.replace(/^www\./, '') || label || '?').split(/[.\s_-]/)[0].slice(0, 2).toUpperCase() }
+  return { provider: provider || host.replace(/^www\./, '') || key || label, image: icons[provider] || null, initials: initials[provider] || (host.replace(/^www\./, '') || label || '?').split(/[.\s_-]/)[0].slice(0, 2).toUpperCase() }
 }

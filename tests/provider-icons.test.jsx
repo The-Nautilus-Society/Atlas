@@ -29,10 +29,15 @@ test('custom URLs keep their actual provider icon; overflow dismisses with Escap
   const links=buildExternalLinks({custom:['https://oppaiman.com/example']})
   expect(links[0].url).toBe('https://oppaiman.com/example')
   expect(providerIcon(links[0]).image).toBeTruthy()
-  const groups = Array.from({length:8}, (_,i)=>({key:'custom',label:'External',value:String(i),url:'https://example.com/'+i,dlc:[]}))
+  const groups = Array.from({length:8}, (_,i)=>({key:'custom',label:'External',value:String(i),url:'https://example'+i+'.com/',dlc:[]}))
   const {unmount}=render(<ExternalLinksBar groups={groups}/>)
   const more=screen.getByRole('button',{name:'More external links'})
   fireEvent.click(more)
+  expect(more.getAttribute('aria-expanded')).toBe('true')
+  const overflow=screen.getByRole('region',{name:'All external links'})
+  expect(overflow.parentElement).toBe(document.body)
+  expect(overflow.querySelectorAll('a')).toHaveLength(8)
+  fireEvent.pointerDown(overflow)
   expect(more.getAttribute('aria-expanded')).toBe('true')
   fireEvent.keyDown(window,{key:'Escape'})
   expect(more.getAttribute('aria-expanded')).toBe('false')
@@ -55,4 +60,22 @@ test('numeric catalog mappings expose bundled F95 and LewdCorner icons without s
 test('a stored LC thread and an F95 mapping retain both distinct links', () => {
   const links=buildGroupedGameLinks({siteUrl:'https://lewdcorner.com/threads/example.900006/',lc_id:900006,f95_id:900005})
   expect(links.map(g=>g.url)).toEqual(['https://lewdcorner.com/threads/example.900006/','https://f95zone.to/threads/900005/'])
+})
+
+test('same provider has one hoverable icon with distinct season links and mapped DLC',()=>{
+  window.electronAPI={openExternalUrl:vi.fn()}
+  const steam=(value,title)=>({key:'steam_appid',label:'Steam',value,url:'https://store.steampowered.com/app/'+value,title,dlc:[]})
+  const first={...steam('1','Season 1'),dlc:[{...steam('3','Wallpapers'),isDlc:true}]}
+  const second=steam('2','Season 2')
+  const {unmount}=render(<ExternalLinksBar groups={[first,second]}/>)
+  const button=screen.getByRole('button',{name:'Steam links'})
+  expect(screen.queryByRole('button',{name:'Open Steam 1'})).toBeNull()
+  fireEvent.mouseEnter(button)
+  const menu=screen.getByRole('region',{name:'Steam links'})
+  expect(menu.querySelectorAll('a')).toHaveLength(3)
+  expect(menu.textContent).toContain('Part of Season 1')
+  fireEvent.click(screen.getByRole('link',{name:/Season 2/}))
+  expect(window.electronAPI.openExternalUrl).toHaveBeenCalledExactlyOnceWith(second.url)
+  expect(screen.queryByRole('region',{name:'Steam links'})).toBeNull()
+  unmount();delete window.electronAPI
 })

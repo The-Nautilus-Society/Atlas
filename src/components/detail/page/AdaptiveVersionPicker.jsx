@@ -11,8 +11,10 @@ export default function AdaptiveVersionPicker({ children, versions = [], selecte
   onSetPlaystate, titlePlaystate, onSetTitlePlaystate, onOpenChange,
   caretBackground = 'var(--color-detail-accent)', caretColor = 'var(--color-detail-accent-text)',
   label = 'Choose version or install options' }) {
-  const installed = versions.filter(version => version.isInstalled === true && !['pending', 'missing'].includes(version.installState))
-  const large = installed.length > 5
+  const isInstalled = version => version.isInstalled === true && !['pending', 'missing'].includes(version.installState)
+  const available = versions.filter(version => isInstalled(version) || (version.installState !== 'pending' && versionHasSteam(version, getSteamAppId)))
+  const installedCount = available.filter(isInstalled).length
+  const large = available.length > 5
   const [open, setOpen] = useState(false)
   const [context, setContext] = useState(null)
   const [position, setPosition] = useState(null)
@@ -69,8 +71,8 @@ export default function AdaptiveVersionPicker({ children, versions = [], selecte
   }, [open, large, context, close, place])
   const usable = items.filter(item => item && (typeof item.onSelect === 'function' || item.disabled))
   const labelCounts = new Map()
-  for (const v of installed) { const name = v.version || 'Unknown version'; labelCounts.set(name, (labelCounts.get(name) || 0) + 1) }
-  const selectedIndex = installed.findIndex(v => selectedVersionId != null && v.version_id === selectedVersionId)
+  for (const v of available) { const name = v.version || 'Unknown version'; labelCounts.set(name, (labelCounts.get(name) || 0) + 1) }
+  const selectedIndex = available.findIndex(v => selectedVersionId != null && v.version_id === selectedVersionId)
   const run = callback => { close(); callback?.() }
   const stopHover = () => clearTimeout(hoverTimer.current)
   const startHover = () => {
@@ -86,7 +88,7 @@ export default function AdaptiveVersionPicker({ children, versions = [], selecte
     const rect = event.currentTarget.getBoundingClientRect()
     setContext({ version, point: caret ? { x: rect.right, y: rect.bottom } : { x: event.clientX, y: event.clientY } })
   }
-  const panel = <section ref={panelRef} role="dialog" aria-modal={large || undefined} aria-label="Choose installed version" tabIndex={-1}
+  const panel = <section ref={panelRef} role="dialog" aria-modal={large || undefined} aria-label="Choose version" tabIndex={-1}
     className="flex flex-col overflow-hidden rounded border border-border bg-primary text-text shadow-2xl outline-none"
     style={large ? { width: 'min(660px, 95vw)', maxHeight: '85vh' } : { position: 'fixed', zIndex: 3001,
       left: position?.left ?? 0, top: position?.top ?? 0, visibility: position ? 'visible' : 'hidden',
@@ -98,14 +100,14 @@ export default function AdaptiveVersionPicker({ children, versions = [], selecte
       else if (!event.shiftKey && document.activeElement === buttons.at(-1)) { event.preventDefault(); buttons[0]?.focus() }
     }}>
     <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
-      <strong className="text-sm">Choose version</strong><span className="ml-auto text-xs text-muted">{installed.length} installed</span>
+      <strong className="text-sm">Choose version</strong><span className="ml-auto text-xs text-muted">{installedCount} installed{available.length > installedCount ? ` · ${available.length-installedCount} not installed` : ''}</span>
       {large && <button type="button" className="px-2 text-muted hover:text-text" onClick={close} aria-label="Close version picker">×</button>}
     </header>
     <div className="min-h-0 overflow-y-auto">
-      {installed.map((v, index) => {
+      {available.map((v, index) => {
         const selected = index === selectedIndex
         const name = v.version || 'Unknown version'
-        const status = `${selected ? 'Selected' : 'Installed'} · ${formatPlaytime(v.version_playtime)}`
+        const status = `${selected ? 'Selected · ' : ''}${isInstalled(v) ? (selected ? '' : 'Installed · ') : 'Not installed · '}${formatPlaytime(v.version_playtime)}`
         const steam = versionHasSteam(v, getSteamAppId)
         const source = steam ? 'Steam' : v.source === 'gog' ? 'GOG' : v.source || 'Local'
         const appId = (steam && getSteamAppId?.(v)) || v.source_app_id || v.sourceAppId
@@ -130,7 +132,7 @@ export default function AdaptiveVersionPicker({ children, versions = [], selecte
             aria-label={`Actions for ${name}`} onClick={event => menuFor(event, v, true)}>⋯</button>
         </div>
       })}
-      {!installed.length && <p className="px-3 py-2 text-xs text-muted">No installed versions</p>}
+      {!available.length && <p className="px-3 py-2 text-xs text-muted">No installed versions</p>}
     </div>
     <footer className="shrink-0 overflow-y-auto max-h-[48vh]">
       {onSetTitlePlaystate && <div className="px-3 py-2 border-t border-border">

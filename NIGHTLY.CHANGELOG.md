@@ -8,9 +8,11 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
-- Redesign title detail controls with compact online and personal ratings, bundled offline provider favicons in the banner, and an advanced action menu; retain the existing layout editor (#606).
+- Make preview and related-banner thumbnail widths responsive maximums, separate Same Creator and Similar Titles into independently movable panels with their own matching size presets and vertical scrolling, and move pencil controls below panel content (#606, #588).
+
+- Redesign title detail controls with compact online and personal ratings, bundled offline provider favicons with dark contrast tiles and a viewport-sized links overflow in the banner, and a single hoverable icon per provider with precise links and DLC parents, and an advanced action menu; retain the existing layout editor (#606).
 - Add movable description and portrait-cover panels, compact tags, a Details field whitelist, and editor-only panel heading and preview thumbnail width options (#606).
-- Select installed versions from the Play dropdown or a scrollable overlay for six or more versions; retain Download Version and Manual Install and move Steam actions to each version (#606).
+- Select installed and owned uninstalled Steam versions from the Play dropdown or a scrollable overlay for six or more versions; retain Download Version and Manual Install and move Steam actions to each version; selecting an uninstalled Steam season installs its exact app rather than playing another season (#606).
 - Refresh saved F95 thread changelogs in the background when a genuinely new title update is detected, using the existing rate limits and cancellation (#596).
 - Split saved season/chapter/episode changelog versions into individual cards, improve toggle interaction, and initially expand up to five cards that fit the available space (#596).
 

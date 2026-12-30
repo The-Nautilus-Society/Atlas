@@ -122,3 +122,14 @@ test('duplicate labels display source and path-tail; full path remains accessibl
   const unique = screen.getByRole('button', { name: /Unique Installed.*Steam.*222/ })
   expect(within(unique).queryByText(/Steam · 222/)).toBeNull()
 })
+
+test('uninstalled owned Steam versions count toward the large picker while pending local records stay hidden', () => {
+  const builds=Array.from({length:6},(_,i)=>version(i+1,{source:'steam',source_app_id:100+i,isInstalled:i===0,installState:i===0?'installed':'missing'}))
+  setup([...builds,version(7,{isInstalled:false})])
+  open()
+  const dialog=screen.getByRole('dialog',{name:'Choose version'})
+  expect(dialog.getAttribute('aria-modal')).toBe('true')
+  expect(within(dialog).getByText('1 installed · 5 not installed')).toBeTruthy()
+  expect(within(dialog).getByRole('button',{name:/v6 Not installed/})).toBeTruthy()
+  expect(within(dialog).queryByText('v7')).toBeNull()
+})
