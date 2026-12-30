@@ -324,7 +324,7 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
         assert((await api(main,'addGameToCollection',{collectionId:collection.id,recordId:102})).success)
         assert((await api(main,'runContextAction',{action:'setCollectionHiddenFromLibrary',collectionId:collection.id,hideFromLibrary:true})).success)
         await absent('QA Installed Current')
-        assert((await api(main,'getCollections')).find(c=>c.id===collection.id).hideFromLibrary)
+        assert((await api(main,'getCollections')).collections.find(c=>c.id===collection.id).hideFromLibrary)
         assert((await api(main,'runContextAction',{action:'setCollectionHiddenFromLibrary',collectionId:collection.id,hideFromLibrary:false})).success)
         await visible('QA Installed Current')
       } finally { await api(main,'deleteCollection',collection.id) }
