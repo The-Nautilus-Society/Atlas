@@ -47,7 +47,7 @@ with sqlite3.connect(db) as connection:
         image.write_bytes(pixel)
         connection.execute("INSERT INTO previews (record_id,path,is_custom) VALUES (?,?,1)",
                            (102, image.relative_to(db.parent.parent).as_posix()))
-    connection.execute("INSERT INTO game_personal_ratings (record_id,story) VALUES (101,9)")
+    # Deliberately leave the favorite unrated: favoriting alone conveys taste.
     connection.executemany("INSERT INTO atlas_mappings (record_id,atlas_id) VALUES (?,?)",
                            [(101,1),(102,2),(103,3)])
     connection.executemany("INSERT INTO versions (record_id,version,game_path,exec_path) VALUES (?,?,?,?)", [
