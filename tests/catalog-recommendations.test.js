@@ -200,7 +200,7 @@ test('refresh reflects changed wishlist and a cold index never exposes an unrest
   expect(keys(await browse({recommendedOrder:true}))).toEqual(keys(prior))
 })
 
-test('favorite examples beat the averaged library and coherent matches beat mixed tags; public quality matters',async()=>{
+test('favorite examples beat the averaged library and coherent matches beat mixed tags; online rating averages are neutral',async()=>{
   await atlas(2001,'QA Favorite A','Example A','navigation,exploration')
   await atlas(2002,'QA Favorite B','Example B','cooking,crafting')
   await local(201,2001,'Example A',null,true)
@@ -216,12 +216,21 @@ test('favorite examples beat the averaged library and coherent matches beat mixe
   await atlas(2005,'QA Rank Mixed','Unfamiliar','navigation,cooking')
   await atlas(2006,'QA Rank Favorite B','Unfamiliar','cooking,crafting')
   await atlas(2007,'QA Rank Ordinary','Common Studio','broad,arcade')
-  await run("INSERT INTO f95_zone_data(f95_id,atlas_id,rating,likes) VALUES(2003,2003,'4.8','150'),(2004,2004,'1.5','150'),(2007,2007,'5','1000')")
+  await atlas(2008,'QA Rank Unrated','Unfamiliar','navigation,exploration')
+  await run("INSERT INTO f95_zone_data(f95_id,atlas_id,rating,likes) VALUES(2003,2003,'5','150'),(2004,2004,'0.5','150'),(2007,2007,'5','1000'),(2008,2008,NULL,'150')")
   await rebuildCatalogIndex()
   const affinity=await getAffinityProfile(dbIndex.db,true)
   const {keys:ranked}=await queryCatalogIndex({search:{text:'QA Rank'},filters:{installState:'discovery',browseSort:'titleAsc'},ranking:affinity})
   expect(ranked[0]).toBe('atlas:2003')
   expect(ranked.indexOf('atlas:2006')).toBeLessThan(ranked.indexOf('atlas:2005'))
   expect(ranked.indexOf('atlas:2006')).toBeLessThan(ranked.indexOf('atlas:2007'))
-  expect(ranked.indexOf('atlas:2003')).toBeLessThan(ranked.indexOf('atlas:2004'))
+  // Displayed online rating differs (10/10, 1/10, absent) but their
+  // recommendation score is identical when personal affinity/likes match.
+  expect(affinity.scores['atlas:2003']).toBe(affinity.scores['atlas:2004'])
+  expect(affinity.scores['atlas:2003']).toBe(affinity.scores['atlas:2008'])
+  expect(affinity.scores['atlas:2003']).toBeGreaterThan(affinity.scores['atlas:2007'])
+  const onlineRatingFilter=await browse({search:{text:'QA Rank'},filters:{installState:'discovery',communityRatingMin:4.5,browseSort:'ratingDesc'}})
+  expect(keys(onlineRatingFilter)).toEqual(expect.arrayContaining(['atlas:2003','atlas:2007']))
+  expect(keys(onlineRatingFilter)).not.toContain('atlas:2004')
+  expect(keys(onlineRatingFilter)).not.toContain('atlas:2008')
 })
