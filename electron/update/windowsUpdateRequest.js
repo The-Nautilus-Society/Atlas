@@ -4,15 +4,13 @@
 // A fixed, install-local request is not an arbitrary executable/file path.
 const path = require('node:path')
 const crypto = require('node:crypto')
-const { signedManifest, runtimeFs: fs } = require('./stagedWindowsUpdate')
+const { OFFICIAL_VERSION, runtimeVersion, runtimeChannel: channel, signedManifest, runtimeFs: fs } = require('./stagedWindowsUpdate')
 const NAME = '.atlas-update-pending.json'
 const WORKSPACE = /^\.atlas-update-[A-Za-z0-9]+$/
-const VERSION = /^\d+\.\d+\.\d+(?:-nightly\.\d+)?$/
-const channel = v => v.includes('-nightly.') ? 'nightly' : 'stable'
 // The detached helper has no npm dependencies. Installed baselines must
 // belong to the selected channel, except for the never-installed sentinel.
 function eligible(version, baseline, allowEqual) {
-  if (!VERSION.test(baseline) || (baseline !== '0.0.0' && channel(version) !== channel(baseline))) return false
+  if (!OFFICIAL_VERSION.test(baseline) || (baseline !== '0.0.0' && channel(version) !== channel(baseline))) return false
   const a = version.match(/\d+/g).map(BigInt), b = baseline.match(/\d+/g).map(BigInt)
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]
   if (a.length !== b.length) return false
@@ -44,7 +42,7 @@ function requestFile(install) { return path.join(install, NAME) }
 function resolveRequest(install, state, key) {
   const root = directory(install)
   if (!state || state.schema !== 1 || state.installId !== root.id || !WORKSPACE.test(state.workspace) ||
-      !VERSION.test(state.currentVersion) || !VERSION.test(state.nextVersion) || !eligible(state.nextVersion, state.baseline, channel(state.currentVersion) !== channel(state.nextVersion)) ||
+      !runtimeVersion(state.currentVersion) || !OFFICIAL_VERSION.test(state.nextVersion) || !eligible(state.nextVersion, state.baseline, channel(state.currentVersion) !== channel(state.nextVersion)) ||
       state.currentVersion === state.nextVersion ||
       !['staged', 'activating', 'probe', 'recovering', 'launching'].includes(state.phase)) throw Error('Invalid Atlas update request')
   const workspace = directory(path.join(root.path, state.workspace)).path
@@ -54,7 +52,8 @@ function resolveRequest(install, state, key) {
   signedManifest(nextManifest, key, state.nextVersion, channel(state.nextVersion))
   // Do not auto-activate an older target that cannot participate in this
   // protocol, even if the archive is otherwise signed and a channel switch is allowed.
-  if (JSON.parse(nextManifest.bytes).activationProtocol !== 1) throw Error('Selected release requires a manual update bridge')
+  if (JSON.parse(nextManifest.bytes).activationProtocol !== 1 ||
+      (channel(state.currentVersion) === 'test' && JSON.parse(nextManifest.bytes).testOriginProtocol !== 1)) throw Error('Selected release requires a manual update bridge')
   return { install: root.path, workspace, state, current, currentManifest, nextManifest }
 }
 
@@ -132,7 +131,7 @@ function pruneRuntimeManifestCache(resolved, key) {
     // Both retained versions must be authenticated and intact before pruning.
     for (const version of keep) readPair(version)
     for (const name of fs.readdirSync(cache)) {
-      const match = /^\.atlas-runtime-(\d+\.\d+\.\d+(?:-nightly\.\d+)?)\.json$/.exec(name)
+      const match = /^\.atlas-runtime-(\d+\.\d+\.\d+(?:-nightly\.\d+|-test\.\d+\.\d+)?)\.json$/.exec(name)
       if (!match || keep.has(match[1])) continue
       try {
         const files = readPair(match[1])
@@ -165,10 +164,10 @@ function acknowledgeHealthy(resolved, key) {
       const workspace = directory(path.join(resolved.install, name)).path
       const version = readControl(path.join(workspace, 'normal.ok'), 256).toString()
       const past = JSON.parse(readControl(path.join(workspace, 'result.json'), 4096))
-      if (!VERSION.test(version) || !past.ok || past.version !== version || !fs.existsSync(path.join(workspace, 'activation.complete'))) continue
+      if (!OFFICIAL_VERSION.test(version) || !past.ok || past.version !== version || !fs.existsSync(path.join(workspace, 'activation.complete'))) continue
       const load = label => ({ bytes: readControl(path.join(workspace, label + '.json'), 8 * 1024 ** 2), signature: readControl(path.join(workspace, label + '.sig'), 64) })
       const next = load('next'), current = load('current'), oldVersion = JSON.parse(current.bytes).version
-      if (!VERSION.test(oldVersion)) continue
+      if (!runtimeVersion(oldVersion)) continue
       signedManifest(current, key, oldVersion, channel(oldVersion))
       signedManifest(next, key, version, channel(version))
       // Refuse unknown top-level paths, links or hardlinks. The probe profile

@@ -5,9 +5,33 @@ on:
     branches:
       - nightly
   workflow_dispatch:
+    inputs:
+      operation:
+        description: "Official Nightly release or approved test-origin artifact"
+        type: choice
+        options: [release, sign-test-origin]
+        default: release
+      test_artifact_id:
+        description: "Immutable Windows QA artifact ID"
+        type: string
+      test_run_id:
+        description: "Approved successful QA workflow run ID"
+        type: string
+      test_run_attempt:
+        description: "Approved QA workflow attempt"
+        type: string
+      test_head_sha:
+        description: "Reviewed test commit SHA (40 lowercase hexadecimal characters)"
+        type: string
+      test_artifact_digest:
+        description: "Artifact SHA-256 digest (sha256: followed by 64 lowercase hex characters)"
+        type: string
+      test_branch:
+        description: "Reviewed test branch name"
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 # Strict mode gates release publication on a clean scan, while the default
 # report-only mode publishes each completed platform immediately.
@@ -25,7 +49,9 @@ jobs:
   # Resolve the immutable tag and create exactly one draft before either
   # platform starts. Either successful platform can then publish that draft.
   prepare:
-    if: github.ref == 'refs/heads/nightly'
+    if: github.ref == 'refs/heads/nightly' && (github.event_name != 'workflow_dispatch' || inputs.operation == 'release')
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -85,6 +111,8 @@ jobs:
 
   build-and-prerelease:
     needs: prepare
+    permissions:
+      contents: write
     runs-on: ${{ matrix.os }}
     # Repository environment restricts signing to the Nightly branch.
     environment: atlas-windows-signing
@@ -239,7 +267,7 @@ jobs:
   virus-scan:
     name: ClamAV scan of nightly artifacts
     needs: build-and-prerelease
-    if: always()
+    if: always() && (github.event_name != 'workflow_dispatch' || inputs.operation == 'release')
     runs-on: ubuntu-latest
     # In strict mode, publication runs only after this job succeeds.
     permissions:
@@ -287,7 +315,9 @@ jobs:
 
   publish-strict:
     name: Publish scanned nightly platform
-    if: vars.ATLAS_FAIL_ON_DETECTION == 'true' && needs.build-and-prerelease.result == 'success' && needs.virus-scan.result == 'success'
+    if: (github.event_name != 'workflow_dispatch' || inputs.operation == 'release') && vars.ATLAS_FAIL_ON_DETECTION == 'true' && needs.build-and-prerelease.result == 'success' && needs.virus-scan.result == 'success'
+    permissions:
+      contents: write
     needs: [prepare, build-and-prerelease, virus-scan]
     runs-on: ubuntu-latest
     strategy:
@@ -309,3 +339,135 @@ jobs:
           ATLAS_SIGN_WINDOWS_UPDATES: 'true'
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/publish-os-release.js "${{ matrix.platform }}" nightly "${{ needs.prepare.outputs.version }}"
+
+  # One-off developer artifacts are never releases. Approval input and digest
+  # are bound to the same successful QA run in BOTH jobs; no candidate code is
+  # checked out or executed, and no token in these jobs can publish releases.
+  verify-test-origin:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'sign-test-origin'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env:
+      TEST_ARTIFACT_ID: ${{ inputs.test_artifact_id }}
+      TEST_RUN_ID: ${{ inputs.test_run_id }}
+      TEST_RUN_ATTEMPT: ${{ inputs.test_run_attempt }}
+      TEST_HEAD_SHA: ${{ inputs.test_head_sha }}
+      TEST_ARTIFACT_DIGEST: ${{ inputs.test_artifact_digest }}
+      TEST_BRANCH: ${{ inputs.test_branch }}
+    steps:
+      - name: Require explicit maintainer dispatch from trusted Nightly
+        env:
+          ENABLED: ${{ vars.ATLAS_TEST_ORIGIN_SIGNING_ENABLED }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        shell: bash
+        run: |
+          test "$ENABLED" = 'true' || { echo 'Hosted test-origin signing is not enabled by maintainer.'; exit 1; }
+          test "$GITHUB_REF" = 'refs/heads/nightly' && test "$ACTOR" = 'CuddleBear92' && test "$TRIGGERING_ACTOR" = 'CuddleBear92' && test "$GITHUB_RUN_ATTEMPT" = '1' || { echo 'A new explicit maintainer dispatch on Nightly is required.'; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install only trusted checkout dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+      - name: Verify exact approved artifact and unpack data only
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/prepare-test-origin-artifact.js
+      - name: Scan every extracted runtime file before granting signing job
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clamav
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam
+          clamscan --recursive --infected --max-filesize=1024M --max-scansize=2048M --alert-exceeds-max=yes "$RUNNER_TEMP/atlas-test-origin/runtime"
+
+  sign-test-origin:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'sign-test-origin' && github.ref == 'refs/heads/nightly' && github.actor == 'CuddleBear92' && github.triggering_actor == 'CuddleBear92' && github.run_attempt == 1 && vars.ATLAS_TEST_ORIGIN_SIGNING_ENABLED == 'true'
+    needs: verify-test-origin
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    # Reuse the exact existing Nightly-only signing environment. Do not add
+    # feature branches or repository-level secrets to support test artifacts.
+    environment: atlas-windows-signing
+    env:
+      TEST_ARTIFACT_ID: ${{ inputs.test_artifact_id }}
+      TEST_RUN_ID: ${{ inputs.test_run_id }}
+      TEST_RUN_ATTEMPT: ${{ inputs.test_run_attempt }}
+      TEST_HEAD_SHA: ${{ inputs.test_head_sha }}
+      TEST_ARTIFACT_DIGEST: ${{ inputs.test_artifact_digest }}
+      TEST_BRANCH: ${{ inputs.test_branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install only trusted checkout dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+      - name: Independently re-verify and unpack the exact approved artifact
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/prepare-test-origin-artifact.js
+      - name: Prepare canonical runtime archive (no signing key)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'atlas-test-origin'
+          $version = Get-Content -LiteralPath (Join-Path $root 'version.txt') -Raw
+          if ($version -cnotmatch '^\d+\.\d+\.\d+-test\.\d+\.\d+$') { throw 'Invalid verified test version' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $root 'runtime'), (Join-Path $root "Atlas-$version-windows-x64.zip"))
+      - name: Sign exact approved test inventory (current origin only)
+        shell: pwsh
+        env:
+          ATLAS_WINDOWS_SIGNING_PRIVATE_KEY: ${{ secrets.ATLAS_WINDOWS_SIGNING_PRIVATE_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'atlas-test-origin'
+          $version = Get-Content -LiteralPath (Join-Path $root 'version.txt') -Raw
+          if ($version -cnotmatch '^\d+\.\d+\.\d+-test\.\d+\.\d+$') { throw 'Invalid verified test version' }
+          node scripts/sign-windows-update.js (Join-Path $root 'runtime') (Join-Path $root "Atlas-$version-windows-x64.zip") $version test --test-origin
+          if ($LASTEXITCODE -ne 0) { throw 'Test origin signing failed' }
+      - name: Verify signature and compose portable test delivery (no signing key)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'atlas-test-origin'
+          $version = Get-Content -LiteralPath (Join-Path $root 'version.txt') -Raw
+          $zip = Join-Path $root "Atlas-$version-windows-x64.zip"
+          node -e "const fs=require('fs'),path=require('path'),m=require('./electron/update/stagedWindowsUpdate');const z=process.argv[1],v=process.argv[2];m.verifySignedArchive({manifest:{bytes:fs.readFileSync(z+'.staged.json'),signature:fs.readFileSync(z+'.staged.sig')},publicKey:fs.readFileSync('build/atlas-windows-update-public.pem'),expectedVersion:v,expectedChannel:'test',archivePath:path.resolve(z)})" $zip $version
+          if ($LASTEXITCODE -ne 0) { throw 'Signed test archive/manifest verification failed' }
+          & scripts/verify-windows-update-zip.ps1 -ArchivePath $zip
+          $runtime = Join-Path $root 'runtime'
+          New-Item -ItemType Directory -Path (Join-Path $runtime 'data') | Out-Null
+          Copy-Item -LiteralPath "$zip.staged.json" -Destination (Join-Path $runtime "data/.atlas-runtime-$version.json")
+          Copy-Item -LiteralPath "$zip.staged.sig" -Destination (Join-Path $runtime "data/.atlas-runtime-$version.sig")
+          New-Item -ItemType File -Path (Join-Path $runtime 'portable.txt') | Out-Null
+          $delivery = Join-Path $root 'delivery'
+          New-Item -ItemType Directory -Path $delivery | Out-Null
+          $bundle = Join-Path $delivery "Atlas-$version-signed-test-origin.zip"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($runtime, $bundle)
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundle).Hash.ToLowerInvariant()
+          "$sha  $(Split-Path -Leaf $bundle)" | Set-Content -LiteralPath "$bundle.sha256" -Encoding ascii
+      - name: Upload signed test-only portable bundle, never a release
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-signed-test-origin-${{ inputs.test_artifact_id }}
+          path: ${{ runner.temp }}/atlas-test-origin/delivery/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
