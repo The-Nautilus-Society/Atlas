@@ -1,9 +1,8 @@
 'use strict'
 
-const { getAffinityProfile, rankingSql } = require('./catalogRecommendations')
+const { getAffinityProfile } = require('./catalogRecommendations')
 const { buildRatingAverageSql } = require('./ratingCategories')
 const { withWriteLock } = require('./writeLock')
-const sqlite3 = require('sqlite3')
 
 const DAY = 24 * 60 * 60 * 1000
 const CHECK_INTERVAL = 30_000
@@ -12,6 +11,7 @@ const CHECK_INTERVAL = 30_000
 const MIN_REFRESH_INTERVAL = 2 * 60_000
 const CHUNK = 500
 const META_KEY = 'recommendation_cache_v1'
+const RANKING_VERSION = 2
 const states = new WeakMap()
 
 // Derived, local-only scores, never title metadata. Retain the immediately
@@ -59,29 +59,6 @@ const writeChunk = (db, generation, rows) => withWriteLock('recommendations.scor
     SELECT ?, json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each(?)`,
   [generation, JSON.stringify(rows.map(row => [row.catalog_key, row.score]))]))
 
-// Score all eligible catalog identities once; filtering, acquisition, hidden
-// creators/title exclusions and metadata stay on the regular live query path.
-const computeScores = async (db, profile) => {
-  const rank = rankingSql(profile)
-  const sql = `${rank.withSql},
-    scored AS (SELECT ci.catalog_key, ${rank.scoreSql} AS score FROM catalog_index ci ${rank.joins})
-    SELECT scored.catalog_key, scored.score FROM scored WHERE scored.score <> 0`
-  // The score pass is a read-only WAL snapshot on a separate worker/connection,
-  // so a Browse page doesn't queue behind a long scoring SELECT. No duplicate
-  // database and no long write transaction. In-memory fixtures use the caller.
-  if (!db.filename || db.filename === ':memory:') return all(db, sql, rank.params)
-  let reader
-  try {
-    await new Promise((resolve, reject) => {
-      reader = new sqlite3.Database(db.filename, sqlite3.OPEN_READONLY, err => err ? reject(err) : resolve())
-    })
-    reader.configure('busyTimeout', 5000)
-    return await all(reader, sql, rank.params)
-  } finally {
-    if (reader) await new Promise(resolve => reader.close(() => resolve()))
-  }
-}
-
 const cleanup = async (db, generation, previous) => {
   // Also discards any interrupted staging generations from a prior launch.
   // Limit each deletion so the ordinary write queue can continue.
@@ -107,7 +84,7 @@ const check = async (db, state) => {
   const signature = await fingerprint(db)
   const prior = state.metadata
   const age = prior ? Date.now() - prior.builtAt : Infinity
-  if (prior && age < DAY && (prior.signature === signature || age < MIN_REFRESH_INTERVAL)) {
+  if (prior?.rankingVersion === RANKING_VERSION && age < DAY && (prior.signature === signature || age < MIN_REFRESH_INTERVAL)) {
     if (!state.cleaned) {
       await cleanup(db, prior.generation, prior.previous)
       state.cleaned = true
@@ -124,7 +101,7 @@ const refresh = async (db, state, build) => {
   if (!build) return
   const previous = state.metadata?.generation || null
   const generation = Math.max(Date.now(), (previous || 0) + 1)
-  const rows = await computeScores(db, build.profile)
+  const rows = Object.entries(build.profile.scores).map(([catalog_key, score]) => ({catalog_key, score}))
   for (let i = 0; i < rows.length; i += CHUNK) {
     await writeChunk(db, generation, rows.slice(i, i + CHUNK))
     await yieldTurn()
@@ -137,7 +114,7 @@ const refresh = async (db, state, build) => {
     await cleanup(db, previous || 0, state.metadata?.previous)
     return
   }
-  const metadata = {generation, previous, signature:build.signature, builtAt:Date.now()}
+  const metadata = {generation, previous, signature:build.signature, builtAt:Date.now(), rankingVersion:RANKING_VERSION}
   await withWriteLock('recommendations.publish', () => run(db, `INSERT INTO catalog_index_meta(key,value)
     VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, [META_KEY, JSON.stringify(metadata)]))
   state.metadata = metadata

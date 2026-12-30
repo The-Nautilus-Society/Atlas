@@ -12,6 +12,8 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'atlas-recommendations-benchmark-
 const query=(sql,params=[])=>new Promise((resolve,reject)=>
   dbIndex.db.all(sql,params,(error,rows)=>error?reject(error):resolve(rows||[])))
 const seq = count => `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<${count})`
+const dense=process.argv.includes('--dense')
+const catalogTitles=dense?30936:75071
 const samples=[]
 const measure=async(name,fn)=>{
   const started=performance.now(),result=await fn(),ms=Math.round(performance.now()-started)
@@ -25,9 +27,9 @@ const measure=async(name,fn)=>{
    if(dbIndex.db&&(await query("SELECT name FROM sqlite_master WHERE name='catalog_index'").catch(()=>[])).length)break
    await new Promise(resolve=>setTimeout(resolve,25))
   }
-  await query(`${seq(75071)} INSERT INTO atlas_data(atlas_id,title,creator,tags)
+  await query(`${seq(catalogTitles)} INSERT INTO atlas_data(atlas_id,title,creator,tags)
     SELECT x,printf('Fixture %06d',x),printf('Creator %04d',x%731),
-      'universal,tag-'||(x%113)||',tag-'||((x*7)%193)||',genre-'||(x%47) FROM n`)
+      ${dense?"'universal,' || (WITH RECURSIVE k(j) AS (SELECT 1 UNION ALL SELECT j+1 FROM k WHERE j<23) SELECT GROUP_CONCAT('tag-'||((x*73+j*17+(x%23)*j*j)%157)) FROM k)":"'universal,tag-'||(x%113)||',tag-'||((x*7)%193)||',genre-'||(x%47)"} FROM n`)
   await query(`${seq(5000)} INSERT INTO games(record_id,title,creator,is_favorite)
     SELECT x,printf('Fixture %06d',x),printf('Creator %04d',x%731),x%13=0 FROM n`)
   await query(`${seq(5000)} INSERT INTO atlas_mappings(record_id,atlas_id) SELECT x,x FROM n`)
@@ -63,7 +65,7 @@ const measure=async(name,fn)=>{
   const similar=await measure('Detail Similar titles',()=>getCatalogGames(dir,false,{relatedTo:{recordId:13},relatedMode:'similar'}))
   assert(same.games.length&&same.games.length<=12&&similar.games.length&&similar.games.length<=12)
   assert(same.games.every(a=>!similar.games.some(b=>b.catalogKey===a.catalogKey)))
-  const result={catalogTitles:75071,localTitles:5000,versions:9500,wishlist:250,indexBuildMs:indexed,cacheRows,cacheBytes,samples,peakRssMiB:Math.round(process.resourceUsage().maxRSS/1024)}
+  const result={catalogTitles,localTitles:5000,versions:9500,wishlist:250,indexBuildMs:indexed,cacheRows,cacheBytes,samples,peakRssMiB:Math.round(process.resourceUsage().maxRSS/1024)}
   console.log('BENCHMARK',JSON.stringify(result))
  }finally{
   if(dbIndex.db)await new Promise(resolve=>dbIndex.db.close(resolve))
