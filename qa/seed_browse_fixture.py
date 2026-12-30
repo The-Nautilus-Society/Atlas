@@ -57,6 +57,9 @@ with sqlite3.connect(db) as connection:
         (103,"1.0",str(root / "missing"),""),
     ])
     connection.execute("UPDATE games SET selected_version_id = (SELECT rowid FROM versions WHERE record_id = 102 AND version = '2.0') WHERE record_id = 102")
-    connection.executemany("INSERT INTO f95_zone_data (f95_id,atlas_id) VALUES (?,?)", [(900001,4),(900002,6)])
+    # An unrelated perfect-rated title with many likes must still lose to a
+    # coherent favorite match. Neither forum rating has verified vote counts.
+    connection.executemany("INSERT INTO f95_zone_data (f95_id,atlas_id,rating,likes) VALUES (?,?,?,?)",
+                           [(900001,4,"5","100000"),(900002,6,"0.5","2")])
     connection.executemany("INSERT INTO lewdcorner_data (lc_id,atlas_id,tier) VALUES (?,?,?)", [(900003,4,"Free"),(900004,5,"VIP")])
     connection.execute("INSERT INTO catalog_index_meta (key,value) VALUES ('stale','1') ON CONFLICT(key) DO UPDATE SET value='1'")

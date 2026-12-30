@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Ignore online rating averages in Recommended Browse and Discovery because the catalog lacks reliable vote counts; keep personal favorites and ratings dominant and use likes only as a small, diminishing popularity bonus starting at three likes. Refresh old ranking scores automatically without changing online rating display, sorting or filters (#586).
+
 - Prioritize coherent matches to favorite titles (even unrated favorites) in Recommended Browse and Discovery; keep weaker library/wishlist signals and give source review quality more meaningful weight. Refresh prior score generations automatically without changing Similar Titles (#586, #603).
 
 - Enable verified return from authenticated developer-only Windows test origins to a compatible official Nightly or Stable; keep test packages off the public update feed (#600).

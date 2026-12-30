@@ -308,6 +308,10 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
         return result.recommendationGeneration>0 && result.games[0]?.catalogKey==='atlas:6'
       },'Recommended gallery did not publish its cached order')
       await eventually(async()=>(await main.locator('.banner-root').first().innerText()).includes('QA Discovery Other'),'Recommended gallery first banner was not personalized')
+      // Online rating remains visible to its explicit sort and filters, but
+      // has no effect on Recommended (the favorite match wins instead).
+      const explicitRating=await api(main,'getCatalogGames',{filters:{installState:'discovery',communityRatingMin:4.5,browseSort:'ratingDesc'},includeTotal:true,limit:50})
+      assert.deepEqual(explicitRating.games.map(game=>game.catalogKey),['atlas:4'])
       await shot(main,'17a-recommended-gallery')
       const order=main.getByRole('combobox',{name:'Discovery queue order'})
       assert.equal(await order.inputValue(),'browse')
