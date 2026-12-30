@@ -38,6 +38,20 @@ const TAG = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
 
 const ATTR = /([a-zA-Z-]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/g;
 
+// XenForo nests divs inside both posts and spoilers. Stop at the matching
+// close so a following section or reply cannot be included.
+function findDivEnd(html, start) {
+  let depth = 1;
+  TAG.lastIndex = start;
+  let tag;
+  while ((tag = TAG.exec(html)) !== null) {
+    if (tag[2].toLowerCase() !== "div") continue;
+    depth += tag[1] === "/" ? -1 : 1;
+    if (depth === 0) return tag.index;
+  }
+  return html.length;
+}
+
 function parseAttributes(raw) {
   const out = {};
   let match;
@@ -593,24 +607,126 @@ function versionFromTitle(title) {
  *            title:string, version:string}}
  */
 // Use the matching closing div so media from replies is not mistaken for title artwork.
+// Changelog extraction adapted from adzzse (92c8b02, 91d9be0, 555fd99, 749c0d4, 4b5a4ac).
+const CHANGELOG_TITLE = /^(?:changes?[\s-]*logs?|version history)(?:[ \t]+((?:v(?:ersion)?\s*)?\d+(?:\.\d+)*[a-z]?))?\s*:?\s*$/i;
+const OVERVIEW_TITLE = /^overview\s*:?\s*$/i;
+const POST_SECTION = /^(?:dev(?:eloper)?(?:['’]s)? notes?|thread updated|release date|developer|publisher|censored|version|os|language|genre|tags|install(?:ation)?(?: instructions)?|downloads?(?: links?)?|screens(?:hots)?|previews?|extras?|patches|translations?)\s*:?\s*$/i;
+const SPOILER_TITLE = /<span\b[^>]*\bbbCodeSpoiler-button-title\b[^>]*>([\s\S]*?)<\/span>/i;
+
+// Share spoiler, list, and line-break handling between plain changelogs and
+// structured overviews before converting inline text.
+function postSectionMarkup(html) {
+  return html
+    .replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<button\b[^>]*>([\s\S]*?)<\/button>/gi, (_, button) => {
+      const title = button.match(SPOILER_TITLE)?.[1];
+      return title ? "<br>" + title + "<br>" : "";
+    })
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/<br\s*\/?>|<\/(?:div|p|ul|ol|h[1-6])\s*>/gi, "\n")
+    .replace(/<li\b[^>]*>/gi, "\n• ");
+}
+
+// Changelogs and older overview consumers still expect plain text.
+function postSectionText(html) {
+  return postSectionMarkup(html)
+    .split("\n")
+    .map((line) => stripTags(line))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+// Formatting tags can appear anywhere in a sentence. Match section labels
+// against a rendered line, or against its prefix when it includes a colon.
+function postHeadings(body) {
+  const headings = [];
+  const lineBreaks = /<\/?(?:br|div|p|center|blockquote|h[1-6]|ul|ol|li|hr)\b[^>]*>|$/gi;
+  let start = 0;
+  for (const boundary of body.matchAll(lineBreaks)) {
+    const line = body.slice(start, boundary.index);
+    const prefix = line.match(/^((?:<[^>]*>|[^<:])+):/);
+    const label = stripTags(prefix ? prefix[1] : line);
+    const type = postSectionType(label);
+    if (type) {
+      headings.push({
+        index: start,
+        start: prefix ? start + prefix[0].length : boundary.index,
+        type,
+        version: label.match(CHANGELOG_TITLE)?.[1],
+      });
+    }
+    start = boundary.index + boundary[0].length;
+  }
+  return headings;
+}
+
+// Both a visible heading and a spoiler's title can name a section.
+function postSectionType(label) {
+  if (CHANGELOG_TITLE.test(label)) return "changelog";
+  if (OVERVIEW_TITLE.test(label)) return "overview";
+  return POST_SECTION.test(label) ? "divider" : null;
+}
+
+// A bare spoiler directly under a heading belongs to that section. Its
+// closing div bounds the text even if the next heading is unfamiliar.
+function extractPostSections(body) {
+  const markers = postHeadings(body);
+  const spoilers = /<button\b[^>]*\bbbCodeSpoiler-button\b[^>]*>([\s\S]*?)<\/button>\s*<div\b[^>]*\bbbCodeSpoiler-content\b[^>]*>/gi;
+  for (const opening of body.matchAll(spoilers)) {
+    const label = stripTags(opening[1].match(SPOILER_TITLE)?.[1]);
+    const start = opening.index + opening[0].length;
+    markers.push({
+      index: opening.index, start, end: findDivEnd(body, start),
+      type: postSectionType(label), version: label.match(CHANGELOG_TITLE)?.[1], anonymous: !label,
+    });
+  }
+
+  const changelog = [];
+  // A named history can wrap version spoilers. Render their labels as part
+  // of the outer history and ignore their headings as section boundaries.
+  const append = ({ type, start, version }, end) => {
+    const text = postSectionText(body.slice(start, end));
+    if (text && type === "changelog") changelog.push(version && text.split("\n", 1)[0] !== version ? version + "\n" + text : text);
+  };
+  let inline = null;
+  let skipUntil = 0;
+  for (const marker of markers.sort((a, b) => a.index - b.index)) {
+    if (marker.index < skipUntil) continue;
+    if (marker.end !== undefined) {
+      skipUntil = marker.end;
+      if (!marker.type && !marker.anonymous) {
+        if (inline) append(inline, marker.index);
+        inline = null;
+        continue;
+      }
+      const attached = marker.anonymous && inline && !stripTags(body.slice(inline.start, marker.index));
+      if (attached) {
+        append({ ...inline, start: marker.start }, marker.end);
+      } else {
+        if (inline) append(inline, marker.index);
+        if (marker.type && marker.type !== "divider") append(marker, marker.end);
+      }
+      // Explicitly named versions can interrupt an ongoing inline changelog.
+      inline = inline?.type === "changelog" && marker.type === "changelog"
+        ? { type: "changelog", start: marker.end }
+        : null;
+    } else {
+      if (inline) append(inline, marker.index);
+      inline = marker.type === "divider" ? null : marker;
+    }
+  }
+  if (inline) append(inline, body.length);
+
+  return changelog.join("\n\n").slice(0, 200_000);
+}
+
 function firstPostBody(source, cfg) {
   const openMatch = source.match(cfg.bodyPattern);
   if (!openMatch) return null;
 
   const bodyStart = openMatch.index + openMatch[0].length;
-  let depth = 1;
-  let bodyEnd = source.length;
-  TAG.lastIndex = bodyStart;
-  let scan;
-  while ((scan = TAG.exec(source)) !== null) {
-    if (scan[2].toLowerCase() !== "div") continue;
-    depth += scan[1] === "/" ? -1 : 1;
-    if (depth === 0) {
-      bodyEnd = scan.index;
-      break;
-    }
-  }
-  return source.slice(bodyStart, bodyEnd);
+  return source.slice(bodyStart, findDivEnd(source, bodyStart));
 }
 
 function parseThreadDownloads(html, site = "f95") {
@@ -625,6 +741,7 @@ function parseThreadDownloads(html, site = "f95") {
     found: false,
     title: "",
     version: "",
+    changelog: "",
   };
 
   const source = String(html || "");
@@ -652,6 +769,7 @@ function parseThreadDownloads(html, site = "f95") {
   const body = firstPostBody(source, cfg);
   if (body === null) return out;
   out.found = true;
+  if (site === "f95") out.changelog = extractPostSections(body);
 
   const buckets = {
     downloads: out.downloads,

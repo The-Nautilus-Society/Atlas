@@ -21,6 +21,7 @@ test('launch options dialog loads the title, saves edited settings and consumes 
   await waitFor(() => expect(screen.getByText('Launch options saved.')).toBeTruthy())
   expect(load).toHaveBeenCalledWith(42)
   expect(save).toHaveBeenCalledWith(42, { ...profile, runner: 'wine', wine: '/usr/bin/wine' })
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(false))
   const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
   window.dispatchEvent(event)
   expect(event.defaultPrevented).toBe(true)
