@@ -100,7 +100,15 @@ test('strict workflow waits for scan, report-only can publish per platform', () 
   const { load } = require('js-yaml')
   const workflow = load(fs.readFileSync(path.join(__dirname, '..', '.github/workflows/nightly.yml'), 'utf8'))
   const jobs = workflow.jobs
-  assert.equal(jobs.prepare.if, "github.ref == 'refs/heads/nightly'")
+  assert.equal(jobs.prepare.if, "github.ref == 'refs/heads/nightly' && (github.event_name != 'workflow_dispatch' || inputs.operation == 'release')")
+  assert.match(jobs['virus-scan'].if, /inputs\.operation == 'release'/)
+  assert.match(jobs['publish-strict'].if, /inputs\.operation == 'release'/)
+  for (const id of ['verify-test-origin', 'sign-test-origin']) {
+    assert.deepEqual(jobs[id].permissions, { contents: 'read', actions: 'read' })
+    assert.match(jobs[id].if, /inputs\.operation == 'sign-test-origin'/)
+  }
+  assert.equal(jobs['sign-test-origin'].environment, 'atlas-windows-signing')
+  assert.match(jobs['sign-test-origin'].if, /ATLAS_TEST_ORIGIN_SIGNING_ENABLED/)
   const build = jobs['build-and-prerelease']
   assert.equal(build.environment, 'atlas-windows-signing')
   const signer = build.steps.find(step => step.name === 'Sign and verify Windows staged package')

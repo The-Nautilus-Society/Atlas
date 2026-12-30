@@ -17,14 +17,19 @@ const openFreshDatabase = async () => {
 }
 
 const insertGame = async (recordId = 1, title = 'Test Game') => {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     dbIndex.db.run(
       `INSERT OR REPLACE INTO games (record_id, title, creator, engine) VALUES (?, ?, ?, ?)`,
       [recordId, title, 'TestCreator', 'TestEngine'],
-      (err) => resolve(err ? null : recordId),
+      (err) => err ? reject(err) : resolve(recordId),
     )
   })
 }
+
+// Await actual SQLite callbacks; scheduling a serialize block is not completion.
+const runDb = (sql, params = []) => new Promise((resolve, reject) => {
+  dbIndex.db.run(sql, params, err => err ? reject(err) : resolve())
+})
 
 const getDbAll = (sql, params = []) => new Promise((resolve, reject) => {
   dbIndex.db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || []))
@@ -40,27 +45,17 @@ describe('deleteGameCompletely purges all tables', () => {
     await insertGame(1)
 
     // Seed rows in the five missed tables.
-    await new Promise((resolve) => {
-      dbIndex.db.serialize(() => {
-        dbIndex.db.run(`INSERT INTO downloads (record_id, title, state) VALUES (?, ?, ?)`, [1, 'dl', 'done'], () => {})
-        dbIndex.db.run(`INSERT INTO collection_games (collection_id, record_id) VALUES (?, ?)`, [1, 1], () => {})
-        dbIndex.db.run(`INSERT INTO preview_sort (record_id, identifier, position) VALUES (?, ?, ?)`, [1, 'x', 0], () => {})
-        dbIndex.db.run(`INSERT INTO gog_mappings (record_id, gog_id) VALUES (?, ?)`, [1, 12345], () => {})
-        dbIndex.db.run(`INSERT INTO media_source_cache (record_id, original_url) VALUES (?, ?)`, [1, 'https://example.com/meta'], () => {})
-        resolve()
-      })
-    })
+    await runDb(`INSERT INTO downloads (record_id, title, state) VALUES (?, ?, ?)`, [1, 'dl', 'done'])
+    await runDb(`INSERT INTO collection_games (collection_id, record_id) VALUES (?, ?)`, [1, 1])
+    await runDb(`INSERT INTO preview_sort (record_id, identifier, position) VALUES (?, ?, ?)`, [1, 'x', 0])
+    await runDb(`INSERT INTO gog_mappings (record_id, gog_id) VALUES (?, ?)`, [1, 12345])
+    await runDb(`INSERT INTO media_source_cache (record_id, original_url) VALUES (?, ?)`, [1, 'https://example.com/meta'])
 
     // Also seed versions and banners to confirm existing cleanup still works.
-    await new Promise((resolve) => {
-      dbIndex.db.serialize(() => {
-        dbIndex.db.run(`INSERT INTO versions (record_id, version, game_path) VALUES (?, ?, ?)`, [1, '1.0', 'C:\\game'], () => {})
-        dbIndex.db.run(`INSERT INTO banners (record_id, path, type) VALUES (?, ?, ?)`, [1, 'data/images/1/banner.webp', 0], () => {})
-        resolve()
-      })
-    })
+    await runDb(`INSERT INTO versions (record_id, version, game_path) VALUES (?, ?, ?)`, [1, '1.0', 'C:\\game'])
+    await runDb(`INSERT INTO banners (record_id, path, type) VALUES (?, ?, ?)`, [1, 'data/images/1/banner.webp', 0])
 
-    await deleteGameCompletely(1, dataDir, false)
+    expect((await deleteGameCompletely(1, dataDir, false)).success).toBe(true)
 
     // The five missed tables must be clean.
     expect(await getDbAll('SELECT * FROM downloads WHERE record_id = 1')).toHaveLength(0)
@@ -80,15 +75,10 @@ describe('deleteGameCompletely purges all tables', () => {
   it('audit detects and repairs orphaned rows in preview_sort, media_source_cache, downloads, collection_games', async () => {
     const dataDir = await openFreshDatabase()
     // Seed orphan rows (record_id = 999, no games row).
-    await new Promise((resolve) => {
-      dbIndex.db.serialize(() => {
-        dbIndex.db.run(`INSERT INTO preview_sort (record_id, identifier, position) VALUES (999, 'x', 0)`, () => {})
-        dbIndex.db.run(`INSERT INTO media_source_cache (record_id, original_url) VALUES (999, 'https://example.com')`, () => {})
-        dbIndex.db.run(`INSERT INTO downloads (record_id, title, state) VALUES (999, 'dl', 'done')`, () => {})
-        dbIndex.db.run(`INSERT INTO collection_games (collection_id, record_id) VALUES (1, 999)`, () => {})
-        resolve()
-      })
-    })
+    await runDb(`INSERT INTO preview_sort (record_id, identifier, position) VALUES (999, 'x', 0)`)
+    await runDb(`INSERT INTO media_source_cache (record_id, original_url) VALUES (999, 'https://example.com')`)
+    await runDb(`INSERT INTO downloads (record_id, title, state) VALUES (999, 'dl', 'done')`)
+    await runDb(`INSERT INTO collection_games (collection_id, record_id) VALUES (1, 999)`)
 
     const result = await runClientAudit()
     const dbSection = result.sections.find((s) => s.id === 'database')
@@ -124,15 +114,10 @@ describe('deleteGameCompletely purges all tables', () => {
     await insertGame(2, 'Game B')
 
     // Seed two catalog_index rows.
-    await new Promise((resolve) => {
-      dbIndex.db.serialize(() => {
-        dbIndex.db.run(`INSERT INTO catalog_index (catalog_key, record_id, source, local_record_id, is_installed, title) VALUES ('atlas:1', 'catalog:1', 'atlas', 1, 1, 'Game A')`, () => {})
-        dbIndex.db.run(`INSERT INTO catalog_index (catalog_key, record_id, source, local_record_id, is_installed, title) VALUES ('atlas:2', 'catalog:2', 'atlas', 2, 1, 'Game B')`, () => {})
-        resolve()
-      })
-    })
+    await runDb(`INSERT INTO catalog_index (catalog_key, record_id, source, local_record_id, is_installed, title) VALUES ('atlas:1', 'catalog:1', 'atlas', 1, 1, 'Game A')`)
+    await runDb(`INSERT INTO catalog_index (catalog_key, record_id, source, local_record_id, is_installed, title) VALUES ('atlas:2', 'catalog:2', 'atlas', 2, 1, 'Game B')`)
 
-    await deleteGameCompletely(1, dataDir, false)
+    expect((await deleteGameCompletely(1, dataDir, false)).success).toBe(true)
 
     // The deleted game's catalog_index row must be cleared.
     const row1 = await getDbGet("SELECT local_record_id, is_installed FROM catalog_index WHERE catalog_key = 'atlas:1'")
@@ -149,9 +134,7 @@ describe('deleteGameCompletely purges all tables', () => {
     const dataDir = await openFreshDatabase()
 
     // Seed an orphan: record_id 999 has no games row.
-    await new Promise((resolve) => {
-      dbIndex.db.run(`INSERT INTO gog_mappings (record_id, gog_id) VALUES (999, 12345)`, () => { resolve() })
-    })
+    await runDb(`INSERT INTO gog_mappings (record_id, gog_id) VALUES (999, 12345)`)
 
     const result = await runClientAudit()
     const dbSection = result.sections.find((s) => s.id === 'database')

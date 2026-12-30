@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Enable verified return from authenticated developer-only Windows test origins to a compatible official Nightly or Stable; keep test packages off the public update feed (#600).
+
 - Add a persistent, privacy-conscious notification history and unread Windows taskbar indicator (#593). Inspired by [adzzse/Atlas](https://github.com/adzzse/Atlas).
 - Add configurable global Browse exclusions without changing the synced catalog (#594), inspired by adzzse.
 - Allow opting collections out of the main Library gallery while keeping their titles available in the collection itself (#590, Stage 1), inspired by adzzse.
