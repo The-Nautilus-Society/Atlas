@@ -199,3 +199,29 @@ test('refresh reflects changed wishlist and a cold index never exposes an unrest
   // rebuild, while source eligibility is still evaluated by the live union.
   expect(keys(await browse({recommendedOrder:true}))).toEqual(keys(prior))
 })
+
+test('favorite examples beat the averaged library and coherent matches beat mixed tags; public quality matters',async()=>{
+  await atlas(2001,'QA Favorite A','Example A','navigation,exploration')
+  await atlas(2002,'QA Favorite B','Example B','cooking,crafting')
+  await local(201,2001,'Example A',null,true)
+  await local(202,2002,'Example B',null,true)
+  // A much larger collection of merely acquired games must not swamp
+  // explicit favorites. Unrated favorites need no numerical rating.
+  for(let i=2100;i<2140;i++){
+    await atlas(i,'QA Owned '+i,'Common Studio','broad,arcade')
+    await local(i,i,'Common Studio')
+  }
+  await atlas(2003,'QA Rank Good','Unfamiliar','navigation,exploration')
+  await atlas(2004,'QA Rank Poor','Unfamiliar','navigation,exploration')
+  await atlas(2005,'QA Rank Mixed','Unfamiliar','navigation,cooking')
+  await atlas(2006,'QA Rank Favorite B','Unfamiliar','cooking,crafting')
+  await atlas(2007,'QA Rank Ordinary','Common Studio','broad,arcade')
+  await run("INSERT INTO f95_zone_data(f95_id,atlas_id,rating,likes) VALUES(2003,2003,'4.8','150'),(2004,2004,'1.5','150'),(2007,2007,'5','1000')")
+  await rebuildCatalogIndex()
+  const affinity=await getAffinityProfile(dbIndex.db,true)
+  const {keys:ranked}=await queryCatalogIndex({search:{text:'QA Rank'},filters:{installState:'discovery',browseSort:'titleAsc'},ranking:affinity})
+  expect(ranked[0]).toBe('atlas:2003')
+  expect(ranked.indexOf('atlas:2006')).toBeLessThan(ranked.indexOf('atlas:2005'))
+  expect(ranked.indexOf('atlas:2006')).toBeLessThan(ranked.indexOf('atlas:2007'))
+  expect(ranked.indexOf('atlas:2003')).toBeLessThan(ranked.indexOf('atlas:2004'))
+})

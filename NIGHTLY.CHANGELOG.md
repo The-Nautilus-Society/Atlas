@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Prioritize coherent matches to favorite titles (even unrated favorites) in Recommended Browse and Discovery; keep weaker library/wishlist signals and give source review quality more meaningful weight. Refresh prior score generations automatically without changing Similar Titles (#586, #603).
+
 - Enable verified return from authenticated developer-only Windows test origins to a compatible official Nightly or Stable; keep test packages off the public update feed (#600).
 
 - Add a persistent, privacy-conscious notification history and unread Windows taskbar indicator (#593). Inspired by [adzzse/Atlas](https://github.com/adzzse/Atlas).

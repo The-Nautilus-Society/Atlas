@@ -44,6 +44,19 @@
     "Keys starting with an underscore are ignored by the loader."
   ],
 
+  "0.9.22": {
+    "title": "Atlas — Discovery and Related Titles",
+    "date": "2026-12-30",
+    "highlights": [
+      "Discovery Queue and Recommended Browse prioritize your favorite titles and personal ratings.",
+      "Related Titles shows the same creator or similar titles with an editable layout.",
+      "Browse install, update, wishlist and exclusion filters; per-view banners and faster navigation.",
+      "Notification history, cached changelogs, collection visibility, exact-version Play and Client Check improvements."
+    ],
+    "notes": "Thanks to adzzse for fork-inspired quality-of-life ideas. Recommendation preferences remain local to your library.",
+    "critical": false
+  },
+
   "0.9.20": {
     "title": "Atlas — Signed Windows Updates",
     "date": "2026-12-29",
