@@ -9,14 +9,12 @@ const { Transform } = require('node:stream')
 const { pipeline } = require('node:stream/promises')
 const semver = require('semver')
 const unzipper = require('unzipper')
-const { signedManifest, verifySignedArchive, prepareStagedUpdate, runtimeFs: fs } = require('./stagedWindowsUpdate')
+const { OFFICIAL_VERSION, runtimeVersion, runtimeChannel: releaseChannel, signedManifest, verifySignedArchive, prepareStagedUpdate, runtimeFs: fs } = require('./stagedWindowsUpdate')
 const fsp = fs.promises
 
 const MAX_ARCHIVE = 4 * 1024 ** 3
 const MAX_EXPANDED = 8 * 1024 ** 3
 const MAX_MANIFEST = 8 * 1024 ** 2
-const VERSION = /^\d+\.\d+\.\d+(?:-nightly\.\d+)?$/
-const releaseChannel = version => version.includes('-nightly.') ? 'nightly' : 'stable'
 const abort = signal => signal?.throwIfAborted()
 
 // Only immutable versioned assets from the configured official repository;
@@ -57,6 +55,7 @@ async function smallAsset(fetch, url, max, signal) {
 }
 
 async function fetchManifest(fetch, repo, version, key, signal) {
+  if (!OFFICIAL_VERSION.test(version)) throw Error('Test artifacts are not official release assets')
   const base = `${repo}/releases/download/v${version}/Atlas-${version}-windows-x64.zip`
   const bytes = await smallAsset(fetch, base + '.staged.json', MAX_MANIFEST, signal)
   const signature = await smallAsset(fetch, base + '.staged.sig', 64, signal)
@@ -73,7 +72,7 @@ async function fetchManifest(fetch, repo, version, key, signal) {
 // unsigned checksum or a public key received from the release itself.
 function manifestCacheFile(cacheDir, version, suffix) {
   const resolved = fs.realpathSync.native(cacheDir)
-  if (fs.lstatSync(cacheDir).isSymbolicLink() || !fs.lstatSync(resolved).isDirectory() || !VERSION.test(version)) throw Error('Invalid update manifest cache')
+  if (fs.lstatSync(cacheDir).isSymbolicLink() || !fs.lstatSync(resolved).isDirectory() || !runtimeVersion(version)) throw Error('Invalid update manifest cache')
   return path.join(resolved, `.atlas-runtime-${version}.${suffix}`)
 }
 
@@ -103,7 +102,10 @@ function persistManifest(cacheDir, version, manifest) {
 
 async function rememberInstalledManifest({ cacheDir, currentVersion, publicKey, repoUrl, fetch = globalThis.fetch, signal }) {
   if (cachedManifest(cacheDir, currentVersion, publicKey)) return
-  if (!VERSION.test(currentVersion) || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoUrl)) throw Error('Invalid installed release metadata')
+  if (runtimeVersion(currentVersion) && releaseChannel(currentVersion) === 'test') {
+    throw Object.assign(Error('Missing authenticated test-build inventory; install the verified test bundle or use the manual ZIP bridge.'), { code: 'UPDATE_WINDOWS_BRIDGE_REQUIRED' })
+  }
+  if (!OFFICIAL_VERSION.test(currentVersion) || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoUrl)) throw Error('Invalid installed release metadata')
   const current = await fetchManifest(fetch, repoUrl, currentVersion, publicKey, signal)
   persistManifest(cacheDir, currentVersion, current.manifest)
 }
@@ -162,7 +164,8 @@ async function extractVerifiedZip(archivePath, destination, entries, signal) {
 // the staged payload for the future cold activation helper.
 async function stageWindowsRelease({ installExe, currentVersion, nextVersion, nextChannel, baseline,
   publicKey, repoUrl, fetch = globalThis.fetch, scratchDir = os.tmpdir(), signal, onProgress, requireActivationProtocol = false, cacheDir }) {
-  if (!VERSION.test(currentVersion) || !VERSION.test(nextVersion) || !semver.valid(baseline) ||
+  if (!runtimeVersion(currentVersion) || !OFFICIAL_VERSION.test(nextVersion) || !OFFICIAL_VERSION.test(baseline) || !semver.valid(baseline) ||
+      (baseline !== '0.0.0' && releaseChannel(baseline) !== nextChannel) ||
       releaseChannel(nextVersion) !== nextChannel || !semver.gte(nextVersion, baseline) || currentVersion === nextVersion ||
       (releaseChannel(currentVersion) === nextChannel && !semver.gt(nextVersion, baseline)) ||
       (releaseChannel(currentVersion) === nextChannel && !semver.gt(nextVersion, currentVersion))) throw Error('Selected update must be newer than its channel baseline')
@@ -172,10 +175,16 @@ async function stageWindowsRelease({ installExe, currentVersion, nextVersion, ne
   try {
     onProgress?.({ phase: 'metadata' })
     const cached = cachedManifest(cacheDir, currentVersion, publicKey)
+    if (releaseChannel(currentVersion) === 'test' && !cached) {
+      throw Object.assign(Error('Missing authenticated test-build inventory; install the verified test bundle or use the manual ZIP bridge.'), { code: 'UPDATE_WINDOWS_BRIDGE_REQUIRED' })
+    }
     const current = cached ? { manifest: cached } : await fetchManifest(fetch, repoUrl, currentVersion, publicKey, signal)
     const next = await fetchManifest(fetch, repoUrl, nextVersion, publicKey, signal)
-    if (requireActivationProtocol && JSON.parse(next.manifest.bytes).activationProtocol !== 1) {
+    if ((requireActivationProtocol || releaseChannel(currentVersion) === 'test') && JSON.parse(next.manifest.bytes).activationProtocol !== 1) {
       throw Object.assign(Error('This release requires a one-time manual update bridge'), { code: 'UPDATE_WINDOWS_BRIDGE_REQUIRED' })
+    }
+    if (releaseChannel(currentVersion) === 'test' && JSON.parse(next.manifest.bytes).testOriginProtocol !== 1) {
+      throw Object.assign(Error('Selected official release predates verified test-build migration'), { code: 'UPDATE_WINDOWS_BRIDGE_REQUIRED' })
     }
     const archivePath = path.join(work, next.archive.name)
     const body = await request(fetch, next.base, signal)

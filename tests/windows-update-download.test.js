@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url)
 const { stageWindowsRelease } = require('../electron/update/windowsUpdateDownload')
 
 // Signed disposable packages, no production private keys or user installations.
-async function fixture(run) {
+async function fixture(run, { testOrigin = false, stable = false } = {}) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-download-test-')))
   try {
     const install = path.join(root, 'Atlas A'), other = path.join(root, 'Atlas B'), next = path.join(root, 'next')
@@ -20,7 +20,7 @@ async function fixture(run) {
     } }
     write(install, { ...oldFiles, 'data/data.db': 'private db', 'portable.txt': 'marker' }); write(other, oldFiles); write(next, newFiles)
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519')
-    const oldVersion = '0.9.19-nightly.585', version = '0.9.99-nightly.999'
+    const oldVersion = testOrigin ? '0.9.19-test.100.1' : '0.9.19-nightly.585', version = stable ? '0.9.99' : '0.9.99-nightly.999'
     const archiveName = `Atlas-${version}-windows-x64.zip`
     const zip = path.join(root, archiveName)
     const exe = path.join(root, process.platform === 'win32' ? '7za.exe' : '7za')
@@ -29,13 +29,13 @@ async function fixture(run) {
     expect(zipResult.status, zipResult.stderr).toBe(0)
     const contents = fs.readFileSync(zip)
     const sha = value => crypto.createHash('sha256').update(value).digest('hex')
-    const sign = (v, files, archive) => {
-      const bytes = Buffer.from(JSON.stringify({ schema: 2, product: 'Atlas', platform: 'win32', arch: 'x64', version: v, channel: 'nightly', archive,
+    const sign = (v, files, archive, extra = {}) => {
+      const bytes = Buffer.from(JSON.stringify({ schema: 2, product: 'Atlas', platform: 'win32', arch: 'x64', version: v, channel: v.includes('-test.') ? 'test' : v.includes('-nightly.') ? 'nightly' : 'stable', archive, ...extra,
         files: Object.entries(files).map(([name, data]) => ({ path: name, size: Buffer.byteLength(data), sha256: sha(data) })) }))
       return { bytes, signature: crypto.sign(null, bytes, privateKey) }
     }
     const current = sign(oldVersion, oldFiles, { name: `Atlas-${oldVersion}-windows-x64.zip`, size: 1, sha256: sha('x') })
-    const update = sign(version, newFiles, { name: archiveName, size: contents.length, sha256: sha(contents) })
+    const update = sign(version, newFiles, { name: archiveName, size: contents.length, sha256: sha(contents) }, { activationProtocol: 1, testOriginProtocol: 1 })
     const assets = new Map([[`Atlas-${oldVersion}-windows-x64.zip.staged.json`, current.bytes], [`Atlas-${oldVersion}-windows-x64.zip.staged.sig`, current.signature], [archiveName + '.staged.json', update.bytes], [archiveName + '.staged.sig', update.signature], [archiveName, contents]])
     const fetched = []
     const fetch = async url => {
@@ -43,8 +43,13 @@ async function fixture(run) {
       const data = assets.get(u.pathname.split('/').pop())
       return data ? new Response(data) : new Response('missing', { status: 404 })
     }
-    await run({ install, other, root, version, archiveName, assets, contents, fetched, update, sign, newFiles,
-      options: { installExe: path.join(install, 'Atlas.exe'), currentVersion: oldVersion, nextVersion: version, nextChannel: 'nightly', baseline: oldVersion, publicKey,
+    if (testOrigin) {
+      fs.writeFileSync(path.join(install, 'data', `.atlas-runtime-${oldVersion}.json`), current.bytes)
+      fs.writeFileSync(path.join(install, 'data', `.atlas-runtime-${oldVersion}.sig`), current.signature)
+    }
+    await run({ install, other, root, version, current, oldVersion, archiveName, assets, contents, fetched, update, sign, newFiles,
+      options: { installExe: path.join(install, 'Atlas.exe'), currentVersion: oldVersion, nextVersion: version, nextChannel: stable ? 'stable' : 'nightly', baseline: testOrigin ? version : oldVersion, publicKey,
+        ...(testOrigin ? { cacheDir: path.join(install, 'data') } : {}),
         repoUrl: 'https://github.com/fixture/Atlas', fetch, scratchDir: root } })
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 }
@@ -81,3 +86,26 @@ test('uses the verified installed manifest when the original release disappeared
   expect(result.version).toBe(f.version)
   expect(f.fetched.some(url => url.includes(f.options.currentVersion))).toBe(false)
 }))
+
+test.each([true, false])('verified test origin exits directly to official target, stable=%s', async stable => fixture(async f => {
+  const result = await stageWindowsRelease(f.options)
+  expect(result.version).toBe(f.version)
+  expect(f.fetched.some(url => url.includes(f.oldVersion))).toBe(false)
+  expect(fs.readFileSync(path.join(f.install, 'Atlas.exe'), 'utf8')).toBe('old')
+}, { testOrigin: true, stable }))
+
+test('test origin requires local signed inventory, compatible official target, and never accepts test as target', async () => fixture(async f => {
+  const currentFile = path.join(f.install, 'data', `.atlas-runtime-${f.oldVersion}.sig`)
+  fs.writeFileSync(currentFile, Buffer.alloc(64))
+  await expect(stageWindowsRelease(f.options)).rejects.toThrow(/authenticated test-build inventory/)
+  expect(f.fetched).toEqual([])
+  fs.writeFileSync(currentFile, f.current.signature)
+  const legacy = f.sign(f.version, f.newFiles, { name: f.archiveName, size: f.contents.length,
+    sha256: crypto.createHash('sha256').update(f.contents).digest('hex') }, { activationProtocol: 1 })
+  f.assets.set(f.archiveName + '.staged.json', legacy.bytes)
+  f.assets.set(f.archiveName + '.staged.sig', legacy.signature)
+  await expect(stageWindowsRelease(f.options)).rejects.toThrow(/predates verified test-build migration/)
+  expect(f.fetched.some(url => url.endsWith('/' + f.archiveName))).toBe(false)
+  await expect(stageWindowsRelease({ ...f.options, nextVersion: '0.9.100-test.200.1', nextChannel: 'test' })).rejects.toThrow()
+  expect(fs.readdirSync(f.install).some(name => name.startsWith('.atlas-update-'))).toBe(false)
+}, { testOrigin: true }))
