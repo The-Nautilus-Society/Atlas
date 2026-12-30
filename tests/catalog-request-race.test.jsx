@@ -46,3 +46,27 @@ test('#503 late errors cannot replace current results or release a new page requ
   expect(result.current.catalogLoadError).toBe('current page failed')
   expect(result.current.catalogLoadingMore).toBe(false)
 })
+
+
+test('#603 a new recommendation generation resets the gallery instead of mixing offsets',async()=>{
+  vi.useFakeTimers()
+  const requests=[]
+  window.electronAPI={getCatalogGames:args=>new Promise(resolve=>requests.push({...args,resolve}))}
+  const {result}=renderHook(()=>useGames())
+  const row=n=>({record_id:'catalog:'+n,catalogKey:'atlas:'+n,title:'Fixture '+n})
+  await act(async()=>{
+    void result.current.fetchCatalogGames({filters:{browseSort:'recommended'}})
+    requests[0].resolve({games:[row(1)],total:600,recommendationGeneration:0})
+  })
+  await act(async()=>{
+    result.current.requestCatalogRange(300,300)
+    await vi.advanceTimersByTimeAsync(150)
+  })
+  await act(async()=>requests[1].resolve({games:[row(251)],recommendationGeneration:42}))
+  expect(requests.map(r=>r.offset)).toEqual([0,250,0])
+  expect(result.current.catalogGames[250]).toBeUndefined()
+  await act(async()=>requests[2].resolve({games:[row(2)],total:600,recommendationGeneration:42}))
+  expect(result.current.catalogGames[0].catalogKey).toBe('atlas:2')
+  expect(result.current.catalogGames[250]).toBeNull()
+  expect(result.current.recommendationGeneration).toBe(42)
+})

@@ -29,6 +29,7 @@ const savedBrowseSorts = new Set([
   'newReleaseAsc',
   'f95LatestOrderDesc',
   'f95LatestOrderAsc',
+  'recommended',
 ])
 
 // Saved filters cross the renderer/IPC boundary, so normalize current values and

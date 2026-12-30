@@ -553,6 +553,10 @@ function registerGamesHandlers(ctx) {
         filters: applyBrowseBlacklist(args?.filters || {}, ctx.appConfig),
         search: args?.search || {},
         mediaStorageMode: getMediaStorageMode(),
+        // Notify only after a complete published score generation is usable.
+        onRecommendationCacheReady: payload => BrowserWindow.getAllWindows().forEach(win => {
+          if (!win.isDestroyed()) win.webContents.send('recommendation-cache-ready', payload)
+        }),
       },
     )
     if (Array.isArray(result)) return await withBrowsePresentation(result)

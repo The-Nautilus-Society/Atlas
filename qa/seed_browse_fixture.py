@@ -27,6 +27,10 @@ with sqlite3.connect(db) as connection:
     connection.execute("UPDATE atlas_data SET engine = 'QA Special Engine' WHERE atlas_id = 4")
     connection.execute("INSERT INTO f95_changelog_cache (f95_id,changelog,version,fetched_at) VALUES (?,?,?,?)",
                        ("900001", "QA cached offline changelog", "2.0", 1700000000000))
+    # Synthetic affinities: a favorited adventure title should rank its unseen
+    # counterpart over an ordinary arcade acquisition, independent of Browse order.
+    connection.execute("UPDATE atlas_data SET tags='adventure' WHERE atlas_id IN (1,5,6)")
+    connection.execute("UPDATE atlas_data SET tags='arcade' WHERE atlas_id IN (2,4)")
     connection.execute("UPDATE atlas_data SET original_name = 'Our Bright Days' WHERE atlas_id = 4")
     connection.execute("UPDATE atlas_data SET original_name = 'Original Library Name' WHERE atlas_id = 1")
     connection.executemany("INSERT INTO games (record_id,title,creator,engine,is_favorite) VALUES (?,?,?,?,?)", [
@@ -43,6 +47,7 @@ with sqlite3.connect(db) as connection:
         image.write_bytes(pixel)
         connection.execute("INSERT INTO previews (record_id,path,is_custom) VALUES (?,?,1)",
                            (102, image.relative_to(db.parent.parent).as_posix()))
+    connection.execute("INSERT INTO game_personal_ratings (record_id,story) VALUES (101,9)")
     connection.executemany("INSERT INTO atlas_mappings (record_id,atlas_id) VALUES (?,?)",
                            [(101,1),(102,2),(103,3)])
     connection.executemany("INSERT INTO versions (record_id,version,game_path,exec_path) VALUES (?,?,?,?)", [

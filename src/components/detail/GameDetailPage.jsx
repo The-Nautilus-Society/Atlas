@@ -16,6 +16,7 @@ import PreviewLightbox from './page/PreviewLightbox.jsx'
 import HoverVideo from './page/HoverVideo.jsx'
 import DetailPanelGrid, { DEFAULT_DETAIL_LAYOUT } from './page/DetailPanelGrid.jsx'
 import DetailTagsPanel from './page/DetailTagsPanel.jsx'
+import RelatedTitles, { normalizeRelatedBannerSize, normalizeRelatedDisplay, useRelatedTitles } from './page/RelatedTitles.jsx'
 import SearchableDetailValue from './page/SearchableDetailValue.jsx'
 import { isSecondaryModeClick, detailFieldForLabel, escClosesDetail } from '../../utils/metadataSearch.js'
 import SafeImage from '../ui/SafeImage.jsx'
@@ -151,7 +152,7 @@ const isTextInputTarget = (target) => {
 }
 
 const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRatingFor = null,
-  onRatingOpened,
+  onRatingOpened, onOpenRelated = null,
   // Called after a successful blacklist so App can close this page; the title
   // it shows is about to disappear from Browse.
   onBlacklisted = null,
@@ -241,6 +242,14 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // Customizable 3-column panel layout (shared across all games, saved to config
   // under Appearance.detailLayout). editingLayout toggles drag-and-drop.
   const [detailLayout, setDetailLayout] = useState(DEFAULT_DETAIL_LAYOUT)
+  const [relatedSplit, setRelatedSplit] = useState(false)
+  const [relatedBannerSize, setRelatedBannerSize] = useState('normal')
+  const [relatedDisplay, setRelatedDisplay] = useState('row')
+  // Keep fetched groups above the movable grid: toggling editing, dragging the
+  // panel or changing card sizing must not refetch the recommendation queries.
+  const related = useRelatedTitles(game, Boolean(onOpenRelated && !navigation?.discovery))
+  const relatedAvailable = related.groups.creator === null || related.groups.similar === null
+    || Boolean(related.groups.creator.length || related.groups.similar.length)
   const [editingLayout, setEditingLayout] = useState(false)
   // The About/description panel is hidden by default; toggled by the info
   // button in the action bar. Its Read More expansion is internal to the panel.
@@ -467,6 +476,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         // user removed them all.
         if (!canceled) setMetadataSourceOrder(config?.Metadata?.sourceOrder ?? null)
         // Load the shared detail-panel layout.
+        if (!canceled) {
+          setRelatedSplit(config?.Appearance?.detailRelatedSplit === true || config?.Appearance?.detailRelatedSplit === 'true')
+          setRelatedBannerSize(normalizeRelatedBannerSize(config?.Appearance?.detailRelatedBannerSize))
+          setRelatedDisplay(normalizeRelatedDisplay(config?.Appearance?.detailRelatedDisplay))
+        }
         try {
           const raw = config?.Appearance?.detailLayout
           if (raw && !canceled) {
@@ -1271,18 +1285,38 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   }
 
   // Persist the shared detail-panel layout to config (Appearance.detailLayout).
-  const handleLayoutChange = async (nextLayout) => {
+  const handleLayoutChange = async (nextLayout, resetRelated = false) => {
     setDetailLayout(nextLayout)
+    if (resetRelated) {
+      setRelatedSplit(false)
+      setRelatedBannerSize('normal')
+      setRelatedDisplay('row')
+    }
     try {
       const config = await window.electronAPI.getConfig()
       const newConfig = {
         ...config,
-        Appearance: { ...config.Appearance, detailLayout: JSON.stringify(nextLayout) },
+        Appearance: { ...config.Appearance, detailLayout: JSON.stringify(nextLayout), ...(resetRelated ? {detailRelatedSplit:false, detailRelatedBannerSize:'normal', detailRelatedDisplay:'row'} : {}) },
       }
       const result = await window.electronAPI.saveSettings(newConfig)
       if (result?.success === false) console.error('Failed to save detail layout:', result.error)
     } catch (err) {
       console.error('Failed to save detail layout:', err)
+    }
+  }
+
+  // Keep related presentation preferences separate from the drag layout JSON.
+  const changeRelatedOption = async (key, value, setValue, previous) => {
+    setValue(value)
+    try {
+      const config = await window.electronAPI.getConfig()
+      const result = await window.electronAPI.saveSettings({
+        ...config, Appearance: {...config.Appearance, [key]: value},
+      })
+      if (result?.success === false) throw new Error(result.error)
+    } catch (err) {
+      setValue(previous)
+      console.error('Failed to save related title option:', err)
     }
   }
 
@@ -1590,10 +1624,21 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           each is only included when it has content. */}
       <div className="p-3">
         {editingLayout && (
-          <div className="mb-4 flex items-center gap-2 rounded border border-accent/50 bg-accent/10 px-3 py-2 text-sm">
+          <div className="mb-4 flex flex-wrap items-center gap-2 rounded border border-accent/50 bg-accent/10 px-3 py-2 text-sm">
             <i className="fas fa-up-down-left-right text-accent" aria-hidden="true"></i>
             <span className="flex-1">Editing layout — drag panels between columns, add/remove columns and set each column's width, or drop a panel into a full-width row. Changes save automatically.</span>
-            <button onClick={() => handleLayoutChange(DEFAULT_DETAIL_LAYOUT)} className="px-3 py-1 rounded border border-border bg-secondary hover:bg-selected">Reset to defaults</button>
+            {onOpenRelated && <label className="flex items-center gap-2"><input type="checkbox" checked={relatedSplit} onChange={event => changeRelatedOption('detailRelatedSplit', event.target.checked, setRelatedSplit, relatedSplit)} /> Split related title rows</label>}
+            {onOpenRelated && <label className="flex items-center gap-2">Related banner size
+              <select className="bg-primary border border-border rounded px-2 py-1" value={relatedBannerSize} onChange={event => changeRelatedOption('detailRelatedBannerSize', normalizeRelatedBannerSize(event.target.value), setRelatedBannerSize, relatedBannerSize)}>
+                <option value="normal">Normal</option><option value="compact">Compact</option><option value="small">Small</option>
+              </select>
+            </label>}
+            {onOpenRelated && <label className="flex items-center gap-2">Related display
+              <select className="bg-primary border border-border rounded px-2 py-1" value={relatedDisplay} onChange={event => changeRelatedOption('detailRelatedDisplay', normalizeRelatedDisplay(event.target.value), setRelatedDisplay, relatedDisplay)}>
+                <option value="row">Horizontal row</option><option value="grid">Wrapping grid</option>
+              </select>
+            </label>}
+            <button onClick={() => handleLayoutChange(DEFAULT_DETAIL_LAYOUT, true)} className="px-3 py-1 rounded border border-border bg-secondary hover:bg-selected">Reset to defaults</button>
             <button onClick={() => setEditingLayout(false)} className="px-3 py-1 rounded bg-accent text-white hover:bg-accentHover">Done</button>
           </div>
         )}
@@ -1825,6 +1870,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             // override exists the editor is the source of truth; otherwise it
             // seeds from the catalog list, which is also what detailTags shows
             // for records the user has never touched.
+            related: onOpenRelated && !navigation?.discovery && (relatedAvailable || editingLayout)
+              ? <RelatedTitles key={related.identity} groups={related.groups} split={relatedSplit} editing={editingLayout} bannerSize={relatedBannerSize} display={relatedDisplay} onSelect={onOpenRelated} />
+              : editingLayout ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">Related titles</h2><p className="text-sm text-muted">Unavailable in this view.</p></section> : null,
             tags: (tagsEditable
               ? (tagState.tags.length > 0 || tagState.catalogTags.length > 0 || tagState.loading)
               : detailTags.length > 0) ? (

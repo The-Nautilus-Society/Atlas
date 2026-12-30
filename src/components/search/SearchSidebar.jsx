@@ -92,6 +92,7 @@ const CATALOG_SORT_OPTIONS = [
   { key: 'likes', label: 'Likes', icon: 'fa-thumbs-up', asc: 'likesAsc', desc: 'likesDesc' },
   { key: 'rating', label: 'Rating', icon: 'fa-star', asc: 'ratingAsc', desc: 'ratingDesc' },
   { key: 'newRelease', label: 'New Releases', icon: 'fa-calendar-day', asc: 'newReleaseAsc', desc: 'newReleaseDesc' },
+  { key: 'recommended', label: 'Recommended for you', icon: 'fa-star-half-stroke', desc: 'recommended' },
 ]
 
 const SearchSidebar = ({
@@ -195,6 +196,10 @@ const SearchSidebar = ({
   );
   const catalogSortDirection = catalogActiveSort && catalogActiveSort.asc === selectedFilters.browseSort ? "asc" : "desc";
   const handleCatalogSortClick = (opt) => {
+    if (opt.key === 'recommended') {
+      setSort({ browseSort: 'recommended' });
+      return;
+    }
     if (catalogActiveSort?.key === opt.key) {
       setSort({ browseSort: catalogSortDirection === "asc" ? opt.desc : opt.asc });
     } else {
@@ -601,7 +606,7 @@ const SearchSidebar = ({
                 <div className="flex items-center justify-between mb-2">
                   <span className="font-bold text-sm">Sorting</span>
                   <span className="text-[11px] text-muted">
-                    {catalogSortDirection === "asc" ? "Ascending" : "Descending"}
+                    {catalogActiveSort?.key === "recommended" ? "Recommended" : catalogSortDirection === "asc" ? "Ascending" : "Descending"}
                   </span>
                 </div>
                 <div className="grid grid-cols-5 gap-1">
@@ -617,7 +622,7 @@ const SearchSidebar = ({
                         className={`h-9 flex items-center justify-center gap-1 rounded border text-sm ${active ? "bg-accent text-white border-accent" : "bg-tertiary hover:bg-highlight border-border text-text"}`}
                       >
                         <i className={`fas ${opt.icon}`}></i>
-                        {active && <i className={`fas ${catalogSortDirection === "asc" ? "fa-caret-up" : "fa-caret-down"} text-xs`}></i>}
+                        {active && opt.key !== "recommended" && <i className={`fas ${catalogSortDirection === "asc" ? "fa-caret-up" : "fa-caret-down"} text-xs`}></i>}
                       </button>
                     )
                   })}

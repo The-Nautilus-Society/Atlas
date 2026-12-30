@@ -111,6 +111,8 @@ const addBlacklistEntry = async (entry = {}) => {
     )
   })
 
+  require('./catalogRecommendations').invalidateAffinityProfile(getDb())
+
   let removedFromWishlist = false
   const wishlisted = await getWishlistEntry({
     ...entry,
@@ -143,7 +145,10 @@ const removeBlacklistEntry = (identity = {}) => {
       [identityKey],
       function (err) {
         if (err) reject(err)
-        else resolve({ success: true, removed: this.changes > 0, isBlacklisted: false, identityKey })
+        else {
+          if (this.changes > 0) require('./catalogRecommendations').invalidateAffinityProfile(getDb())
+          resolve({ success: true, removed: this.changes > 0, isBlacklisted: false, identityKey })
+        }
       },
     )
   })
