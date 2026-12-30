@@ -10,7 +10,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 - Optional Recommended for you Discovery Queue order uses local tag and creator affinities, boosting favorites and high personal ratings without sending preferences anywhere (#586).
 
-- Detail pages show other titles from the same creator or similar tags in a shared banner row, with an optional split layout and Back to the parent title (#588).
+- Detail pages show other titles from the same creator or similar tags in a faster, movable detail-grid panel with banner sizing, horizontal/wrapping views, optional split rows and Back to the parent title (#588).
 
 - Move ordinary detail-gallery position into a compact counter beside Back, keeping Left/Right keyboard navigation and leaving Discovery Queue actions intact (#587).
 
