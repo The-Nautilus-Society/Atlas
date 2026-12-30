@@ -195,6 +195,7 @@ export default function Database() {
   // Read-only audit first; every repair is opted into per section, and the
   // confirmation names exactly what that repair will change.
   const [auditRunning, setAuditRunning] = useState(false)
+  const [auditCancelling, setAuditCancelling] = useState(false)
   const [auditReport, setAuditReport] = useState(null)
   const [auditErr, setAuditErr] = useState('')
   const [expandedSection, setExpandedSection] = useState(null)
@@ -204,6 +205,7 @@ export default function Database() {
 
   const runClientCheck = useCallback(async () => {
     setAuditRunning(true)
+    setAuditReport(null)
     setAuditErr('')
     setRepairResults({})
     setPendingRepair(null)
@@ -215,8 +217,20 @@ export default function Database() {
       setAuditErr(err?.message || String(err))
     } finally {
       setAuditRunning(false)
+      setAuditCancelling(false)
     }
   }, [])
+
+  const cancelClientCheck = async () => {
+    setAuditCancelling(true)
+    try {
+      const res = await window.electronAPI.cancelClientAudit?.()
+      if (!res?.success) setAuditCancelling(false)
+    } catch (err) {
+      setAuditErr(err?.message || String(err))
+      setAuditCancelling(false)
+    }
+  }
 
   const applyRepair = useCallback(async (sectionId) => {
     setRepairBusyId(sectionId)
@@ -340,14 +354,22 @@ export default function Database() {
         <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={runClientCheck}
-            disabled={auditRunning}
+            disabled={auditRunning || Boolean(repairBusyId)}
             className="px-4 py-2 bg-accent hover:bg-accentHover text-white rounded-buttonTheme disabled:opacity-50"
           >
             {auditRunning ? 'Checking…' : 'Run full client check'}
           </button>
+          {auditRunning && (
+            <button onClick={cancelClientCheck} disabled={auditCancelling}
+              className="px-3 py-2 border border-border rounded-buttonTheme disabled:opacity-50">
+              {auditCancelling ? 'Cancelling…' : 'Cancel check'}
+            </button>
+          )}
           {auditReport && !auditRunning && (
             <span className="text-sm text-muted">
-              {auditReport.totalIssues === 0
+              {auditReport.erroredSections > 0
+                ? `Check incomplete: ${auditReport.erroredSections} section(s) failed; ${auditReport.totalIssues.toLocaleString()} item(s) reported.`
+                : auditReport.totalIssues === 0
                 ? 'No problems found.'
                 : `${auditReport.totalIssues.toLocaleString()} item(s) across ${
                     auditReport.sections.filter((x) => x.status !== 'ok').length} section(s).`}
