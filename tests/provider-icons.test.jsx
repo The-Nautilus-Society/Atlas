@@ -2,6 +2,7 @@
 import { expect, test, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { providerIcon } from '../src/components/detail/providerIcons.js'
+import { buildGroupedGameLinks } from '../src/components/detail/gameLinks.js'
 import { buildExternalLinks } from '../src/components/detail/externalLinks.js'
 import { ExternalLinksBar } from '../src/components/detail/ExternalLinksSection.jsx'
 test('bundles common providers and shares one offline icon for creator subdomains', () => {
@@ -36,4 +37,22 @@ test('custom URLs keep their actual provider icon; overflow dismisses with Escap
   fireEvent.keyDown(window,{key:'Escape'})
   expect(more.getAttribute('aria-expanded')).toBe('false')
   unmount()
+})
+
+test('numeric catalog mappings expose bundled F95 and LewdCorner icons without stored URLs', () => {
+  const groups=buildGroupedGameLinks({f95_id:'900005',lc_id:'900006'})
+  expect(groups.map(g=>[g.label,g.url])).toEqual([
+    ['F95 Thread','https://f95zone.to/threads/900005/'],
+    ['LewdCorner','https://lewdcorner.com/threads/900006/'],
+  ])
+  const {container,unmount}=render(<ExternalLinksBar groups={groups}/>)
+  expect(screen.getByRole('button',{name:'Open F95 Thread 900005'})).toBeTruthy()
+  expect(screen.getByRole('button',{name:'Open LewdCorner 900006'})).toBeTruthy()
+  expect([...container.querySelectorAll('img')].every(image=>!/^https?:/.test(image.getAttribute('src')))).toBe(true)
+  expect(container.querySelectorAll('img')).toHaveLength(2)
+  unmount()
+})
+test('a stored LC thread and an F95 mapping retain both distinct links', () => {
+  const links=buildGroupedGameLinks({siteUrl:'https://lewdcorner.com/threads/example.900006/',lc_id:900006,f95_id:900005})
+  expect(links.map(g=>g.url)).toEqual(['https://lewdcorner.com/threads/example.900006/','https://f95zone.to/threads/900005/'])
 })
