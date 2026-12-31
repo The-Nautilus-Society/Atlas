@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Let fitted detail panels expand naturally when no visible full-width panel follows, including Discovery Queue and titles without related matches (#606).
+
 - Add an optional Show all tags setting to the Tags panel, preserving compact mode by default (#606).
 - Fill the last wrapping Related Titles row with additional ranked matches when available, adapting to the column width without changing horizontal/vertical list limits (#606, #588).
 

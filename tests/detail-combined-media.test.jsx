@@ -123,10 +123,16 @@ test('height fit is optional in every panel settings overlay and saved globally'
   expect(toggle().checked).toBe(false)
   fireEvent.click(within(screen.getByRole('dialog',{name:'Details settings'})).getByRole('button',{name:'Done'}))
   fireEvent.click(screen.getByTitle('Done editing layout'))
-  expect(screen.getByTestId('detail-height-fit-previews')).toBeTruthy()
+  // The fixture has no related panel, so the preference is saved but the
+  // preview retains its natural height. Discovery similarly hides related.
+  expect(screen.queryByTestId('detail-height-fit-previews')).toBeNull()
   page.unmount()
-  render(<GameDetailPage game={{...game,record_id:72}}/>)
-  await screen.findByTestId('detail-height-fit-previews')
+  render(<GameDetailPage game={{...game,record_id:72}} navigation={{discovery:true,index:0,total:2}} onOpenRelated={()=>{}}/>)
+  await screen.findByTestId('preview-thumbnail-grid')
+  expect(screen.queryByTestId('detail-height-fit-previews')).toBeNull()
+  fireEvent.click(screen.getByTitle('Edit panel layout'))
+  fireEvent.click(screen.getByRole('button',{name:'Previews settings'}))
+  expect(toggle().checked).toBe(true)
 })
 
 test('Show all tags preference persists for subsequent detail pages',async()=>{

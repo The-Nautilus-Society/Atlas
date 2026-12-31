@@ -440,7 +440,11 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
         // panels contribute only a small usable minimum, then flex into the
         // remaining height. With no natural neighbor (single column or all
         // fitted), leave the original natural flow rather than collapsing it.
-        const fitColumns = new Set(editing ? [] : visibleColumns.filter(i =>
+        // A full-width row must actually be visible below the band; otherwise
+        // fitting would just hide content above unused space (e.g. Discovery).
+        const hasFullWidthBelow = norm.rows.slice(rowIndex + 1).some(next =>
+          next.type === 'full' && next.panels.some(visible))
+        const fitColumns = new Set(editing || !hasFullWidthBelow ? [] : visibleColumns.filter(i =>
           row.cells[i].some(id => visible(id) && fitHeight.has(id)) &&
           visibleColumns.some(j => j !== i && row.cells[j].some(id => visible(id) && !fitHeight.has(id)))))
         return (
