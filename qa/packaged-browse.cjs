@@ -399,6 +399,62 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
         }
       }
     })
+    await check('Optional fitted detail panel height scrolls to the neighboring column bottom',async()=>{
+      await nav('Library').click()
+      const config=await api(main,'getConfig')
+      const layout={rows:[{type:'columns',columns:[{mode:'flex'},{mode:'fixed',px:330}],cells:[['previews'],['details','description','tags']]},{type:'full',panels:['related']}],disabledPanels:['videos','versions','cover']}
+      await api(main,'saveSettings',{...config,Appearance:{...config.Appearance,detailLayout:JSON.stringify(layout)}})
+      await card('QA Installed Current').first().click()
+      const heading=main.getByRole('heading',{name:'QA Installed Current',exact:true})
+      const previews=main.getByTestId('preview-thumbnail-grid')
+      await heading.waitFor()
+      await previews.waitFor()
+      await main.getByRole('heading',{name:'Details',exact:true}).waitFor()
+      await main.getByTestId('related-banner-row').waitFor()
+      // The offline fixture has only two real images. Give its actual grid a
+      // long intrinsic height so the same DOM path exercises overflow without
+      // adding unrelated images or changing the earlier viewer assertions.
+      await previews.evaluate(el=>{el.style.minHeight='1000px'})
+      await main.getByTitle('Edit panel layout').click()
+      await main.getByRole('button',{name:'Previews settings'}).click()
+      const fit=main.getByRole('checkbox',{name:'Fit height to neighboring panels'})
+      assert.equal(await fit.isChecked(),false)
+      await fit.check()
+      await main.getByRole('dialog',{name:'Previews settings'}).getByRole('button',{name:'Done'}).click()
+      await main.getByRole('button',{name:'Done',exact:true}).click()
+      const scroller=main.getByTestId('detail-height-fit-previews')
+      await scroller.waitFor()
+      await previews.evaluate(el=>{el.style.minHeight='1000px'})
+      const measure=()=>scroller.evaluate(el=>{
+        const column=el.parentElement, band=column.parentElement, neighbor=band.children[1]
+        const following=band.parentElement.nextElementSibling
+        return {height:el.clientHeight,scroll:el.scrollHeight,bottom:el.getBoundingClientRect().bottom,neighborBottom:neighbor.getBoundingClientRect().bottom,followingTop:following?.getBoundingClientRect().top}
+      })
+      let measured=await measure()
+      assert(measured.scroll>measured.height && Math.abs(measured.bottom-measured.neighborBottom)<2,'Fitted panel did not match neighbor: '+JSON.stringify(measured))
+      assert(measured.height<1000 && measured.height>=120)
+      if(measured.followingTop!=null)assert(measured.followingTop-measured.bottom<=13 && measured.followingTop>=measured.bottom)
+      await scroller.evaluate(el=>{el.scrollTop=200})
+      assert(await scroller.evaluate(el=>el.scrollTop)>0)
+      // A growing sibling stack must move the boundary without a resize event.
+      await scroller.evaluate((el,height)=>{el.parentElement.parentElement.children[1].firstElementChild.style.minHeight=(height+200)+'px'},measured.height)
+      const grown=await measure()
+      assert(grown.height>measured.height && Math.abs(grown.bottom-grown.neighborBottom)<2,'Fit did not track taller neighbor: '+JSON.stringify(grown))
+      await scroller.evaluate(el=>{el.parentElement.parentElement.children[1].firstElementChild.style.minHeight=''})
+      await shot(main,'panel-height-fit')
+      await main.getByRole('button',{name:'Back',exact:true}).first().click()
+      await card('QA Installed Current').first().click()
+      await heading.waitFor()
+      await scroller.waitFor()
+      await main.getByTitle('Edit panel layout').click()
+      await main.getByRole('button',{name:'Previews settings'}).click()
+      assert(await fit.isChecked())
+      await fit.uncheck()
+      await main.getByRole('dialog',{name:'Previews settings'}).getByRole('button',{name:'Done'}).click()
+      await main.getByRole('button',{name:'Reset to defaults'}).click()
+      await main.getByRole('button',{name:'Done',exact:true}).click()
+      await main.getByRole('button',{name:'Back',exact:true}).first().click()
+    })
     await check('Actual related banners, toggle, layout persistence and parent Back',async()=>{
       await nav('Library').click()
       await card('QA Installed Update').first().click()
