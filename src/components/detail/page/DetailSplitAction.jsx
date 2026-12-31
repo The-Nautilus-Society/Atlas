@@ -23,7 +23,7 @@ export default function DetailSplitAction({ settings, onPlay, onUpdate, playStat
       <span className="detail-split-label"><i className="fas fa-arrow-up" aria-hidden="true" />UPDATE</span>
     </button>
     <svg ref={seam} className="detail-split-seam" aria-hidden="true">
-      <path ref={line} fill="none" stroke={settings.seamColor} strokeOpacity=".75" strokeWidth={settings.seamWidth} style={{ display: settings.seamWidth ? undefined : 'none' }} />
+      <path ref={line} fill="none" stroke={settings.seamUseThemeBackground ? 'var(--color-primary)' : settings.seamColor} strokeOpacity={settings.seamUseThemeBackground ? 1 : .75} strokeWidth={settings.seamWidth} style={{ display: settings.seamWidth ? undefined : 'none' }} />
     </svg>
   </div>
 }

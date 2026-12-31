@@ -14,12 +14,15 @@ describe('theme-controlled detail action', () => {
   it('migrates old themes to the approved Vertical Spring and validates imported settings', () => {
     expect(normalizeTheme({ colors: {} }).detailSplitAction).toEqual(SPLIT_ACTION_DEFAULT)
     expect(SPLIT_ACTION_DEFAULT).toMatchObject({ dropdownUseThemeAccent: true, restAngle: 90, tiltSwing: 0, bounce: 0, horizontalBounce: 30, seamWidth: 0 })
-    expect(Object.keys(SPLIT_ACTION_PRESETS)).toHaveLength(9)
+    expect(Object.keys(SPLIT_ACTION_PRESETS)).toHaveLength(10)
     for (const preset of Object.values(SPLIT_ACTION_PRESETS)) {
       expect(normalizeSplitAction(preset)).toEqual(preset)
       expect(preset.labelSize).toBe(16)
       expect(preset.iconSize).toBe(16)
     }
+    expect(SPLIT_ACTION_PRESETS.classic).toMatchObject({ seamWidth: 4, restAngle: 90, expansion: 0, disableMotion: true, seamUseThemeBackground: true })
+    expect(normalizeSplitAction({ seamColor: '#bb55ff' }).seamUseThemeBackground).toBe(false)
+    expect(normalizeSplitAction({ seamColor: '#e0e9c7' }).seamUseThemeBackground).toBe(true)
     expect(normalizeSplitAction({ dropdownColor: '#be783a', dropdownTextColor: '#17110c' }).dropdownUseThemeAccent).toBe(true)
     expect(normalizeSplitAction({ dropdownColor: '#ff77bb' }).dropdownUseThemeAccent).toBe(false)
     expect(splitDropdownStyle(normalizeSplitAction({ dropdownColor: '#ff77bb' })).background).toBe('#ff77bb')
@@ -48,6 +51,17 @@ describe('theme-controlled detail action', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update' }))
     expect(play).toHaveBeenCalledOnce()
     expect(update).toHaveBeenCalledOnce()
+  })
+
+  it('Classic Split has a solid theme-colored divider and supports custom seam colors', () => {
+    const { rerender } = render(<DetailSplitAction settings={SPLIT_ACTION_PRESETS.classic} />)
+    const path = screen.getByRole('group', { name: 'Play and Update' }).querySelector('path')
+    expect(path.getAttribute('stroke')).toBe('var(--color-primary)')
+    expect(path.getAttribute('stroke-opacity')).toBe('1')
+    expect(path.getAttribute('stroke-width')).toBe('4')
+    expect(path.getAttribute('d')).toBe('M 130.00 0 L 130.00 36')
+    rerender(<DetailSplitAction settings={{ ...SPLIT_ACTION_PRESETS.classic, seamUseThemeBackground: false, seamColor: '#bb55ff' }} />)
+    expect(path.getAttribute('stroke')).toBe('#bb55ff')
   })
 
   it('preserves exact launch/update/caret routes and never replaces uninstalled Steam install', () => {

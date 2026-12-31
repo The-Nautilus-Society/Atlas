@@ -66,9 +66,12 @@ export default function DetailSplitActionEditor({ settings, savedPresets, onChan
       <label className="flex gap-2 items-center text-xs mb-2">
         <input type="checkbox" checked={settings.dropdownUseThemeAccent} onChange={event => update('dropdownUseThemeAccent', event.target.checked)} />Use theme accent for version dropdown
       </label>
+      <label className="flex gap-2 items-center text-xs mb-2">
+        <input type="checkbox" checked={settings.seamUseThemeBackground} onChange={event => update('seamUseThemeBackground', event.target.checked)} />Match divider to theme background
+      </label>
       <div className="flex flex-wrap gap-3">
         {SPLIT_ACTION_COLORS.map(([key, label]) => <label key={key} className="flex items-center gap-2 text-xs">
-          <input type="color" aria-label={label} value={settings[key]} disabled={settings.dropdownUseThemeAccent && (key === 'dropdownColor' || key === 'dropdownTextColor')} onChange={event => update(key, event.target.value)} />{label}
+          <input type="color" aria-label={label} value={settings[key]} disabled={(settings.dropdownUseThemeAccent && (key === 'dropdownColor' || key === 'dropdownTextColor')) || (settings.seamUseThemeBackground && key === 'seamColor')} onChange={event => update(key, event.target.value)} />{label}
         </label>)}
       </div>
     </div>
@@ -81,7 +84,7 @@ export default function DetailSplitActionEditor({ settings, savedPresets, onChan
       </label>)}
     </div>
     <div className="space-y-2">
-      {SPLIT_ACTION_FLAGS.filter(([key]) => key !== 'dropdownUseThemeAccent').map(([key, label]) => <label key={key} className="flex gap-2 items-center text-xs">
+      {SPLIT_ACTION_FLAGS.filter(([key]) => !['dropdownUseThemeAccent', 'seamUseThemeBackground'].includes(key)).map(([key, label]) => <label key={key} className="flex gap-2 items-center text-xs">
         <input type="checkbox" checked={settings[key]} onChange={event => update(key, event.target.checked)} />{label}
       </label>)}
     </div>
