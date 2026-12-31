@@ -106,3 +106,36 @@ test('clicking card body toggles the disclosure', () => {
   fireEvent.click(card)
   expect(card.open).toBe(true)
 })
+
+test('date, named and episode-range release headings split cached history while preserving note phrases', async () => {
+  const history = [
+    '2026-12-28', 'Added current holiday release', '',
+    'Final', 'N/A', '',
+    'Epilogue', 'N/A', '',
+    'Episode 1-30', 'N/A', '',
+    'Episode 1-29', 'Updated menu', '',
+    'Episode 1-28 Remaster', 'Remastered earlier episodes', 'Final menu fixes', '',
+    'v2022 Christmas Special', '',
+    '2020-12-27', 'Added', 'Christmas Special: 2020',
+  ].join('\n')
+  window.electronAPI = { getCachedF95Changelog: vi.fn(async () => ({ changelog: history, version: 'Xmas Special 2026' })) }
+  const game = { title: 'Example', f95_id: 123, versions: [{ version: 'Episode 1-29', version_id: 1, isInstalled: true }] }
+  const { container } = render(<TitleChangelog game={game} />)
+  await screen.findByText('Final', { selector: 'summary' })
+  const cards = () => [...container.querySelectorAll('details')]
+  const headings = () => cards().map(el => el.querySelector('summary').textContent)
+  expect(headings()).toEqual(['2026-12-28', 'Final', 'Epilogue', 'Episode 1-30', 'Episode 1-29', 'Episode 1-28 Remaster', 'v2022 Christmas Special', '2020-12-27'])
+  expect(cards().at(-1).textContent).toContain('Christmas Special: 2020')
+  expect(cards()[5].textContent).toContain('Final menu fixes')
+  fireEvent.change(screen.getByRole('combobox', { name: 'Changelog filter' }), { target: { value: 'installed' } })
+  expect(headings()).toEqual(['2026-12-28', 'Final', 'Epilogue', 'Episode 1-30', 'Episode 1-28 Remaster', 'v2022 Christmas Special', '2020-12-27'])
+  expect(screen.getByText('Unclear version entries are kept.')).toBeTruthy()
+})
+
+test('date-based notes cannot disappear when an installed build has a year-like version', () => {
+  const game = { title: 'Example', versions: [{ version: 'v2026', version_id: 1, isInstalled: true }],
+    changelog: 'v2027\nLatest\n\n2020-12-27\nHoliday update\n\nv2026\nInstalled' }
+  const { container } = render(<TitleChangelog game={game} />)
+  fireEvent.change(screen.getByRole('combobox', { name: 'Changelog filter' }), { target: { value: 'installed' } })
+  expect([...container.querySelectorAll('summary')].map(el => el.textContent)).toEqual(['v2027', '2020-12-27'])
+})

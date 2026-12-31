@@ -8,6 +8,12 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Fix detail panel settings dropdowns so selected values and native option lists use theme foreground and background colors (#606).
+- Hide unavailable portrait covers and empty descriptions outside the layout editor, without losing their saved positions; collapse columns that have no visible content (#606).
+- Enable or disable individual detail panels in the existing editor; add disabled panels back from a filtered dropdown without losing positions, panel settings, or column widths (#606).
+- Add independent Show videos and Show cover options to Previews, with videos first, screenshots next and portrait covers last, using the same responsive thumbnail maximum. Navigate the combined media in both directions in the viewer while retaining standalone panels as optional (#606).
+- Recognize date-based, episode-range and special release changelog headings, including Final and Epilogue, as individual cards while retaining uncertain notes and version filters (#596).
+
 - Introduce a shared animated Play/Update control with independent click targets, compact Play when no update is available, and consistent Running/Launching + Update states (#606).
 - Add a Play / Update tab to Theme Builder with ten built-in presets, including Vertical Spring (default), motion-free Vertical 90° and Classic Split, adjustable spring/rotation/label geometry and colors, theme-matched divider and dropdown, and reusable custom presets saved with the theme (#606).
 - Close the quick version selector two seconds after the pointer leaves, while preserving keyboard navigation and the larger version overlay (#606).
