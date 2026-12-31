@@ -96,6 +96,7 @@ export const defaultFilters = {
   browseDateBasis: 'thread_updated',
   browseDateRange: 'any',
   browseSort: DEFAULT_BROWSE_SORT,
+  recommendationPreset: 'balanced',
   tagLogic: 'AND',
   updateAvailable: false,
   favoritesOnly: false,
@@ -310,6 +311,7 @@ export const normalizeFilterState = (filters = {}) => {
   merged.browseDateRange = ['any', '7d', '30d', '90d', 'year'].includes(merged.browseDateRange)
     ? merged.browseDateRange
     : 'any'
+  merged.recommendationPreset = typeof merged.recommendationPreset === 'string' ? merged.recommendationPreset.slice(0,71) : 'balanced'
   merged.browseSort = BROWSE_SORT_ALIASES[merged.browseSort] || merged.browseSort
   merged.browseSort = BROWSE_SORT_VALUES.includes(merged.browseSort)
     ? merged.browseSort
@@ -395,7 +397,7 @@ const writeViewDefault = (mode, value, storage) => {
 }
 
 const defaultSorting = (mode, filters) => mode === 'catalog'
-  ? { browseSort: filters.browseSort }
+  ? { browseSort: filters.browseSort, recommendationPreset: filters.recommendationPreset }
   : { sort: filters.sort, sortDirection: filters.sortDirection }
 
 // Persist only deliberate sort clicks on the default, not preset application,

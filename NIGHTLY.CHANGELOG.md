@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Add a Recommendations settings tab with editable, reusable weight presets for Browse and Discovery Queue. Favorites First, Highly Rated, Close Matches, Fresh Finds and the original Balanced order are built in; custom weights can be saved, reset or renamed by saving a new preset (#588).
+
+- Add a same-creator icon to matching cards in the combined Related Titles panel (#606).
+
 - Let fitted detail panels expand naturally when no visible full-width panel follows, including Discovery Queue and titles without related matches (#606).
 
 - Add an optional Show all tags setting to the Tags panel, preserving compact mode by default (#606).

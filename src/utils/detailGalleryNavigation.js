@@ -43,8 +43,8 @@ export function detailKeyDirection(event, { blocked = false } = {}) {
 // Rank a small window of catalog keys at a time. The active card is hydrated
 // from live data; queued keys are not cached metadata, and no action uses a
 // changing absolute offset when a wishlist/blacklist shrinks the result set.
-export function createDiscoverySession(query, recommendedOrder = false) {
-  return { recommendedOrder, kind: 'discovery', query, seen: new Set(), unavailable: new Set(),
+export function createDiscoverySession(query, recommendedOrder = false, recommendationPreset = null) {
+  return { recommendedOrder, recommendationPreset, kind: 'discovery', query, seen: new Set(), unavailable: new Set(),
     queue: [], ranked: false, game: null, index: 0, total: 0 }
 }
 
@@ -62,7 +62,7 @@ export async function loadDiscoveryStep(session, fetchPage) {
     if (!queue.length) {
       const result = await fetchPage({ ...session.query, offset: 0, limit: 50, includeTotal: true,
         options: { discoveryQueue: true, discoveryExcludedKeys: [...session.seen, ...unavailable],
-          recommendedOrder: session.recommendedOrder, refreshAffinity: !ranked } })
+          recommendedOrder: session.recommendedOrder, ...(session.recommendationPreset ? {recommendationPreset:session.recommendationPreset} : {}), refreshAffinity: !ranked } })
       ranked = true
       const rows = rowsOf(result)
       // A cold catalog index still uses the original Browse-order fallback.

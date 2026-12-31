@@ -1362,6 +1362,10 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   // Return a bounded ordered key window but hydrate only the first card.
   // Normal Browse/Discovery filters and scores still compute the full ordering.
   const discoveryQueue = discovery && resolved.discoveryQueue === true && !resolved.hydrateKeys
+  const recommendationWeights = resolved.recommendationWeights
+  // Explicit queue orders may differ from Browse; use the transient profile
+  // rather than evicting the active gallery's persisted score generation.
+  const independentQueue = discoveryQueue && recommended && resolved.recommendationPreset != null
   const exactDiscoveryKeys = discovery && Array.isArray(resolved.hydrateKeys)
     && resolved.hydrateKeys.length > 0 ? resolved.hydrateKeys : null
   // Wrapping grids may need a few extra ranked matches to finish a row.
@@ -1410,16 +1414,18 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
           if (relatedUnseenOnly) ranking.excludeKeys = [...new Set([
             ...ranking.excludeKeys, ...scope.recordsByKey.keys(), ...scope.wishlistKeys,
           ])]
-        } else if (useRecommendationCache) {
-          const { requestRecommendationCache } = require('./catalogRecommendationCache')
-          const cache = await requestRecommendationCache(getDb(), resolved.onRecommendationCacheReady)
+        } else if (useRecommendationCache && !countOnly) {
+          const { requestRecommendationCache, readRecommendationGeneration } = require('./catalogRecommendationCache')
+          const cache = independentQueue
+            ? { generation: await readRecommendationGeneration(getDb(), recommendationWeights) }
+            : await requestRecommendationCache(getDb(), resolved.onRecommendationCacheReady, recommendationWeights)
           recommendationGeneration = cache.generation
           if (cache.generation) ranking = {mode:'cached', generation:cache.generation}
           else if (recommended || discoveryQueue && recommendedBrowse) {
             // A cold explicit Discovery queue still gets the real preference
             // order rather than waiting for thousands of cache writes. Share
             // its profile with the background job; the gallery is nonblocking.
-            const profile = await cache.profile || await getAffinityProfile(getDb(), false)
+            const profile = await cache.profile || await getAffinityProfile(getDb(), false, recommendationWeights)
             ranking = profile
           }
         }
@@ -1468,13 +1474,13 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   // trusting a stale alias projection. The update comparator uses this path.
   if ((scopeRequired || blacklistActive) && !scope) scope = await loadScope()
   let fallbackGeneration = 0
-  if (useRecommendationCache && !resolved.hydrateKeys) {
+  if (useRecommendationCache && !resolved.hydrateKeys && !resolved.countOnly) {
     try {
       const {requestRecommendationCache, readRecommendationGeneration} = require('./catalogRecommendationCache')
       const status = await getCatalogIndexStatus()
-      fallbackGeneration = status.ready
-        ? (await requestRecommendationCache(getDb(), resolved.onRecommendationCacheReady)).generation
-        : await readRecommendationGeneration(getDb())
+      fallbackGeneration = status.ready && !independentQueue
+        ? (await requestRecommendationCache(getDb(), resolved.onRecommendationCacheReady, recommendationWeights)).generation
+        : await readRecommendationGeneration(getDb(), recommendationWeights)
     } catch { /* Cold or interrupted cache: retain live Browse order. */ }
   }
   const fallbackOptions = fallbackGeneration

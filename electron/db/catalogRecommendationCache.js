@@ -1,6 +1,7 @@
 'use strict'
 
 const { getAffinityProfile } = require('./catalogRecommendations')
+const { normalizeWeights } = require('../config/recommendationPresets')
 const { buildRatingAverageSql } = require('./ratingCategories')
 const { withWriteLock } = require('./writeLock')
 
@@ -11,7 +12,7 @@ const CHECK_INTERVAL = 30_000
 const MIN_REFRESH_INTERVAL = 2 * 60_000
 const CHUNK = 500
 const META_KEY = 'recommendation_cache_v1'
-const RANKING_VERSION = 3
+const RANKING_VERSION = 4
 const states = new WeakMap()
 
 // Derived, local-only scores, never title metadata. Retain the immediately
@@ -70,8 +71,10 @@ const cleanup = async (db, generation, previous) => {
   }
 }
 
-const usableGeneration = state =>
-  state.metadata?.rankingVersion === RANKING_VERSION ? state.metadata.generation : 0
+// A previous generation may remain readable during a switch, but it must
+// never be presented as the order for different weights.
+const usableGeneration = (state, weightKey) =>
+  state.metadata?.rankingVersion === RANKING_VERSION && state.metadata.weightKey === weightKey ? state.metadata.generation : 0
 
 const getState = db => {
   let state = states.get(db)
@@ -83,11 +86,11 @@ const getState = db => {
   return state
 }
 
-const check = async (db, state) => {
+const check = async (db, state, weights, weightKey) => {
   const signature = await fingerprint(db)
   const prior = state.metadata
   const age = prior ? Date.now() - prior.builtAt : Infinity
-  if (prior?.rankingVersion === RANKING_VERSION && age < DAY && (prior.signature === signature || age < MIN_REFRESH_INTERVAL)) {
+  if (prior?.rankingVersion === RANKING_VERSION && prior.weightKey === weightKey && age < DAY && (prior.signature === signature || age < MIN_REFRESH_INTERVAL)) {
     if (!state.cleaned) {
       await cleanup(db, prior.generation, prior.previous)
       state.cleaned = true
@@ -95,7 +98,7 @@ const check = async (db, state) => {
     return null
   }
   // A single coalesced profile rebuild also serves a cold Discovery queue.
-  return {signature, profile: await getAffinityProfile(db, true)}
+  return {signature, weightKey, profile: await getAffinityProfile(db, true, weights)}
 }
 
 // Stage in small writes with no lock held while computing scores. A failed
@@ -117,42 +120,59 @@ const refresh = async (db, state, build) => {
     await cleanup(db, previous || 0, state.metadata?.previous)
     return
   }
-  const metadata = {generation, previous, signature:build.signature, builtAt:Date.now(), rankingVersion:RANKING_VERSION}
+  const metadata = {generation, previous, signature:build.signature, builtAt:Date.now(), rankingVersion:RANKING_VERSION, weightKey:build.weightKey}
   await withWriteLock('recommendations.publish', () => run(db, `INSERT INTO catalog_index_meta(key,value)
     VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, [META_KEY, JSON.stringify(metadata)]))
   state.metadata = metadata
-  try { state.onReady?.({generation}) } catch { /* window may have closed */ }
   await cleanup(db, generation, previous)
   state.cleaned = true
+  return generation
 }
 
 // Called only for Recommended Browse/Discovery. Warm page loads read the small
 // in-memory generation; first use reads one metadata row and returns promptly
 // while one background refresh checks freshness and builds as needed.
-async function requestRecommendationCache(db, onReady) {
+async function requestRecommendationCache(db, onReady, inputWeights) {
+  const weights = normalizeWeights(inputWeights)
+  const weightKey = JSON.stringify(weights)
   const state = getState(db)
   await state.loaded
   if (typeof onReady === 'function') state.onReady = onReady
-  if (!state.job && Date.now() >= state.nextCheck) {
+  state.requestedWeights = weights
+  state.requestedWeightKey = weightKey
+  if (!state.job && (state.weightKey !== weightKey || Date.now() >= state.nextCheck)) {
+    state.weightKey = weightKey
     state.nextCheck = Date.now() + CHECK_INTERVAL
-    const build = yieldTurn().then(() => check(db, state))
+    const build = yieldTurn().then(() => check(db, state, weights, weightKey))
     state.profile = build.then(value => value?.profile || null)
     // The gallery doesn't await this promise: ensure an error is handled there
     // as well as in the background job, while cold Discovery can still retry.
     state.profile.catch(() => {})
     state.job = build.then(value => refresh(db, state, value))
       .catch(err => console.warn('Recommendation cache refresh failed:', err.message))
-      .finally(() => { state.job = null; state.profile = null })
+      .then(generation => {
+        state.job = null
+        state.profile = null
+        // A different selection can arrive while the old profile is staging.
+        // Coalesce to the newest request and notify only when its generation
+        // is queryable, rather than waiting for another scroll or page reload.
+        if (state.requestedWeightKey !== weightKey) {
+          requestRecommendationCache(db, state.onReady, state.requestedWeights).catch(err =>
+            console.warn('Recommendation cache refresh failed:', err.message))
+        } else if (generation) {
+          try { state.onReady?.({generation}) } catch { /* window may have closed */ }
+        }
+      })
   }
-  return {generation:usableGeneration(state), profile:state.profile, refreshing:state.job}
+  return {generation:usableGeneration(state, weightKey), profile:state.weightKey === weightKey ? state.profile : null, refreshing:state.job}
 }
 
 // The live-source fallback (e.g. while a catalog index rebuilds) may
 // still use the last complete score generation without starting a refresh.
-async function readRecommendationGeneration(db) {
+async function readRecommendationGeneration(db, inputWeights) {
   const state = getState(db)
   await state.loaded
-  return usableGeneration(state)
+  return usableGeneration(state, JSON.stringify(normalizeWeights(inputWeights)))
 }
 
 module.exports = {RECOMMENDATION_CACHE_DDL, requestRecommendationCache, readRecommendationGeneration}

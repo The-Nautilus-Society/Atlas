@@ -1,3 +1,4 @@
+import { builtInRecommendationPresets, readRecommendationPresets, availableRecommendationPreset } from './utils/recommendationPresets.js'
 import { Component, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import ContextMenu from './components/ui/ContextMenu.jsx'
 import { buildGameContextMenu } from './components/library/gameContextMenu.js'
@@ -603,6 +604,23 @@ const App = () => {
   )
   const catalogSearchRef = useRef(catalogSearch)
   const catalogQueryFiltersRef = useRef(catalogQueryFilters)
+  const [recommendationPresets,setRecommendationPresets] = useState(builtInRecommendationPresets)
+  useEffect(() => {
+    let active = true, receivedUpdate = false
+    window.electronAPI.getConfig?.().then(config=>{
+      if (active && !receivedUpdate) setRecommendationPresets(readRecommendationPresets(config?.Recommendations?.presets))
+    }).catch(()=>{})
+    const off = window.electronAPI.onRecommendationPresetsChanged?.(presets=>{
+      receivedUpdate = true
+      setRecommendationPresets(readRecommendationPresets(presets))
+      if (libraryModeRef.current === 'catalog' && browseAvailableRef.current &&
+          catalogQueryFiltersRef.current.browseSort === 'recommended') {
+        fetchCatalogGames({search:catalogSearchRef.current,filters:catalogQueryFiltersRef.current})
+      }
+    })
+    return ()=>{active=false;off?.()}
+  },[fetchCatalogGames])
+
   useEffect(() => {
     catalogSearchRef.current = catalogSearch
   }, [catalogSearch])
@@ -1224,8 +1242,10 @@ const App = () => {
   const [discoveryOrder, setDiscoveryOrder] = useState('browse')
   const startDiscovery = useCallback(() => {
     if (libraryMode !== 'catalog' || activeFilters.installState !== 'discovery' || detailGalleryRef.current?.busy) return
-    showDiscoveryStep(createDiscoverySession({search: catalogSearch, filters: catalogQueryFilters}, discoveryOrder === 'recommended'), true)
-  }, [libraryMode, activeFilters.installState, showDiscoveryStep, catalogSearch, catalogQueryFilters, discoveryOrder])
+    const preset = discoveryOrder === 'browse' ? null : availableRecommendationPreset(recommendationPresets,
+      discoveryOrder === 'recommended' ? 'balanced' : discoveryOrder.slice('recommended:'.length))
+    showDiscoveryStep(createDiscoverySession({search: catalogSearch, filters: catalogQueryFilters}, Boolean(preset), preset), true)
+  }, [libraryMode, activeFilters.installState, showDiscoveryStep, catalogSearch, catalogQueryFilters, discoveryOrder, recommendationPresets])
 
   // Called only after a successful persistent decision or an explicit Skip.
   // The seen Set is session-only; no database record is written for skipping.
@@ -2895,6 +2915,7 @@ const App = () => {
               isVisible={showSearchSidebar}
               searchText={activeFilters.text}
               defaultSearchFieldIds={defaultSearchFieldIds}
+              recommendationPresets={recommendationPresets}
               activeFilters={activeFilters}
               isCatalogMode={libraryMode === 'catalog'}
               isWishlistMode={libraryMode === 'wishlist'}
@@ -2948,9 +2969,9 @@ const App = () => {
           {!selectedGame && libraryMode === 'catalog' && libraryView === 'grid' && activeFilters.installState === 'discovery' && (
             <div className="flex items-center justify-center gap-2 flex-wrap mx-3 mt-2 px-3 py-2 border border-border rounded bg-secondary text-sm">
               <label className="flex items-center gap-2">Queue order
-                <select aria-label="Discovery queue order" value={discoveryOrder} onChange={event => setDiscoveryOrder(event.target.value)} className="bg-primary text-text border border-border rounded px-2 py-1" title="Recommendations use local library, wishlist, ratings, popularity and release dates">
+                <select aria-label="Discovery queue order" value={discoveryOrder === 'browse' ? 'browse' : recommendationPresets.some(preset=>discoveryOrder === 'recommended:'+preset.id) ? discoveryOrder : 'recommended'} onChange={event => setDiscoveryOrder(event.target.value)} className="bg-primary text-text border border-border rounded px-2 py-1" title="Recommendations use local library, wishlist, ratings, popularity and release dates">
                   <option value="browse">Browse sort</option>
-                  <option value="recommended">Recommended for you</option>
+                  {recommendationPresets.map(preset=><option key={preset.id} value={preset.id === 'balanced' ? 'recommended' : 'recommended:'+preset.id}>Recommended: {preset.name}</option>)}
                 </select>
               </label>
               <button type="button" title="Review unseen titles one at a time" disabled={catalogLoading || !catalogTotal || detailGallery?.busy}
@@ -3268,6 +3289,7 @@ const App = () => {
             isVisible={showSearchSidebar}
             searchText={activeFilters.text}
             defaultSearchFieldIds={defaultSearchFieldIds}
+              recommendationPresets={recommendationPresets}
             activeFilters={activeFilters}
             isCatalogMode={libraryMode === 'catalog'}
             isWishlistMode={libraryMode === 'wishlist'}
@@ -3295,6 +3317,7 @@ const App = () => {
             isVisible={showSearchSidebar}
             searchText={activeFilters.text}
             defaultSearchFieldIds={defaultSearchFieldIds}
+              recommendationPresets={recommendationPresets}
             activeFilters={activeFilters}
             isCatalogMode={libraryMode === 'catalog'}
             isWishlistMode={libraryMode === 'wishlist'}

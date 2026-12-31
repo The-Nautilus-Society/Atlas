@@ -1,0 +1,217 @@
+{
+  "fields": [
+    {
+      "key": "favoriteWeight",
+      "label": "Favorites",
+      "default": 1,
+      "max": 4,
+      "step": 0.1,
+      "group": "seed",
+      "description": "Increase the influence of titles you favorited, even if unrated."
+    },
+    {
+      "key": "ratingWeight",
+      "label": "Personal ratings",
+      "default": 1,
+      "max": 4,
+      "step": 0.1,
+      "group": "seed",
+      "description": "Increase the influence of your ratings; low-rated titles receive less weight."
+    },
+    {
+      "key": "installedWeight",
+      "label": "Unrated installed titles",
+      "default": 1,
+      "max": 4,
+      "step": 0.1,
+      "group": "seed",
+      "description": "Titles with no personal rating still teach Atlas about your interests."
+    },
+    {
+      "key": "wishlistWeight",
+      "label": "Wishlist",
+      "default": 0.75,
+      "max": 4,
+      "step": 0.05,
+      "group": "seed",
+      "description": "Wishlist entries contribute to taste without being shown in Discovery."
+    },
+    {
+      "key": "graphicsWeight",
+      "label": "Graphics rating emphasis",
+      "default": 1,
+      "max": 4,
+      "step": 0.1,
+      "group": "seed",
+      "description": "Give graphics more influence when averaging the categories you actually rated."
+    },
+    {
+      "key": "polishWeight",
+      "label": "Polish rating emphasis",
+      "default": 1,
+      "max": 4,
+      "step": 0.1,
+      "group": "seed",
+      "description": "Give polish more influence when averaging your rated categories."
+    },
+    {
+      "key": "exampleWeight",
+      "label": "Close favorite / highly rated matches",
+      "default": 2.8,
+      "max": 6,
+      "step": 0.1,
+      "group": "match",
+      "description": "Strength of the best matching individual title, rather than the blended library."
+    },
+    {
+      "key": "tagAffinity",
+      "label": "Library tag affinity",
+      "default": 0.75,
+      "max": 4,
+      "step": 0.05,
+      "group": "match",
+      "description": "Strength of tags shared across your library and wishlist."
+    },
+    {
+      "key": "creatorAffinity",
+      "label": "Creator affinity",
+      "default": 0.65,
+      "max": 4,
+      "step": 0.05,
+      "group": "match",
+      "description": "Bonus for creators already favored by your library."
+    },
+    {
+      "key": "engineAffinity",
+      "label": "Engine affinity",
+      "default": 0,
+      "max": 2,
+      "step": 0.05,
+      "group": "match",
+      "description": "Bonus for engines found in your preferred titles."
+    },
+    {
+      "key": "commonTagWeight",
+      "label": "Common tag influence",
+      "default": 0,
+      "max": 1,
+      "step": 0.05,
+      "group": "match",
+      "description": "Include common tags in close matches; rarer tags still carry more information."
+    },
+    {
+      "key": "extraTagPenalty",
+      "label": "Loose match penalty",
+      "default": 0.03,
+      "max": 0.2,
+      "step": 0.01,
+      "group": "match",
+      "description": "Reduce close-match scores for titles with many additional tags."
+    },
+    {
+      "key": "blacklistWeight",
+      "label": "Blacklisted tag penalty",
+      "default": 1,
+      "max": 4,
+      "step": 0.1,
+      "group": "signal",
+      "description": "Downrank tags repeatedly associated with blacklisted titles. Direct blacklist exclusions never change."
+    },
+    {
+      "key": "likesWeight",
+      "label": "Source likes",
+      "default": 0.4,
+      "max": 2,
+      "step": 0.05,
+      "group": "signal",
+      "description": "Small popularity bonus; online rating averages are not used."
+    },
+    {
+      "key": "recencyWeight",
+      "label": "Recent releases",
+      "default": 0.2,
+      "max": 2,
+      "step": 0.05,
+      "group": "signal",
+      "description": "Boost newer releases, fading over 180 days."
+    }
+  ],
+  "presets": [
+    {
+      "id": "balanced",
+      "name": "Balanced",
+      "description": "The original recommendation mix.",
+      "weights": {}
+    },
+    {
+      "id": "favorites-first",
+      "name": "Favorites First",
+      "description": "Focus on your favorites instead of your entire installed library.",
+      "weights": {
+        "favoriteWeight": 2.5,
+        "ratingWeight": 0.8,
+        "installedWeight": 0.1,
+        "wishlistWeight": 0.15,
+        "exampleWeight": 4.5,
+        "tagAffinity": 0.5,
+        "creatorAffinity": 0.35,
+        "engineAffinity": 0.15,
+        "commonTagWeight": 0.3,
+        "likesWeight": 0.15,
+        "recencyWeight": 0.1
+      }
+    },
+    {
+      "id": "highly-rated",
+      "name": "Highly Rated",
+      "description": "Learn primarily from highly rated local titles, emphasizing graphics and polish.",
+      "weights": {
+        "favoriteWeight": 0.25,
+        "ratingWeight": 2.5,
+        "installedWeight": 0.1,
+        "wishlistWeight": 0.1,
+        "graphicsWeight": 1.75,
+        "polishWeight": 1.75,
+        "exampleWeight": 4,
+        "tagAffinity": 0.5,
+        "creatorAffinity": 0.35,
+        "commonTagWeight": 0.25,
+        "likesWeight": 0.15,
+        "recencyWeight": 0.1
+      }
+    },
+    {
+      "id": "close-matches",
+      "name": "Close Matches",
+      "description": "Look for coherent tag and engine matches to your explicit favorites and ratings.",
+      "weights": {
+        "favoriteWeight": 1.5,
+        "ratingWeight": 1.5,
+        "installedWeight": 0.3,
+        "wishlistWeight": 0.2,
+        "exampleWeight": 4.5,
+        "tagAffinity": 0.9,
+        "creatorAffinity": 0.2,
+        "engineAffinity": 0.2,
+        "commonTagWeight": 0.5,
+        "extraTagPenalty": 0.1,
+        "likesWeight": 0.1,
+        "recencyWeight": 0.1
+      }
+    },
+    {
+      "id": "fresh-finds",
+      "name": "Fresh Finds",
+      "description": "Keep personal preferences but give new releases a larger boost.",
+      "weights": {
+        "favoriteWeight": 1.3,
+        "ratingWeight": 1.2,
+        "installedWeight": 0.5,
+        "wishlistWeight": 0.5,
+        "recencyWeight": 1.5,
+        "likesWeight": 0.25,
+        "commonTagWeight": 0.2
+      }
+    }
+  ]
+}

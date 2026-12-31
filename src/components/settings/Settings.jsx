@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import Interface from './Interface.jsx'
 import Library from './Library.jsx'
+import Recommendations from './Recommendations.jsx'
 import ImportSources from './ImportSources.jsx'
 import Appearance from './Appearance.jsx'
 import Metadata from './Metadata.jsx'
@@ -142,6 +143,8 @@ const Settings = () => {
         return <Interface />;
       case "Library":
         return <Library />;
+      case "Recommendations":
+        return <Recommendations />;
       case "Blacklist":
         return <BlacklistSettings />;
       case "Import":

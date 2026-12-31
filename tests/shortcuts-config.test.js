@@ -88,6 +88,30 @@ describe('save-settings shortcuts broadcast', () => {
     expect(ctx.appConfig).toEqual({ ...original, ...unrelated })
   })
 
+  it('saves named recommendation profiles atomically, validates weights, and ignores stale generic saves', async () => {
+    const ctx = makeCtx('')
+    require_(SETTINGS_PATH)(ctx)
+    const payload = [{id:'balanced',weights:{favoriteWeight:2}},
+      {id:'custom-one',name:'My profile',weights:{favoriteWeight:999,likesWeight:-2,recencyWeight:'bad',unknown:4}},
+      {id:'custom-one',name:'duplicate',weights:{favoriteWeight:0}}]
+    writeConfigAtomic.mockImplementationOnce(()=>{throw new Error('disk full')})
+    expect(await handlers['save-recommendation-presets']({},payload)).toMatchObject({success:false})
+    expect(ctx.appConfig.Recommendations).toBeUndefined()
+    expect(sends).toEqual([])
+    const result=await handlers['save-recommendation-presets']({},payload)
+    expect(result.success).toBe(true)
+    expect(result.presets.map(p=>p.id)).toEqual(['balanced','favorites-first','highly-rated','close-matches','fresh-finds','custom-one'])
+    expect(result.presets[0].weights.favoriteWeight).toBe(2)
+    expect(result.presets.at(-1).weights).toMatchObject({favoriteWeight:4,likesWeight:0,recencyWeight:.2})
+    expect(result.presets.at(-1).weights.unknown).toBeUndefined()
+    expect(sends.filter(send=>send.channel==='recommendation-presets-changed')).toHaveLength(2)
+    const saved=ctx.appConfig.Recommendations.presets
+    await handlers['save-settings']({}, {Recommendations:{presets:'[]'}, Library:{downloadsFolder:'elsewhere'}})
+    expect(ctx.appConfig.Recommendations.presets).toBe(saved)
+    const config=await handlers['get-settings']()
+    expect(JSON.parse(config.Recommendations.presets)).toEqual(result.presets)
+  })
+
   it('broadcasts the new bindings once to every window when they change', async () => {
     const bindings = JSON.stringify({ openViewLibrary: ['Ctrl+1'] })
     require_(SETTINGS_PATH)(makeCtx(''))

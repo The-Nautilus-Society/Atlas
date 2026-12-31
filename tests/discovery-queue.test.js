@@ -34,16 +34,16 @@ test('recommended order refreshes at a new queue, not across its key window or r
   const query={filters:{installState:'discovery'}}
   const available=Array.from({length:51},(_,i)=>row(i+1))
   const fetchPage=mockQueue(()=>available)
-  let current=await loadDiscoveryStep(createDiscoverySession(query,true),fetchPage)
+  let current=await loadDiscoveryStep(createDiscoverySession(query,true,'favorites-first'),fetchPage)
   expect(current.queue).toHaveLength(49)
-  expect(fetchPage.mock.calls[0][0].options).toMatchObject({recommendedOrder:true,refreshAffinity:true})
+  expect(fetchPage.mock.calls[0][0].options).toMatchObject({recommendedOrder:true,recommendationPreset:'favorites-first',refreshAffinity:true})
   for(let i=1;i<=50;i++){
     current=await advance(current,fetchPage)
     expect(current.game.catalogKey).toBe('atlas:'+(i+1))
   }
   const ranks=fetchPage.mock.calls.filter(([args])=>args.options.discoveryQueue)
   expect(ranks).toHaveLength(2)
-  expect(ranks[1][0].options).toMatchObject({recommendedOrder:true,refreshAffinity:false})
+  expect(ranks[1][0].options).toMatchObject({recommendedOrder:true,recommendationPreset:'favorites-first',refreshAffinity:false})
   await loadDiscoveryStep(createDiscoverySession(query),fetchPage)
   expect(fetchPage.mock.calls.at(-1)[0].options).toMatchObject({recommendedOrder:false,refreshAffinity:true})
 })

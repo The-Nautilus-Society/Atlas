@@ -1,6 +1,7 @@
+import SameCreatorBadge from '../../../components/library/SameCreatorBadge.jsx';
 import SafeImage from '../../../components/ui/SafeImage.jsx';
 
-const F95BannerTemplate = ({ game, onSelect }) => {
+const F95BannerTemplate = ({ game, onSelect, sameCreator = false }) => {
   // Engine background color mapping based on C# DataTriggers
   const getEngineBackgroundColor = (engine) => {
     const engineColors = {
@@ -173,6 +174,7 @@ const F95BannerTemplate = ({ game, onSelect }) => {
                     React.createElement("span", {
                       className: "fas fa-user mr-1",
                     }),
+                    sameCreator && React.createElement(SameCreatorBadge, { key: "same-creator" }),
                     game.creator || "Unknown",
                   ],
                 }),

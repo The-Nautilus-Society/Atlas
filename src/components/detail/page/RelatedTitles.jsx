@@ -86,6 +86,7 @@ export default function RelatedTitles({groups, mode = null, editing = false, ban
   }
   const creator = visible.creator || []
   const similar = visible.similar || []
+  const creatorKeys = combined ? new Set(creator.map(item=>item.catalogKey)) : null
   const base = combined ? distinct([...creator.slice(0,RELATED_BASE),...similar.slice(0,RELATED_BASE)]) : (visible[active] || []).slice(0,RELATED_BASE)
   const extra = grid && base.length ? (columns - base.length % columns) % columns : 0
   const complete = combined ? visible.creator !== null && visible.similar !== null : visible[active] !== null
@@ -150,7 +151,7 @@ export default function RelatedTitles({groups, mode = null, editing = false, ban
             if(event.key==='Enter'||event.key===' '){event.preventDefault();onSelect(item)}
           }}>
           <div style={{zoom:`calc(100cqw / ${nativeWidth}px)`}}>
-            <GameBanner game={item} templateScope="browse" onSelect={()=>onSelect(item)}/>
+            <GameBanner game={item} templateScope="browse" sameCreator={creatorKeys?.has(item.catalogKey)} onSelect={()=>onSelect(item)}/>
           </div>
         </div>)}
       </div>}
