@@ -235,7 +235,7 @@ test('favorite examples beat the averaged library and coherent matches beat mixe
   expect(keys(onlineRatingFilter)).not.toContain('atlas:2008')
 })
 
-test('new-to-me similar mode filters actual installations and wishlist aliases before top twelve',async()=>{
+test('new-to-me filters acquired titles including uninstalled Steam and wishlist aliases before top twelve',async()=>{
   await atlas(1800,'Exact filter seed','Filter QA','filter-only')
   for(let i=0;i<14;i++){
     const id=1801+i
@@ -247,6 +247,13 @@ test('new-to-me similar mode filters actual installations and wishlist aliases b
   await atlas(1821,'Z Owned missing filter match','Other QA','filter-only')
   await local(2821,1821,'Other QA')
   await run('UPDATE versions SET game_path=? WHERE record_id=?',[path.join(dir,'missing-filter-fixture'),2821])
+  await atlas(1823,'A Owned Steam alias','Other QA','filter-only',JSON.stringify({steam_appids:[91823,91824]}))
+  await run('INSERT INTO games(record_id,title,creator) VALUES(?,?,?)',[2823,'Owned Steam','Other QA'])
+  await run('INSERT INTO steam_mappings(record_id,steam_id) VALUES(?,?)',[2823,91824])
+  await run('INSERT INTO versions(record_id,version,source,source_app_id) VALUES(?,?,?,?)',[2823,'1','steam','91824'])
+  await atlas(1824,'A Installed creator match','Filter QA','filter-only')
+  await local(2824,1824,'Filter QA')
+  await atlas(1825,'Z New creator match','Filter QA','filter-only')
   await atlas(1822,'A Alias filter match','Other QA','filter-only',JSON.stringify({steam_appid:91822}))
   await addWishlistEntry({steam_id:91822,title:'Wish alias'})
   await rebuildCatalogIndex()
@@ -255,7 +262,9 @@ test('new-to-me similar mode filters actual installations and wishlist aliases b
   expect(normal.games.length).toBe(12)
   expect(keys(normal)).not.toContain('atlas:1820')
   const filtered=await getCatalogGames(dir,false,{...options,relatedUnseenOnly:true})
-  expect(keys(filtered)).toEqual(['atlas:1820','atlas:1821'])
+  expect(keys(filtered)).toEqual(['atlas:1820'])
+  const creatorFiltered=await getCatalogGames(dir,false,{...options,relatedMode:'creator',relatedUnseenOnly:true})
+  expect(keys(creatorFiltered)).toEqual(['atlas:1825'])
   expect(filtered.games.every(game=>!game.isWishlisted&&!game.hasInstalledVersion)).toBe(true)
   expect(keys(await getCatalogGames(dir,false,options))).toEqual(keys(normal))
 })
