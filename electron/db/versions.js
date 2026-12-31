@@ -1354,7 +1354,7 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   // internal, never accepted from IPC options or a saved filter.
   const { getCatalogIndexStatus, queryCatalogIndex } = require('./catalogIndex')
   const relatedMode = ['creator', 'similar'].includes(resolved.relatedMode) ? resolved.relatedMode : null
-  const relatedUnseenOnly = relatedMode === 'similar' && resolved.relatedUnseenOnly === true
+  const relatedUnseenOnly = Boolean(relatedMode) && resolved.relatedUnseenOnly === true
   const discovery = resolved.filters?.installState === 'discovery'
   const recommended = discovery && resolved.recommendedOrder === true
   const recommendedBrowse = resolved.filters?.browseSort === 'recommended'
@@ -1369,7 +1369,7 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   const blacklistActive = !scopeRequired && await hasCatalogBlacklist(getDb())
   const loadScope = async (indexedAliases = false) => {
     const scope = await readCatalogLibraryScope(getDb(), {
-      validate: relatedUnseenOnly || (scopeRequired && !discovery), indexedAliases,
+      validate: scopeRequired && !discovery, indexedAliases,
       // Validating queued candidates needs only exact memberships and aliases
       // for these keys. No whole-catalog external-id scan before each advance.
       ...(exactDiscoveryKeys ? {keys: exactDiscoveryKeys} : {}),
@@ -1402,10 +1402,11 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
         if (relatedMode) {
           ranking = await readRelatedProfile(getDb(), scope, resolved.relatedTo, relatedMode)
           if (!ranking) return emptyRelated
-          // Exclude actual installations and wishlist aliases before ranking's
-          // LIMIT, leaving owned-but-uninstalled entries and the normal row intact.
+          // Match Browse Discovery: any acquired local record (including owned
+          // uninstalled Steam titles) or wishlist alias is already known.
+          // Apply before ranking LIMIT; no filesystem walk is needed.
           if (relatedUnseenOnly) ranking.excludeKeys = [...new Set([
-            ...ranking.excludeKeys, ...scope.installedByKey.keys(), ...scope.wishlistKeys,
+            ...ranking.excludeKeys, ...scope.recordsByKey.keys(), ...scope.wishlistKeys,
           ])]
         } else if (useRecommendationCache) {
           const { requestRecommendationCache } = require('./catalogRecommendationCache')
