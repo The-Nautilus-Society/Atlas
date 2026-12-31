@@ -10,9 +10,8 @@ export const normalizeRelatedDisplay = value => ['grid', 'vertical'].includes(va
 
 // Prefetch each bounded row once, independently. The default creator row can
 // appear before similarity scoring completes; toggling or splitting never refetches.
-export function useRelatedTitles(game, enabled = true, unseenOnly = false) {
+function useRelatedGroups(game, enabled, unseenOnly = false) {
   const [result, setResult] = useState(null)
-  const [unseen, setUnseen] = useState(null)
   const recordId = Number(game?.record_id)
   const localId = Number.isSafeInteger(recordId) && recordId > 0 ? recordId : null
   const catalogKey = game?.catalogKey || (game?.atlas_id ? 'atlas:'+game.atlas_id
@@ -30,7 +29,7 @@ export function useRelatedTitles(game, enabled = true, unseenOnly = false) {
     setResult({identity, groups:{creator:null, similar:null}})
     const fetchMode = async mode => {
       const result = await window.electronAPI.getCatalogGames({
-        options: {relatedMode:mode, relatedTo:{catalogKey, recordId:localId}},
+        options: {relatedMode:mode, ...(unseenOnly ? {relatedUnseenOnly:true} : {}), relatedTo:{catalogKey, recordId:localId}},
       })
       return (result?.games || []).map(normalizeGameForRenderer).filter(Boolean)
     }
@@ -44,30 +43,19 @@ export function useRelatedTitles(game, enabled = true, unseenOnly = false) {
       })
     }
     return () => { canceled = true }
-  },[catalogKey,localId,identity,enabled])
-  useEffect(() => {
-    let canceled = false
-    if (!enabled || !unseenOnly || (!catalogKey && !localId)) {
-      setUnseen(null)
-      return
-    }
-    setUnseen(null)
-    window.electronAPI.getCatalogGames({
-      options:{relatedMode:'similar',relatedUnseenOnly:true,relatedTo:{catalogKey,recordId:localId}},
-    }).then(result=>{
-      if (!canceled) setUnseen({identity,games:(result?.games || []).map(normalizeGameForRenderer).filter(Boolean)})
-    }).catch(error=>{
-      if (!canceled) {
-        console.warn('Unseen similar titles unavailable:',error.message)
-        setUnseen({identity,games:[]})
-      }
-    })
-    return ()=>{canceled=true}
   },[catalogKey,localId,identity,enabled,unseenOnly])
-  return {identity, groups, unseenSimilar:unseen?.identity===identity ? unseen.games : null}
+  return {identity, groups}
 }
 
-export default function RelatedTitles({groups, mode = null, editing = false, bannerSize = 480, display = 'row', hideHeading = false, unseenOnly = false, unseenSimilar = null, onToggleUnseen, onSelect}) {
+// Keep the original row available when disabling the global filter. Both
+// filtered groups are queried before their own LIMIT, never trimmed locally.
+export function useRelatedTitles(game, enabled = true, unseenOnly = false) {
+  const normal = useRelatedGroups(game, enabled)
+  const unseen = useRelatedGroups(game, enabled && unseenOnly, true)
+  return {...normal, unseenGroups:unseen.groups}
+}
+
+export default function RelatedTitles({groups, mode = null, editing = false, bannerSize = 480, display = 'row', hideHeading = false, unseenOnly = false, unseenGroups = {creator:null, similar:null}, onToggleUnseen, onSelect}) {
   const [selected, setSelected] = useState('creator')
   const template = useBannerTemplate('browse')
   const nativeWidth = template.type === 'layout' ? getBannerTotalSize(template.value).width : template.value.bannerWidth || 537
@@ -76,19 +64,18 @@ export default function RelatedTitles({groups, mode = null, editing = false, ban
   const active = mode || (groups[selected]?.length ? selected : groups.creator?.length ? 'creator' : 'similar')
   const shared = combined || !mode
   const pending = shared ? groups.creator === null || groups.similar === null : groups[mode] === null
-  const canFilter = (combined || active === 'similar') && Boolean(onToggleUnseen)
+  const canFilter = Boolean(onToggleUnseen)
   const filtering = canFilter && unseenOnly
-  const similarItems = filtering ? unseenSimilar : groups.similar
-  // The similar query normally excludes the same creator. Keep the first
-  // occurrence anyway so a title mapped to both lists cannot get two cards.
+  const visible = filtering ? unseenGroups : groups
+  // Similarity normally excludes the same creator; guard duplicate aliases.
   const seen = new Set()
   const items = combined
-    ? [...(groups.creator || []), ...(similarItems || [])].filter(item => {
+    ? [...(visible.creator || []), ...(visible.similar || [])].filter(item => {
       if (seen.has(item.catalogKey)) return false
       seen.add(item.catalogKey)
       return true
     })
-    : filtering ? unseenSimilar : groups[active]
+    : visible[active]
   const available = combined ? Boolean(groups.creator?.length || groups.similar?.length) : Boolean(groups[active]?.length)
   const heading = combined ? 'Related titles' : names[active]
   if (!available || (shared && groups.creator === null)) return pending
@@ -105,14 +92,16 @@ export default function RelatedTitles({groups, mode = null, editing = false, ban
             aria-pressed={active === key} disabled={!groups[key]?.length}
             className={'rounded border border-border px-3 py-1 text-sm disabled:opacity-40 '+(active === key ? 'bg-selected' : 'bg-primary hover:bg-selected')}
             onClick={()=>setSelected(key)}>{label}{groups[key] === null ? '…' : ''}</button>)}
-        {canFilter && <button type="button" aria-pressed={unseenOnly}
-          title={combined ? "Hide installed and wishlisted similar titles; same creator is unchanged" : "Hide installed and wishlisted titles"} className={'ml-auto rounded border border-border px-2 py-1 text-xs '+(unseenOnly?'bg-selected':'bg-primary hover:bg-selected')}
-          onClick={()=>onToggleUnseen(!unseenOnly)}>New to me</button>}
+        {canFilter && <button type="button" role="switch" aria-checked={unseenOnly} aria-label="New to me"
+          title="Hide library titles (including owned games not installed) and wishlisted titles" className="ml-auto inline-flex items-center gap-2 rounded-full border border-border px-2 py-1 text-xs hover:bg-tertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          onClick={()=>onToggleUnseen(!unseenOnly)}>
+          New to me <span aria-hidden="true" className={'relative inline-block w-9 h-5 rounded-full border border-border '+(unseenOnly?'bg-accent':'bg-tertiary')}><span className={'absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full bg-white shadow transition-transform '+(unseenOnly?'translate-x-4':'')}/></span>
+          <span aria-hidden="true">{unseenOnly?'On':'Off'}</span>
+        </button>}
       </div>}
-      {combined && similarItems === null && <p role="status" className="p-2 text-sm text-muted">{filtering ? 'Finding new similar titles…' : 'Loading similar titles…'}</p>}
-      {combined && filtering && similarItems?.length === 0 && <p className="p-2 text-sm text-muted">No uninstalled, non-wishlisted similar titles.</p>}
-      {!combined && filtering && items === null ? <p role="status" className="p-2 text-sm text-muted">Finding new similar titles…</p>
-        : !combined && filtering && !items.length ? <p className="p-2 text-sm text-muted">No uninstalled, non-wishlisted matches.</p>
+      {combined && visible.creator === null ? <p role="status" className="p-2 text-sm text-muted">Finding new related titles…</p>
+        : items === null ? <p role="status" className="p-2 text-sm text-muted">Finding new related titles…</p>
+        : filtering && items.length === 0 && (!combined || visible.similar !== null) ? <p className="p-2 text-sm text-muted">No new matches.</p>
         : items.length > 0 && <div className={grid ? 'grid gap-3 py-2' : vertical ? 'flex flex-col gap-3 overflow-y-auto overflow-x-hidden py-2' : 'flex gap-3 overflow-x-auto overflow-y-hidden py-2'}
         style={grid ? {gridTemplateColumns:thumbnailGridColumns(cap,items.length)} : vertical ? {maxHeight:'min(60vh, 480px)'} : undefined}
         data-testid="related-banner-row" data-display={display}>
@@ -125,6 +114,7 @@ export default function RelatedTitles({groups, mode = null, editing = false, ban
           </div>
         </div>)}
       </div>}
+      {combined && visible.creator !== null && visible.similar === null && <p role="status" className="p-2 text-sm text-muted">{filtering ? 'Finding new similar titles…' : 'Loading similar titles…'}</p>}
     </section>
   </div>
 }

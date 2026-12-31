@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Fix the global New to me filter across combined, tabbed, and split Related Titles: exclude acquired library records (including owned but uninstalled Steam titles) and wishlist aliases before ranking, with a persistent, clearly labelled pill switch (#606, #588).
+
 - Add an optional combined Related Titles list that displays same-creator titles first and similar titles afterward in the same panel; retain tabbed and separate-panel modes, individual display preferences, and the New to me filter for similar titles (#606, #588).
 
 - Fix detail panel settings dropdowns so selected values and native option lists use theme foreground and background colors (#606).

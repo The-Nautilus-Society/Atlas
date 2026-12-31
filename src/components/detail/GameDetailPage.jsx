@@ -1361,7 +1361,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const renderRelated = (id, mode) => {
     const available = mode && mode !== 'combined' ? related.groups[mode] === null || Boolean(related.groups[mode]?.length) : relatedAvailable
     return onOpenRelated && !navigation?.discovery && (available || editingLayout)
-      ? <RelatedTitles key={related.identity} groups={related.groups} mode={mode} editing={editingLayout} bannerSize={widthForPanel(id)} display={displayForPanel(id)} hideHeading={hideHeading(id)} unseenOnly={relatedUnseenOnly} unseenSimilar={related.unseenSimilar} onToggleUnseen={value=>updatePanel('related',{unseenOnly:value})} onSelect={onOpenRelated}/>
+      ? <RelatedTitles key={related.identity} groups={related.groups} mode={mode} editing={editingLayout} bannerSize={widthForPanel(id)} display={displayForPanel(id)} hideHeading={hideHeading(id)} unseenOnly={relatedUnseenOnly} unseenGroups={related.unseenGroups} onToggleUnseen={value=>updatePanel('related',{unseenOnly:value})} onSelect={onOpenRelated}/>
       : editingLayout ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">{mode === 'creator' ? 'Same creator' : mode === 'similar' ? 'Similar titles' : 'Related titles'}</h2><p className="text-sm text-muted">Unavailable in this view.</p></section> : null
   }
   const headingOption = id => <label className="flex items-center gap-2"><input type="checkbox" checked={!hideHeading(id)} onChange={e => updatePanel(id, {hideHeading:!e.target.checked})}/> Show panel heading and count</label>
