@@ -1,17 +1,5 @@
-// About modal for the main window. Reachable from the "About" nav item
-// (right-hand group in the topnav layout, below Settings in the sidebar
-// layout — see navItems.js / TopNav.jsx / Sidebar.jsx). Gives a short
-// description of Atlas (mirroring the GitHub landing page), external links
-// to the community/support destinations, a stubbed Help wiki link, and a
-// short note on how to file issues. Can also re-launch the interactive
-// welcome tour via onReplayTour.
-//
-// All outbound links go through window.electronAPI.openExternalUrl so they
-// open in the user's real browser rather than inside an Electron window
-// (same pattern used by the game-details external links).
-
+// About content displayed inside the main client changelog's About tab.
 import { useState } from 'react'
-import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 import atlasLogoUrl from '../../assets/images/atlas_logo_full.svg'
 import { LINKS } from '../../utils/links.js'
 
@@ -77,57 +65,21 @@ const LinkRow = ({ label, description, onClick, icon }) => (
   </button>
 )
 
-// `onShowReleaseNotes` is optional and the button is hidden when it or the
-// notes are absent. It exists so the release notes stay reachable after they
-// have been dismissed, and -- more to the point -- for users who switched the
-// startup popup off in Settings. Without a way back in, switching that setting
-// off would make every note the developer writes permanently unreadable, which
-// would quietly undo the reason for writing them.
-const AboutModal = ({ open, onClose, version, onReplayTour, onShowReleaseNotes }) => {
+// Keep version information, community links, licenses and tour actions in
+// the same content that was previously shown in the stand-alone About modal.
+const AboutContent = ({ onClose, version, onReplayTour, onShowReleaseNotes }) => {
   const [showLicenses, setShowLicenses] = useState(false)
-  useEscapeKey(onClose, open)
-
-  if (!open) return null
 
   return (
-    <div
-      className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[2600] p-4"
-      onClick={onClose}
-    >
-      <div
-        className="bg-secondary rounded-cardTheme w-full max-w-xl max-h-[92vh] overflow-y-auto text-text shadow-lg border border-border"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4 p-5 pb-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex-shrink-0 w-10 h-10 rounded-cardTheme bg-primary flex items-center justify-center overflow-hidden">
-              <img
-                src={atlasLogoUrl}
-                alt="Atlas"
-                className="w-8 h-8 object-contain select-none"
-                draggable={false}
-              />
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-lg font-semibold leading-tight">About Atlas</h2>
-              {version && (
-                <p className="text-xs text-muted">
-                  Version {version} <span className="text-warning">β</span>
-                </p>
-              )}
-            </div>
+    <div>
+        <div className="flex items-start gap-3 p-5 pb-3">
+          <div className="flex-shrink-0 w-10 h-10 rounded-cardTheme bg-primary flex items-center justify-center overflow-hidden">
+            <img src={atlasLogoUrl} alt="Atlas" className="w-8 h-8 object-contain select-none" draggable={false}/>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-buttonTheme hover:bg-tertiary transition-colors"
-          >
-            <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
-            </svg>
-          </button>
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold leading-tight">About Atlas</h2>
+            {version && <p className="text-xs text-muted">Version {version} <span className="text-warning">β</span></p>}
+          </div>
         </div>
 
         {/* Description */}
@@ -281,9 +233,8 @@ const AboutModal = ({ open, onClose, version, onReplayTour, onShowReleaseNotes }
             </button>
           </div>
         </div>
-      </div>
     </div>
   )
 }
 
-export default AboutModal
+export default AboutContent

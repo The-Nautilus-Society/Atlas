@@ -14,6 +14,7 @@
 import { buildExternalLinks, groupLinksByParent } from './externalLinks.js'
 import { getMappedSteamAppId, getMappedGogId } from './page/gameDetailUtils.js'
 import gogLogo from '../../assets/icons/gog_logo.svg'
+import { buildThreadUrl } from '../downloads/threadUrl.js'
 
 export const isValidHttpUrl = (url) => /^https?:\/\//i.test(String(url || '').trim())
 
@@ -62,14 +63,15 @@ export const buildGameLinks = (game = {}) => {
     links.push(link)
   }
 
-  const siteUrl = String(game.siteUrl || game.site_url || '').trim()
+  const storedSite = String(game.siteUrl || game.site_url || '').trim()
+  const siteUrl = buildThreadUrl({ siteUrl: storedSite, f95Id: game.f95_id || game.f95Id })
   if (isValidHttpUrl(siteUrl)) {
     const isLc = siteUrl.includes('lewdcorner.com')
     const displayId = threadIdFromUrl(
-      isLc ? (game.lc_id || game.lcId || siteUrl) : (game.f95_id || siteUrl),
+      isLc ? (game.lc_id || game.lcId || game.lewdCornerId || siteUrl) : (game.f95_id || game.f95Id || siteUrl),
     )
     push({
-      key: 'f95_thread',
+      key: isLc ? 'lewdcorner' : 'f95_thread',
       label: isLc ? 'LewdCorner' : 'F95 Thread',
       value: displayId || siteUrl,
       url: siteUrl,
@@ -77,9 +79,19 @@ export const buildGameLinks = (game = {}) => {
     })
   }
 
-  const lewdCornerUrl = String(game.lewdCornerSiteUrl || game.lewdcornerSiteUrl || '').trim()
+  // Catalog imports may only have numerical mappings, with no stored URLs.
+  // Keep both providers independently accessible without repeating a stored
+  // LewdCorner thread if it was already the primary site.
+  if (siteUrl.includes('lewdcorner.com')) {
+    const f95Url = buildThreadUrl({ f95Id: game.f95_id || game.f95Id })
+    if (f95Url) push({ key:'f95_thread', label:'F95 Thread', value:threadIdFromUrl(f95Url), url:f95Url, icon:'fas fa-comments' })
+  }
+  const lewdCornerUrl = buildThreadUrl({
+    lewdCornerSiteUrl: game.lewdCornerSiteUrl || game.lewdcornerSiteUrl || (siteUrl.includes('lewdcorner.com') ? siteUrl : ''),
+    lcId: game.lc_id || game.lcId || game.lewdCornerId,
+  })
   if (isValidHttpUrl(lewdCornerUrl)) {
-    const displayId = threadIdFromUrl(game.lc_id || game.lcId || lewdCornerUrl)
+    const displayId = threadIdFromUrl(game.lc_id || game.lcId || game.lewdCornerId || lewdCornerUrl)
     push({
       key: 'lewdcorner',
       label: 'LewdCorner',

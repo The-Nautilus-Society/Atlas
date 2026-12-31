@@ -25,7 +25,7 @@ export default function AppUpdateControls({ version, notice, busy, onChangelog, 
           : status === 'package_not_ready' ? 'Update not ready'
             : text
   const label = ['available', 'downloaded'].includes(status) ? appUpdateInstallLabel(status) : labels[status]
-  const tooltip = 'Left click: changelog · Right click: check for updates · Middle click: installed release'
+  const tooltip = 'Left click: changelog / about · Right click: check for updates · Middle click: installed release'
   return (
     <div className="flex min-w-0 items-center gap-2 -webkit-app-region-no-drag">
       {visible && status && (
@@ -38,7 +38,7 @@ export default function AppUpdateControls({ version, notice, busy, onChangelog, 
           )}
         </div>
       )}
-      <button type="button" aria-label={`Atlas ${version}: open changelog`} title={tooltip}
+      <button type="button" aria-label={`Atlas ${version}: open changelog`} title={tooltip} data-tour="Changelog"
         className="shrink-0 whitespace-nowrap text-xs text-text hover:text-accent hover:underline"
         onClick={onChangelog}
         onContextMenu={(event) => { event.preventDefault(); onCheck() }}

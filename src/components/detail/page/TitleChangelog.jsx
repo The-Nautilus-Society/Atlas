@@ -3,6 +3,14 @@ import { useEscapeKey } from '../../../hooks/useEscapeKey.js'
 import { PREVIEW_BACK_EVENT } from '../../../lib/keyboardShortcuts.js'
 import { htmlToText, compareVersions, sortVersionsDesc } from './gameDetailUtils.js'
 
+// Recognise a whole season/chapter/episode heading, with an optional title prefix.
+function episodicVersion(value) {
+  const match = /^(?:[^()\n]{1,80}\s*\()?s(?:eason)?\s*(\d+)\s*[- ]?\s*c(?:h(?:apter)?\.?)?\s*(\d+)\s*[- ]?\s*e(?:p(?:isode)?\.?)?\s*(\d+(?:\.\d+)*)(?:\s*[- ]?\s*(f(?:inal)?|b(?:eta)?\s*\d+))?\)?\s*:?$/i.exec(String(value || '').trim())
+  if (!match) return null
+  const suffix = (match[4] || '').toLowerCase()
+  return { core: [match[1], match[2], match[3]].join('.'), revision: /^b/.test(suffix) ? Number(suffix.replace(/\D/g, '')) : /^f/.test(suffix) ? Infinity : null }
+}
+
 // Group the already-sanitized text at display time so old cache rows need no
 // migration or network refresh. Only standalone versions count as headings;
 // ordinary notes (including version numbers mid-sentence) remain untouched.
@@ -11,7 +19,7 @@ function changelogSections(text, version) {
   let section = { title: 'Version history', lines: [] }
   for (const line of text.split(/\r?\n/)) {
     const heading = line.trim()
-    if (/^(?:(?:changelog\s+)?v(?:ersion)?\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)(?:[a-z]\d*)?(?:[-+][\w.-]+)?\s*:?$/i.test(heading)) {
+    if (/^(?:(?:changelog\s+)?v(?:ersion)?\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)(?:[a-z]\d*)?(?:[-+][\w.-]+)?\s*:?$/i.test(heading) || episodicVersion(heading)) {
       if (section.lines.some(line => line.trim()) || section.title !== 'Version history') sections.push(section)
       section = { title: heading, lines: [] }
     } else {
@@ -26,6 +34,15 @@ function changelogSections(text, version) {
 // Only compare recognised numeric version cores; incomparable labels and
 // different suffixes on the same core stay visible rather than hiding notes.
 function changelogVersionOrder(title, baseline) {
+  const episode = episodicVersion(title), episodeBaseline = episodicVersion(baseline)
+  if (episode || episodeBaseline) {
+    if (!episode || !episodeBaseline) return null
+    const order = compareVersions(episode.core, episodeBaseline.core)
+    if (order) return order
+    if (episode.revision === episodeBaseline.revision) return 0
+    if (episode.revision === null || episodeBaseline.revision === null) return null
+    return episode.revision > episodeBaseline.revision ? 1 : -1
+  }
   const parse = value => /^(?:changelog\s+)?(?:v(?:ersion)?\s*)?(\d+(?:\.\d+)*)([a-z]\d*|[-+][\w.-]+)?\s*:?$/i.exec(String(value || '').trim())
   const left = parse(title), right = parse(baseline)
   if (!left || !right) return null
@@ -36,6 +53,7 @@ function changelogVersionOrder(title, baseline) {
 // Use the same modal geometry and release-card style as Atlas's own changelog.
 export default function TitleChangelog({ game, selectedVersion, onClose }) {
   const closeButton = useRef(null)
+  const scrollBody = useRef(null)
   useEscapeKey(onClose)
   // Spend a Back shortcut on the overlay before it can navigate the title.
   useEffect(() => {
@@ -69,6 +87,22 @@ export default function TitleChangelog({ game, selectedVersion, onClose }) {
     const order = changelogVersionOrder(section.title, baseline)
     return order === null || order > 0
   }) : sections
+  useLayoutEffect(() => {
+    const body = scrollBody.current
+    if (!body) return
+    const cards = [...body.querySelectorAll('details')]
+    cards.forEach((card, index) => { card.open = index === 0 })
+    body.scrollTop = 0
+    if (!body.clientHeight) return
+    const padding = parseFloat(getComputedStyle(body).paddingBottom) || 0
+    for (const card of cards.slice(1, 5)) {
+      card.open = true
+      if (card.getBoundingClientRect().bottom > body.getBoundingClientRect().top + body.clientHeight - padding) {
+        card.open = false
+        break
+      }
+    }
+  }, [threadId, effectiveMode, changelog])
   // Cache reads are local; navigating through Browse never starts a network batch.
   useEffect(() => {
     if (!hasThread) return
@@ -141,10 +175,16 @@ export default function TitleChangelog({ game, selectedVersion, onClose }) {
           </div>
           {current?.status && <p role="status" className="mt-2 text-xs text-muted">{current.status}</p>}
         </header>
-        <div className="min-h-0 space-y-2 overflow-y-auto px-4 py-3 text-sm">
+        <div ref={scrollBody} className="min-h-0 space-y-2 overflow-y-auto px-4 py-3 text-sm">
           {visibleSections.map((section, index) => (
             <details key={`${effectiveMode}:${index}:${section.title}`} open={index === 0}
-              className="rounded-cardTheme border border-border bg-canvas px-4 py-3">
+              onClick={event => {
+                if (event.defaultPrevented || event.target.closest?.('summary, a, button, input, select, textarea, label, [role="button"], [role="link"], [contenteditable="true"]')) return
+                const selection = window.getSelection()
+                if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
+                event.currentTarget.open = !event.currentTarget.open
+              }}
+              className="rounded-cardTheme border border-border bg-canvas px-4 py-3 cursor-pointer">
               <summary className="cursor-pointer font-semibold">{section.title}</summary>
               <div className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted">
                 {section.lines.join('\n').trim()}

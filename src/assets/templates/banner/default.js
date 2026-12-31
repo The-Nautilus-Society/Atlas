@@ -217,4 +217,5 @@ const CustomBannerTemplate = ({ game, onSelect }) => {
   );
 };
 
+CustomBannerTemplate.bannerWidth = 537;
 export default CustomBannerTemplate;

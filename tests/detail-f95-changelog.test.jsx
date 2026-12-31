@@ -87,3 +87,22 @@ test('mapped Back closes the changelog before the detail page', () => {
   expect(window.dispatchEvent(event)).toBe(false)
   expect(onClose).toHaveBeenCalledOnce()
 })
+
+test('episode headings split cached history and compare known betas and finals', () => {
+  const game = { title: 'Example', versions: [{ version: 'S2 Ch.1 Ep.13 B6', version_id: 1, isInstalled: true }],
+    changelog: 'VWM (S2-C1-E13-F)\nFinal notes\nVWM (S2-C1-E13-B7)\nBeta notes\nVWM (S2-C1-E13-B6)\nInstalled notes\nWVM (S2-C1-E12.1)\nPatch notes\nv0.10.0.1\nOld numeric format' }
+  const { container } = render(<TitleChangelog game={game} />)
+  const headings = () => [...container.querySelectorAll('summary')].map(el => el.textContent)
+  expect(headings()).toEqual(['VWM (S2-C1-E13-F)', 'VWM (S2-C1-E13-B7)', 'VWM (S2-C1-E13-B6)', 'WVM (S2-C1-E12.1)', 'v0.10.0.1'])
+  fireEvent.change(screen.getByRole('combobox', { name: 'Changelog filter' }), { target: { value: 'installed' } })
+  expect(headings()).toEqual(['VWM (S2-C1-E13-F)', 'VWM (S2-C1-E13-B7)', 'v0.10.0.1'])
+})
+test('clicking card body toggles the disclosure', () => {
+  const { container } = render(<TitleChangelog game={{ title: 'Example', changelog: 'v2\nFixed menu\nv1\nAdded settings' }} />)
+  const card=container.querySelector('details')
+  expect(card.open).toBe(true)
+  fireEvent.click(screen.getByText('Fixed menu'))
+  expect(card.open).toBe(false)
+  fireEvent.click(card)
+  expect(card.open).toBe(true)
+})

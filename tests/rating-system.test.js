@@ -110,10 +110,13 @@ test('the detail page shows both ratings and defaults to Unrated', () => {
     path.join(__dirname, '..', 'src', 'components', 'detail', 'GameDetailPage.jsx'),
     'utf8',
   )
-  expect(page).toContain('Online Rating')
-  expect(page).toContain('Personal Rating')
+  const bar = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'detail', 'page', 'ActionBar.jsx'), 'utf8')
+  expect(bar).toContain('Online Rating')
+  expect(bar).toContain('Personal Rating')
+  expect(page).toContain('onlineRating={onlineRating}')
+  expect(page).toContain('personalRating={personalRatingsOverall}')
   expect(page).toContain('<RatingModal')
-  expect(page).toMatch(/'Unrated'/)
+  expect(bar).toMatch(/'Unrated'/)
 })
 
 // The detail page had its own copy of the averaging rule, and the copy was the

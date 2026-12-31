@@ -2,7 +2,7 @@ import useImageFallback from '../../../hooks/useImageFallback.js'
 import SafeImage from '../../ui/SafeImage.jsx'
 import GalleryPosition from './GalleryPosition.jsx'
 
-export default function HeroBanner({ game, heroOverride = null, logoOverride = null, bannerRef, bannerDimsRef, bannerMask, onLoad, onBack, showBack = true, navigation = null }) {
+export default function HeroBanner({ game, heroOverride = null, logoOverride = null, bannerRef, bannerDimsRef, bannerMask, onLoad, onBack, showBack = true, navigation = null, externalLinks = null }) {
   // When the hero is Steam key-art, zoom it slightly so it fills the frame the
   // way Steam presents library_hero (which has built-in padding).
   const isSteamHero = !!(game.steam_appid || game.steam_id || heroOverride)
@@ -82,6 +82,8 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
         </button>
         {showBack && <GalleryPosition navigation={navigation} />}
       </div>
+
+      {externalLinks && <div className="absolute top-3 right-3 z-20 max-w-[70%]">{externalLinks}</div>}
 
       {/* Title / logo. Steam provides a logo_placement (pinned corner + size %);
           when present we honor it, otherwise fall back to bottom-left. Bottom

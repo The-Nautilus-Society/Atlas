@@ -1,3 +1,4 @@
+import ProviderIcon from '../ProviderIcon.jsx'
 import f95Logo from '../../../assets/images/f95_full.png'
 import atlasLogo from '../../../assets/images/atlas_logo_full.svg'
 import GogIcon from '../../ui/GogIcon.jsx'
@@ -154,11 +155,7 @@ export default function MappingsTab({ game, onAddMapping, onEditExternalLinks })
                 {otherLinks.map((link) => (
                   <tr key={link.key} className="border-b border-border">
                     <td className="p-2 w-10 text-center">
-                      {link.iconImage ? (
-                        <GogIcon size={16} className="inline-block" />
-                      ) : (
-                        <i className={link.icon} aria-hidden="true"></i>
-                      )}
+                      <ProviderIcon link={link} size={16} />
                     </td>
                     <td className="p-2">{link.label}</td>
                     <td className="p-2">

@@ -114,6 +114,16 @@ describe('f95 challenge fallback', () => {
     expect(result.version).toBe('v21.0.0 wip.8194')
   })
 
+  it('automatic refresh stops on challenge without opening an interactive window', async () => {
+    const { windowStub } = installStubs({ windowHtml: f95page('true', bodyWithMega) })
+    const updateLinks = fresh('../electron/ipc/updateLinks.js')
+    vi.stubGlobal('fetch', vi.fn(async () => challengeResponse()))
+    await expect(updateLinks.getUpdateLinks('308445', { force: true, background: true })).rejects.toMatchObject({ code: 'CHALLENGE_REQUIRED' })
+    expect(windowStub.fetchThreadHtmlViaWindow).not.toHaveBeenCalled()
+    await expect(updateLinks.getUpdateLinks('308445', { force: true })).resolves.toMatchObject({ ok: true })
+    expect(windowStub.fetchThreadHtmlViaWindow).toHaveBeenCalledTimes(1)
+  })
+
   it('throws the 403 when no window runtime is available', async () => {
     installStubs({ windowHtml: null })
     const updateLinks = fresh('../electron/ipc/updateLinks.js')

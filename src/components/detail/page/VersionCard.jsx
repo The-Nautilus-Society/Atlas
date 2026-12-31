@@ -1,5 +1,8 @@
+import { useEffect, useRef, useState } from 'react'
+import { PREVIEW_BACK_EVENT } from '../../../lib/keyboardShortcuts.js'
 import PlaystatePicker from '../../ui/PlaystatePicker.jsx'
 import { formatPlaytime, iconBtn } from './gameDetailUtils.js'
+import VersionContextMenu, { VersionSteamBadge, versionHasSteam } from './VersionContextMenu.jsx'
 
 // One row in the Versions panel.
 //
@@ -17,7 +20,38 @@ export default function VersionCard({
   onSelect,
   onSetPlaystate,
   onOpenFolder,
+  getSteamAppId, onOpenSteam, onVersionProperties, onUninstallSteam, onActionsOpenChange,
 }) {
+  const [point, setPoint] = useState(null)
+  const actionsOpen = point !== null
+  const onActionsOpenChangeRef = useRef(onActionsOpenChange)
+  useEffect(() => { onActionsOpenChangeRef.current = onActionsOpenChange }, [onActionsOpenChange])
+  useEffect(() => {
+    if (!actionsOpen) return undefined
+    onActionsOpenChangeRef.current?.(true)
+    const back = event => {
+      if (event.defaultPrevented) return
+      event.preventDefault()
+      setPoint(null)
+    }
+    const key = event => { if (event.key === 'Escape') back(event) }
+    window.addEventListener(PREVIEW_BACK_EVENT, back, true)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener(PREVIEW_BACK_EVENT, back, true)
+      window.removeEventListener('keydown', key, true)
+      onActionsOpenChangeRef.current?.(false)
+    }
+  }, [actionsOpen])
+  const steamLink = onOpenSteam && versionHasSteam(version, getSteamAppId)
+  const hasActions = Boolean(onVersionProperties || onUninstallSteam || steamLink || onOpenFolder && version.game_path || canManageLocalTitle && version.version_id && onSetPlaystate)
+  const openActions = (event, caret = false) => {
+    if (!hasActions || event.defaultPrevented) return
+    event.preventDefault()
+    event.stopPropagation()
+    const rect = event.currentTarget.getBoundingClientRect()
+    setPoint(caret ? { x: rect.right, y: rect.bottom } : { x: event.clientX, y: event.clientY })
+  }
   const installed = version.isInstalled !== false
   // The playstate control and the folder button answer to different conditions,
   // so they are asked separately. Folding them into one made the folder button
@@ -33,16 +67,17 @@ export default function VersionCard({
     : 'Open Folder — this version\u2019s folder is missing'
 
   return (
-    <div className={`border transition-colors ${isSelected ? 'border-accent bg-selected' : 'border-border bg-primary'}`}>
+    <div className={`border transition-colors ${isSelected ? 'border-accent bg-selected' : 'border-border bg-primary'}`} onContextMenu={openActions}>
+      <div className="flex items-center">
       <button
         onClick={onSelect}
-        className={`w-full text-left p-3 transition-colors ${isSelected ? 'bg-selected' : 'bg-primary hover:bg-selected'}`}
+        className={`min-w-0 flex-1 text-left p-3 transition-colors ${isSelected ? 'bg-selected' : 'bg-primary hover:bg-selected'}`}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
           <span style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 7 }}>
             {isSelected && <i className="fas fa-play" style={{ fontSize: 9, color: 'var(--color-accent,#86a8e7)' }}></i>}
             {version.version || 'Unknown version'}
-            {version.source === 'steam' && (
+            {version.source === 'steam' && !steamLink && (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, color: 'var(--color-muted)', border: '1px solid var(--color-border)', borderRadius: 3, padding: '1px 5px' }}>
                 <i className="fab fa-steam" style={{ fontSize: 10 }}></i> Steam
               </span>
@@ -59,6 +94,10 @@ export default function VersionCard({
         <div style={{ fontSize: 11, color: 'var(--color-text)', marginTop: 3 }}>{formatPlaytime(version.version_playtime)}</div>
         <div style={{ fontSize: 11, color: 'var(--color-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{version.game_path || 'No path set'}</div>
       </button>
+        {steamLink && <VersionSteamBadge version={version} getSteamAppId={getSteamAppId} onOpenSteam={onOpenSteam} />}
+        {hasActions && <button type="button" title="Version actions" aria-label={`Actions for ${version.version || 'this version'}`}
+          className="px-2 py-1 text-muted hover:bg-secondary" onClick={event => openActions(event, true)}>⋯</button>}
+      </div>
       {(showPlaystate || showFolder) && (
         // Wraps so a narrow window (or a phone) puts the folder button on its own
         // line rather than squeezing the playstate pill.
@@ -85,6 +124,10 @@ export default function VersionCard({
           )}
         </div>
       )}
+      {point && <VersionContextMenu version={version} point={point} onClose={() => setPoint(null)} getSteamAppId={getSteamAppId}
+        onOpenSteam={onOpenSteam} onOpenFolder={onOpenFolder}
+        onVersionProperties={onVersionProperties} onUninstallSteam={onUninstallSteam}
+        onSetPlaystate={showPlaystate && onSetPlaystate ? (_version, next) => onSetPlaystate(next) : undefined} />}
     </div>
   )
 }
