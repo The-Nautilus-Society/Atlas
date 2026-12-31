@@ -72,31 +72,48 @@ export default function RelatedTitles({groups, mode = null, editing = false, ban
   const template = useBannerTemplate('browse')
   const nativeWidth = template.type === 'layout' ? getBannerTotalSize(template.value).width : template.value.bannerWidth || 537
   const names = {creator:'Same creator', similar:'Similar titles'}
+  const combined = mode === 'combined'
   const active = mode || (groups[selected]?.length ? selected : groups.creator?.length ? 'creator' : 'similar')
-  const pending = mode ? groups[mode] === null : groups.creator === null || groups.similar === null
-  const filtering = active === 'similar' && unseenOnly && Boolean(onToggleUnseen)
-  const items = filtering ? unseenSimilar : groups[active]
-  if ((!groups[active]?.length || (!mode && groups.creator === null))) return pending
-    ? <div className="text-sm text-muted" role="status">Loading {mode ? names[mode].toLowerCase() : 'related titles'}…</div>
-    : editing ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">{mode ? names[mode] : 'Related titles'}</h2><p className="text-sm text-muted">No matching titles for this game.</p></section> : null
+  const shared = combined || !mode
+  const pending = shared ? groups.creator === null || groups.similar === null : groups[mode] === null
+  const canFilter = (combined || active === 'similar') && Boolean(onToggleUnseen)
+  const filtering = canFilter && unseenOnly
+  const similarItems = filtering ? unseenSimilar : groups.similar
+  // The similar query normally excludes the same creator. Keep the first
+  // occurrence anyway so a title mapped to both lists cannot get two cards.
+  const seen = new Set()
+  const items = combined
+    ? [...(groups.creator || []), ...(similarItems || [])].filter(item => {
+      if (seen.has(item.catalogKey)) return false
+      seen.add(item.catalogKey)
+      return true
+    })
+    : filtering ? unseenSimilar : groups[active]
+  const available = combined ? Boolean(groups.creator?.length || groups.similar?.length) : Boolean(groups[active]?.length)
+  const heading = combined ? 'Related titles' : names[active]
+  if (!available || (shared && groups.creator === null)) return pending
+    ? <div className="text-sm text-muted" role="status">Loading {shared ? 'related titles' : names[mode].toLowerCase()}…</div>
+    : editing ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">{shared ? 'Related titles' : names[mode]}</h2><p className="text-sm text-muted">No matching titles for this game.</p></section> : null
   const cap = normalizeRelatedBannerSize(bannerSize)
   const grid = display === 'grid'
   const vertical = display === 'vertical'
   return <div className="min-w-0" data-testid="related-titles">
-    <section aria-label={names[active]} className="border border-border bg-secondary p-2 min-w-0">
-      {(!mode || !hideHeading || (active === 'similar' && onToggleUnseen)) && <div className="flex items-center gap-2 mb-2 flex-wrap">
-        {mode ? !hideHeading && <h2 className="text-lg font-semibold">{names[active]}</h2>
+    <section aria-label={heading} className="border border-border bg-secondary p-2 min-w-0">
+      {(!mode || !hideHeading || canFilter) && <div className="flex items-center gap-2 mb-2 flex-wrap">
+        {mode ? !hideHeading && <h2 className="text-lg font-semibold">{heading}</h2>
           : Object.entries(names).map(([key,label]) => <button key={key} type="button"
             aria-pressed={active === key} disabled={!groups[key]?.length}
             className={'rounded border border-border px-3 py-1 text-sm disabled:opacity-40 '+(active === key ? 'bg-selected' : 'bg-primary hover:bg-selected')}
             onClick={()=>setSelected(key)}>{label}{groups[key] === null ? '…' : ''}</button>)}
-        {active === 'similar' && onToggleUnseen && <button type="button" aria-pressed={unseenOnly}
-          title="Hide installed and wishlisted titles" className={'ml-auto rounded border border-border px-2 py-1 text-xs '+(unseenOnly?'bg-selected':'bg-primary hover:bg-selected')}
+        {canFilter && <button type="button" aria-pressed={unseenOnly}
+          title={combined ? "Hide installed and wishlisted similar titles; same creator is unchanged" : "Hide installed and wishlisted titles"} className={'ml-auto rounded border border-border px-2 py-1 text-xs '+(unseenOnly?'bg-selected':'bg-primary hover:bg-selected')}
           onClick={()=>onToggleUnseen(!unseenOnly)}>New to me</button>}
       </div>}
-      {filtering && items === null ? <p role="status" className="p-2 text-sm text-muted">Finding new similar titles…</p>
-        : filtering && !items.length ? <p className="p-2 text-sm text-muted">No uninstalled, non-wishlisted matches.</p>
-        : <div className={grid ? 'grid gap-3 py-2' : vertical ? 'flex flex-col gap-3 overflow-y-auto overflow-x-hidden py-2' : 'flex gap-3 overflow-x-auto overflow-y-hidden py-2'}
+      {combined && similarItems === null && <p role="status" className="p-2 text-sm text-muted">{filtering ? 'Finding new similar titles…' : 'Loading similar titles…'}</p>}
+      {combined && filtering && similarItems?.length === 0 && <p className="p-2 text-sm text-muted">No uninstalled, non-wishlisted similar titles.</p>}
+      {!combined && filtering && items === null ? <p role="status" className="p-2 text-sm text-muted">Finding new similar titles…</p>
+        : !combined && filtering && !items.length ? <p className="p-2 text-sm text-muted">No uninstalled, non-wishlisted matches.</p>
+        : items.length > 0 && <div className={grid ? 'grid gap-3 py-2' : vertical ? 'flex flex-col gap-3 overflow-y-auto overflow-x-hidden py-2' : 'flex gap-3 overflow-x-auto overflow-y-hidden py-2'}
         style={grid ? {gridTemplateColumns:thumbnailGridColumns(cap,items.length)} : vertical ? {maxHeight:'min(60vh, 480px)'} : undefined}
         data-testid="related-banner-row" data-display={display}>
         {items.map(item=><div key={item.catalogKey} className="shrink-0 min-w-0" style={{width:grid ? '100%' : cap ? `min(100%, ${cap}px)` : '100%',maxWidth:cap || undefined,containerType:'inline-size'}} role="button" tabIndex={0}

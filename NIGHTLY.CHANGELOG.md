@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Add an optional combined Related Titles list that displays same-creator titles first and similar titles afterward in the same panel; retain tabbed and separate-panel modes, individual display preferences, and the New to me filter for similar titles (#606, #588).
+
 - Fix detail panel settings dropdowns so selected values and native option lists use theme foreground and background colors (#606).
 - Hide unavailable portrait covers and empty descriptions outside the layout editor, without losing their saved positions; collapse columns that have no visible content (#606).
 - Enable or disable individual detail panels in the existing editor; add disabled panels back from a filtered dropdown without losing positions, panel settings, or column widths (#606).
