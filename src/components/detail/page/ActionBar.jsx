@@ -1,7 +1,72 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTheme } from '../../../theme/ThemeProvider.jsx'
+import { normalizeSplitAction, splitDropdownStyle } from '../../../theme/detailSplitAction.js'
+import DetailSplitAction from './DetailSplitAction.jsx'
+import { createPortal } from 'react-dom'
+import { PREVIEW_BACK_EVENT } from '../../../lib/keyboardShortcuts.js'
+import ContextMenu from '../../ui/ContextMenu.jsx'
+import AdaptiveVersionPicker from './AdaptiveVersionPicker.jsx'
 import { LAUNCH_STATE, ACTION_BTN, STEAM_GREEN, STEAM_BLUE, STEAM_YELLOW, STEAM_GRAY, iconBtn, resolveActionBarRoutes } from './gameDetailUtils.js'
 import GogIcon from '../../ui/GogIcon.jsx'
 import SplitButtonMenu from './SplitButtonMenu.jsx'
 import GalleryPosition from './GalleryPosition.jsx'
+
+// Portal the advanced menu so the sticky, blurred toolbar cannot clip it.
+function AdvancedActions({ onRemoveTitle, onDeleteTitle, onOpenChange }) {
+  const [point, setPoint] = useState(null)
+  const open = point !== null
+  const trigger = useRef(null)
+  const notify = useRef(onOpenChange)
+  useEffect(() => { notify.current = onOpenChange }, [onOpenChange])
+  useEffect(() => {
+    if (!open) return undefined
+    notify.current?.(true)
+    const back = event => {
+      if (event.defaultPrevented) return
+      event.preventDefault()
+      setPoint(null)
+      trigger.current?.focus()
+    }
+    const key = event => { if (event.key === 'Escape') back(event) }
+    window.addEventListener(PREVIEW_BACK_EVENT, back, true)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener(PREVIEW_BACK_EVENT, back, true)
+      window.removeEventListener('keydown', key, true)
+      notify.current?.(false)
+    }
+  }, [open])
+  const items = [
+    onRemoveTitle && { label: 'Remove Title from Library', icon: 'fa-minus-circle', danger: true, onSelect: onRemoveTitle },
+    onDeleteTitle && { label: 'Delete Title and Files', icon: 'fa-trash-alt', danger: true, onSelect: onDeleteTitle },
+  ].filter(Boolean)
+  if (!items.length) return null
+  return <>
+    <button ref={trigger} type="button" title="Advanced actions" aria-label="Advanced actions" aria-haspopup="menu" aria-expanded={open}
+      style={iconBtn(false)} className="hover:bg-secondary hover:border-border"
+      onClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        setPoint(open ? null : { x: rect.left, y: rect.bottom })
+      }}><i className="fas fa-ellipsis-h" aria-hidden="true" /></button>
+    {point && createPortal(<ContextMenu open x={point.x} y={point.y} items={items} onClose={() => setPoint(null)} />, document.body)}
+  </>
+}
+
+// Both scores use the existing ten-point scale. Keep the personal rating
+// editor reachable, while making the two values much less space-hungry.
+function CompactRatings({ onlineRating, onlineRatingSources = [], personalRating, canManagePersonalRatings, onRate }) {
+  return <div className="flex shrink-0 items-center gap-3 text-xs" aria-label="Title ratings">
+    <div className="flex flex-col" title={onlineRatingSources.length ? `Average of ${onlineRatingSources.join(' and ')}` : 'No community scores found'}>
+      <span className="text-[10px] text-muted">Online Rating</span>
+      <strong className={onlineRating == null ? 'text-muted' : 'text-warning tabular-nums'}>{onlineRating == null ? 'Unrated' : `${onlineRating}/10`}</strong>
+    </div>
+    {canManagePersonalRatings ? <button type="button" title="Set your rating" onClick={onRate}
+      className="flex flex-col text-left rounded px-1 hover:bg-secondary">
+      <span className="text-[10px] text-muted">Personal Rating</span>
+      <strong className={personalRating == null ? 'text-muted' : 'text-warning tabular-nums'}>{personalRating == null ? 'Unrated' : `${personalRating}/10`}</strong>
+    </button> : <div className="flex flex-col"><span className="text-[10px] text-muted">Personal Rating</span><span className="text-muted">Unavailable</span></div>}
+  </div>
+}
 
 export default function ActionBar({
   game, actionVersion, latestVersion, canLaunch,
@@ -29,6 +94,8 @@ export default function ActionBar({
   // caller has not wired it, so the button is never dead.
   onOpenUpdate = null,
   navigation = null, navigationBlocked = false, discoveryActions = null,
+  versionPicker = null, onlineRating = null, onlineRatingSources = [], personalRating = null,
+  canManagePersonalRatings = false, onRate, personalRatingsError, onAdvancedOpenChange,
 }) {
   // Routing lives in gameDetailUtils.resolveActionBarRoutes so it is asserted
   // rather than expressed as a chain of || inside JSX — see the note there on
@@ -43,6 +110,18 @@ export default function ActionBar({
     installSources,
   })
   const showInstallCta = routes.showInstallCta
+  // The integrated detail grid owns the former link/about actions. Standalone
+  // callers retain legacy layout unless they supply the new picker contract.
+  const compact = versionPicker !== null
+  const theme = useTheme(true)?.theme
+  const splitSettings = useMemo(() => normalizeSplitAction(theme?.detailSplitAction), [theme?.detailSplitAction])
+  const useAdaptivePicker = compact && (canManageLocalTitle || routes.showInstallMenu)
+  const launchBusy = launchState === LAUNCH_STATE.RUNNING || launchState === LAUNCH_STATE.LAUNCHING
+  const combined = useAdaptivePicker && !showInstallCta && (canLaunch || launchBusy) && game.isUpdateAvailable
+  const dropdownStyle = splitDropdownStyle(splitSettings)
+  const compactPlay = useAdaptivePicker && !showInstallCta && (canLaunch || launchBusy)
+  const playLabelStyle = { display: 'flex', alignItems: 'center', gap: compactPlay ? splitSettings.iconGap : 7, fontSize: compactPlay ? splitSettings.labelSize : undefined }
+  const playIconSize = fallback => compactPlay ? splitSettings.iconSize : fallback
   // One lookup, so the handler and the label cannot disagree. They used to:
   // the click went through `installRoute` and the label through a separate
   // `steamInstallCta` expression, and only the latter decided whether the
@@ -134,13 +213,14 @@ export default function ActionBar({
     : launchState === LAUNCH_STATE.LAUNCHING ? STEAM_YELLOW
     : launchState === LAUNCH_STATE.RUNNING ? STEAM_BLUE
     : !canLaunch ? STEAM_GRAY
-    : STEAM_GREEN
+    : compact ? splitSettings.playColor : STEAM_GREEN
 
   const playColor =
     showInstallCta ? 'var(--color-detail-accent-text)'
+    : launchState === LAUNCH_STATE.RUNNING && compact ? 'var(--color-text)'
     : launchState === LAUNCH_STATE.RUNNING ? 'var(--color-detail-accent-text)'
     : !canLaunch ? 'var(--color-muted)'
-    : 'var(--color-detail-play-text)'
+    : compact ? splitSettings.playTextColor : 'var(--color-detail-play-text)'
 
   const playLabel =
     showInstallCta && soleSource?.id === 'steam'
@@ -148,10 +228,10 @@ export default function ActionBar({
     : showInstallCta
       ? <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}><i className="fas fa-download" style={{ fontSize: 11 }}></i>INSTALL</span>
     : launchState === LAUNCH_STATE.LAUNCHING
-      ? <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}><i className="fas fa-circle-notch fa-spin" style={{ fontSize: 11 }}></i>LAUNCHING</span>
+      ? <span style={playLabelStyle}><i className="fas fa-circle-notch fa-spin" style={{ fontSize: playIconSize(11) }}></i>LAUNCHING</span>
     : launchState === LAUNCH_STATE.RUNNING
-      ? <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}><i className="fas fa-circle" style={{ fontSize: 9, color: 'var(--color-success)' }}></i>RUNNING</span>
-    : <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}><i className="fas fa-play" style={{ fontSize: 11 }}></i>PLAY</span>
+      ? <span style={playLabelStyle}><i className="fas fa-circle" style={{ fontSize: compactPlay ? splitSettings.iconSize * .6 : 9, color: 'var(--color-success)' }}></i>RUNNING</span>
+    : <span style={playLabelStyle}><i className="fas fa-play" style={{ fontSize: playIconSize(11) }}></i>PLAY</span>
 
   return (
     <div className="sticky top-0 z-30 bg-primary border-b border-border" style={{
@@ -163,7 +243,7 @@ export default function ActionBar({
       backdropFilter: 'blur(6px)',
       WebkitBackdropFilter: 'blur(6px)',
     }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 16px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 16px', flexWrap: compact ? 'wrap' : 'nowrap' }}>
 
         {/* BACK — shown only once the bar is stuck (scrolled); before that the
             hero shows its own top-left Back button. */}
@@ -190,12 +270,14 @@ export default function ActionBar({
         {/* PLAY / INSTALL. Declared as a value so the caret can wrap it without
             the markup being written out twice for the wrapped and bare cases. */}
         {(() => {
-          const primaryButton = (
+          const primaryButton = combined ? <DetailSplitAction settings={splitSettings} onPlay={onLaunch} playStatus={launchState}
+            onUpdate={onOpenUpdate || onOpenWebsite} updateTitle={onOpenUpdate ? 'Choose a download mirror' : 'Open the game page'} /> : (
             <button
-              onClick={showInstallCta ? onInstallCta : onLaunch}
+              onClick={showInstallCta ? onInstallCta : compact && launchBusy ? undefined : onLaunch}
+              aria-disabled={compact && !showInstallCta && launchBusy || undefined}
               disabled={!showInstallCta && !canLaunch && launchState === LAUNCH_STATE.IDLE}
               style={{
-                ...ACTION_BTN, minWidth: 130, background: playBg, color: playColor,
+                ...ACTION_BTN, minWidth: 130, ...(compactPlay ? { width: 130, padding: '0 4px', letterSpacing: 0 } : {}), background: playBg, color: playColor,
                 cursor: showInstallCta ? 'pointer'
                   : launchState === LAUNCH_STATE.LAUNCHING ? 'wait'
                   : launchState === LAUNCH_STATE.RUNNING ? 'default'
@@ -208,10 +290,10 @@ export default function ActionBar({
               {playLabel}
             </button>
           )
-          const updateButton = game.isUpdateAvailable ? (
+          const updateButton = game.isUpdateAvailable && !combined ? (
             <button
               onClick={onOpenUpdate || onOpenWebsite}
-              style={{ ...ACTION_BTN, minWidth: 130, background: 'var(--color-detail-accent)', color: 'var(--color-detail-accent-text)' }}
+              style={{ ...ACTION_BTN, minWidth: 130, background: compact ? splitSettings.updateColor : 'var(--color-detail-accent)', color: compact ? splitSettings.updateTextColor : 'var(--color-detail-accent-text)' }}
               onMouseEnter={(e) => { e.currentTarget.style.filter = 'brightness(1.12)' }}
               onMouseLeave={(e) => { e.currentTarget.style.filter = 'none' }}
               title={onOpenUpdate ? 'Choose a download mirror' : 'Open the game\u2019s page'}
@@ -226,7 +308,11 @@ export default function ActionBar({
               {/* The caret takes the colour of whatever it hangs from, so it is
                   green beside PLAY and accent beside INSTALL or UPDATE. playBg is
                   already green only when the button really is PLAY. */}
-              {caretHost === 'primary' ? (
+              {useAdaptivePicker ? (
+                <AdaptiveVersionPicker {...versionPicker} items={installMenuItems} caretBackground={dropdownStyle.background} caretColor={dropdownStyle.color} caretBorder={dropdownStyle.border}>
+                  {primaryButton}
+                </AdaptiveVersionPicker>
+              ) : caretHost === 'primary' ? (
                 <SplitButtonMenu
                   label={showLinuxLaunchOptions ? 'More play options' : 'More install options'}
                   items={installMenuItems}
@@ -237,7 +323,7 @@ export default function ActionBar({
                 </SplitButtonMenu>
               ) : primaryButton}
 
-              {updateButton && (caretHost === 'update' ? (
+              {updateButton && (!useAdaptivePicker && caretHost === 'update' ? (
                 <SplitButtonMenu
                   label="More install options"
                   items={installMenuItems}
@@ -266,6 +352,9 @@ export default function ActionBar({
             </span>
           </div>
         )}
+
+        {compact && <CompactRatings onlineRating={onlineRating} onlineRatingSources={onlineRatingSources}
+          personalRating={personalRating} canManagePersonalRatings={canManagePersonalRatings} onRate={onRate} />}
 
         <div style={{ flex: 1 }} />
 
@@ -350,27 +439,29 @@ export default function ActionBar({
               </button>
             </>
           )}
-          {onOpenWebsite && (
+          {!compact && onOpenWebsite && (
             <button onClick={onOpenWebsite} title="Website" style={iconBtn(false)} className="hover:bg-secondary hover:border-border">
               <i className="fas fa-external-link-alt" style={{ fontSize: 13 }}></i>
             </button>
           )}
-          {onOpenSteam && (
+          {!compact && onOpenSteam && (
             <button onClick={onOpenSteam} title="Open in Steam" style={iconBtn(false)} className="hover:bg-secondary hover:border-border">
               <i className="fab fa-steam" style={{ fontSize: 14 }}></i>
             </button>
           )}
-          {onOpenGog && (
+          {!compact && onOpenGog && (
             <button onClick={onOpenGog} title="Open on GOG" style={iconBtn(false)} className="hover:bg-secondary hover:border-border">
               <GogIcon size={16} />
             </button>
           )}
-          {onUninstallSteam && (
+          {!compact && onUninstallSteam && (
             <button onClick={onUninstallSteam} title="Uninstall from Steam" style={iconBtn(false)} className="hover:bg-secondary hover:border-border">
               <i className="fas fa-unlink" style={{ fontSize: 13, color: 'var(--color-danger)' }}></i>
             </button>
           )}
-          {canManageLocalTitle && (
+          {compact && canManageLocalTitle && <AdvancedActions onRemoveTitle={onRemoveTitle} onDeleteTitle={onDeleteTitle}
+            onOpenChange={onAdvancedOpenChange} />}
+          {!compact && canManageLocalTitle && (
             <>
               <button onClick={onRemoveTitle} title="Remove Title from Library" style={iconBtn(false)} className="hover:bg-secondary hover:border-border">
                 <i className="fas fa-minus-circle" style={{ fontSize: 13, color: 'var(--color-danger)' }}></i>
@@ -395,16 +486,17 @@ export default function ActionBar({
               <i className="fas fa-list-alt" style={{ fontSize: 14 }} aria-hidden="true"></i>
             </button>
           )}
-          <button
+          {!compact && <button
             onClick={onToggleInfo}
             title="About & Description"
             style={{ ...iconBtn(false), background: showInfo ? 'rgba(255,255,255,0.08)' : 'transparent' }}
             className="hover:bg-secondary hover:border-border"
           >
             <i className="fas fa-info-circle" style={{ fontSize: 14 }}></i>
-          </button>
+          </button>}
         </div>
       </div>
+      {compact && personalRatingsError && <div className="px-4 pb-1 text-xs text-danger" role="alert">{personalRatingsError}</div>}
       {navigation?.discovery && (
         <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-xs border-t border-border/50" aria-label="Discovery Queue actions">
           <span className="mr-2 text-muted tabular-nums" aria-live="polite">Discovery {navigation.index + 1} / {navigation.total}</span>

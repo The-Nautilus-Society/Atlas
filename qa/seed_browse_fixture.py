@@ -58,6 +58,9 @@ with sqlite3.connect(db) as connection:
         (102,"1.5",str(game_path),str(fake_exe)),
         (103,"1.0",str(root / "missing"),""),
     ])
+    # Recorded but uninstalled Steam season must appear in the version chooser.
+    connection.execute("INSERT INTO versions (record_id,version,game_path,exec_path,source,source_app_id) VALUES (?,?,?,?,?,?)",
+                       (102,"QA Steam Season",str(root / "missing-steam"),"","steam","900099"))
     connection.execute("UPDATE games SET selected_version_id = (SELECT rowid FROM versions WHERE record_id = 102 AND version = '2.0') WHERE record_id = 102")
     # An unrelated perfect-rated title with many likes must still lose to a
     # coherent favorite match. Neither forum rating has verified vote counts.

@@ -240,4 +240,5 @@ const F95BannerTemplate = ({ game, onSelect }) => {
   );
 };
 
+F95BannerTemplate.bannerWidth = 300;
 export default F95BannerTemplate;

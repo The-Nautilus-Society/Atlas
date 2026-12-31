@@ -228,7 +228,9 @@ const buildDefaultConfig = (dataDir = '') => ({
   Appearance: {
     themeId: 'default',
     layout: 'sidebar',
-    detailLayout: '{"rows":[{"type":"columns","columns":[{"mode":"flex"},{"mode":"fixed","px":360}],"cells":[["previews"],["versions","rating","details","links","tags"]]},{"type":"full","panels":["related"]}]}',
+    detailLayout: '{"rows":[{"type":"columns","columns":[{"mode":"flex"},{"mode":"fixed","px":220},{"mode":"fixed","px":320}],"cells":[["description","videos","previews"],["cover","tags"],["details","versions"]]},{"type":"full","panels":["related"]}]}',
+    detailPanelPrefs: '{}',
+    detailMetadataFields: '["Total Playtime","Developer","Release Date","Engine","Language","OS"]',
     detailRelatedSplit: false,
     detailRelatedBannerSize: 'normal',
     detailRelatedDisplay: 'row',

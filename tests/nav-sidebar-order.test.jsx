@@ -24,7 +24,6 @@ const sidebar = (props = {}) => (
       onBrowseCatalog={() => {}}
       onOpenWishlist={() => {}}
       onToggleSearchSidebar={() => {}}
-      onOpenAbout={() => {}}
       onOpenCollections={() => {}}
       {...props}
     />
@@ -46,6 +45,7 @@ describe('sidenav order and Downloads icon', () => {
     expect(items.filter((item) => item.group === 'main').map((item) => item.name)).toEqual(MAIN)
     expect(items.filter((item) => item.group === 'utility').map((item) => item.name)).toEqual(['Add', 'Updates', 'Settings'])
     expect(items.find((item) => item.name === 'List').group).not.toBe('main')
+    expect(items.some(item=>item.name==='About')).toBe(false)
   })
 
   it('renders main items, then a gap, then List and the utility items', async () => {

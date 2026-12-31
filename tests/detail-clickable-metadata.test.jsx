@@ -123,7 +123,12 @@ test('a summarized language list renders plain text, not a dead search button', 
 const detailPage = fs.readFileSync(
   path.join(__dirname, '..', 'src', 'components', 'detail', 'GameDetailPage.jsx'), 'utf8')
 
+const detailMetadataPanel = fs.readFileSync(
+  path.join(__dirname, '..', 'src', 'components', 'detail', 'page', 'DetailMetadataPanel.jsx'), 'utf8')
+
 test('the details panel renders searchable values and forwards clicks', () => {
-  expect(detailPage).toContain('<SearchableDetailValue')
+  expect(detailPage).toContain('<DetailMetadataPanel')
   expect(detailPage).toContain('onSearchDetail')
+  expect(detailMetadataPanel).toContain('<SearchableDetailValue')
+  expect(detailMetadataPanel).toContain('onSearch={onSearchDetail}')
 })

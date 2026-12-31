@@ -8,6 +8,22 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Introduce a shared animated Play/Update control with independent click targets, compact Play when no update is available, and consistent Running/Launching + Update states (#606).
+- Add a Play / Update tab to Theme Builder with ten built-in presets, including Vertical Spring (default), motion-free Vertical 90° and Classic Split, adjustable spring/rotation/label geometry and colors, theme-matched divider and dropdown, and reusable custom presets saved with the theme (#606).
+- Close the quick version selector two seconds after the pointer leaves, while preserving keyboard navigation and the larger version overlay (#606).
+
+- Move About and its community links, license notices, and tour into an About tab in the client changelog; click the version number to open it. Remove the separate header information button (#606).
+
+- Add a New to me toggle on Similar Titles that excludes installed and wishlisted games before ranking, making room for genuinely new suggestions (#588).
+
+- Make preview and related-banner thumbnail widths responsive maximums, separate Same Creator and Similar Titles into independently movable panels with their own matching size presets and vertical scrolling, and move pencil controls below panel content (#606, #588).
+
+- Redesign title detail controls with compact online and personal ratings, bundled offline provider favicons with dark contrast tiles and a viewport-sized links overflow in the banner, and a single hoverable icon per provider with precise links and DLC parents, and an advanced action menu; retain the existing layout editor (#606).
+- Add movable description and portrait-cover panels, compact tags, a Details field whitelist, and editor-only panel heading and preview thumbnail width options (#606).
+- Select installed and owned uninstalled Steam versions from the Play dropdown or a scrollable overlay for six or more versions; retain Download Version and Manual Install and move Steam actions to each version; selecting an uninstalled Steam season installs its exact app rather than playing another season (#606).
+- Refresh saved F95 thread changelogs in the background when a genuinely new title update is detected, using the existing rate limits and cancellation (#596).
+- Split saved season/chapter/episode changelog versions into individual cards, improve toggle interaction, and initially expand up to five cards that fit the available space (#596).
+
 - Open saved F95 title changelogs from a dedicated detail-action button in a release-history overlay with collapsible version cards, with filters for changes since the installed or last-played version, without refetching cached changes (#596).
 
 - Ignore online rating averages in Recommended Browse and Discovery because the catalog lacks reliable vote counts; keep personal favorites and ratings dominant and use likes only as a small, diminishing popularity bonus starting at three likes. Refresh old ranking scores automatically without changing online rating display, sorting or filters (#586).

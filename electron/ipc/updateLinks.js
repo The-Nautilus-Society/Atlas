@@ -57,7 +57,7 @@ function clearUpdateLinkCache(threadId = null) {
   else cache.delete(cacheKey(threadId));
 }
 
-async function fetchThreadHtml(threadId, reuseSession) {
+async function fetchThreadHtml(threadId, reuseSession, background = false) {
   const url = THREAD_URL.replace("{id}", encodeURIComponent(String(threadId)));
   const freshStartedAt = Date.now();
   const stages = { ensureFreshMs: 0, attemptMs: 0, windowMs: 0 };
@@ -167,11 +167,19 @@ async function fetchThreadHtml(threadId, reuseSession) {
       stages,
       // Same steer line the LC fetcher logs: the status that forced the window,
       // because the window's own [forum-window] lines start after it.
-      onSteer: (status) => appLog.write("f95-links", {
-        event: "window-fallback",
-        threadId: String(threadId),
-        status,
-      }, { devtools: true }),
+      onSteer: (status) => {
+        // Automatic refresh must not open an interactive challenge on its own.
+        if (background) {
+          const error = new Error("F95zone requires verification. Refresh manually to continue.");
+          error.code = "CHALLENGE_REQUIRED";
+          throw error;
+        }
+        appLog.write("f95-links", {
+          event: "window-fallback",
+          threadId: String(threadId),
+          status,
+        }, { devtools: true });
+      },
     });
   } catch (err) {
     appLog.write("f95-links", {
@@ -191,13 +199,13 @@ async function fetchThreadHtml(threadId, reuseSession) {
  * split archives it deliberately left out - see groupClassifier for why those
  * are not offered.
  */
-async function getUpdateLinks(threadId, { force = false, reuseSession = false } = {}) {
+async function getUpdateLinks(threadId, { force = false, reuseSession = false, background = false } = {}) {
   if (!/^[1-9]\d*$/.test(String(threadId))) throw new Error("Invalid F95 thread id");
   const key = cacheKey(threadId);
   if (pending.has(key)) return pending.get(key);
   if (!force && cache.has(key)) return { ...cache.get(key).payload, cached: true };
   if (Date.now() < rateLimitedUntil) throw rateLimitError();
-  const request = fetchUpdateLinks(threadId, reuseSession);
+  const request = fetchUpdateLinks(threadId, reuseSession, background);
   pending.set(key, request);
   try {
     return await request;
@@ -231,13 +239,13 @@ async function saveChangelog({ threadId, changelog, version, fetchedAt }) {
 }
 
 // Reuse one authenticated request for links and the local changelog.
-async function fetchUpdateLinks(threadId, reuseSession) {
+async function fetchUpdateLinks(threadId, reuseSession, background) {
   const key = cacheKey(threadId);
 
   // Same one-line summary the LC side logs; per-stage ms live in the
   // ses.fetch / window lines above, the total pairs the two for comparison.
   const fetchStartedAt = Date.now();
-  const { html, stages } = await fetchThreadHtml(threadId, reuseSession);
+  const { html, stages } = await fetchThreadHtml(threadId, reuseSession, background);
   const parsed = parseThreadDownloads(html);
 
   if (!parsed.found || (parsed.threadId && parsed.threadId !== String(threadId))) {
@@ -370,10 +378,10 @@ function registerUpdateLinkHandlers() {
   // Read a saved plain-text history without making a network request.
   ipcMain.handle("f95-changelog-cache-get", (_event, { threadId } = {}) => readChangelog(threadId));
 
-  ipcMain.handle("update-links-get", async (event, { threadId, force = false, reuseSession = false } = {}) => {
+  ipcMain.handle("update-links-get", async (event, { threadId, force = false, reuseSession = false, background = false } = {}) => {
     try {
       if (!threadId) return { ok: false, error: "No F95 thread id for this game" };
-      return await getUpdateLinks(threadId, { force, reuseSession });
+      return await getUpdateLinks(threadId, { force, reuseSession, background });
     } catch (err) {
       console.warn(`update-links-get failed for thread ${threadId ?? '?'}:`, err.message || err);
       return { ok: false, code: err.code || "", error: err.message || String(err) };

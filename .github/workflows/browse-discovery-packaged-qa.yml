@@ -1,7 +1,7 @@
 name: Browse discovery disposable packaged QA
 on:
   push:
-    branches: [dot/atlas-browse-discovery-test, dot/atlas-detail-discovery-queue, dot/atlas-preview-back, dot/atlas-fork-green-yellow, dot/atlas-test-origin, dot/atlas-recommendations-test]
+    branches: [dot/atlas-browse-discovery-test, dot/atlas-detail-discovery-queue, dot/atlas-preview-back, dot/atlas-fork-green-yellow, dot/atlas-test-origin, dot/atlas-recommendations-test, dot/atlas-detail-redesign]
   workflow_dispatch:
 permissions:
   contents: read

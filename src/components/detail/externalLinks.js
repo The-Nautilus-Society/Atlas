@@ -100,7 +100,7 @@ export const buildExternalLinks = (rawExternalIds) => {
     steam_appids: 'steam_appid',
     gog_ids: 'gog_id',
     itch: 'itch',
-    custom: 'url',
+    custom: 'custom',
   }
   // The DLC keys describe ids that steam_appids/gog_ids/itch ALREADY list, so
   // they must not produce links of their own -- left alone they rendered a

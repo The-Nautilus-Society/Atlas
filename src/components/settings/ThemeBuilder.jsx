@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { applyTheme } from '../../theme/applyTheme.js'
 import { useTheme } from '../../theme/ThemeProvider.jsx'
+import DetailSplitActionEditor from './DetailSplitActionEditor.jsx'
 import {
   THEME_COLOR_KEYS, GRADIENT_ELIGIBLE_KEYS, RADIUS_OPTIONS,
   LAYOUT_OPTIONS, NAV_DISPLAY_MODE_OPTIONS, LOGO_VARIANT_OPTIONS,
@@ -744,6 +745,7 @@ const ThemeBuilder = ({ onClose }) => {
     { id: 'nav', label: 'Navigation', description: 'Navigation position/display, the accent bar, filter sidebar placement, and nav button glow.' },
     { id: 'buttonEffects', label: 'Button Effects', description: 'Shadow and glow effects applied to every button in the app.' },
     { id: 'textEffects', label: 'Text Effects', description: 'Shadow and glow effects for nav labels, page titles, and game titles.' },
+    { id: 'splitAction', label: 'Play / Update', description: 'Animated detail action control and presets.' },
   ]), [])
 
   if (!draft) {
@@ -824,7 +826,7 @@ const ThemeBuilder = ({ onClose }) => {
           <p className="text-xs text-danger mb-2">{saveState.error}</p>
         )}
 
-        <div className="flex gap-2 border-b border-border">
+        <div className="flex flex-wrap gap-2 border-b border-border">
           {sections.map((section) => (
             <button
               key={section.id}
@@ -843,6 +845,10 @@ const ThemeBuilder = ({ onClose }) => {
 
       <div className="flex-1 min-h-0 flex flex-row overflow-hidden">
       <div className="flex-1 min-h-0 overflow-y-auto px-4 pt-3 pb-4 scroll-window-inset">
+        {activeSection === 'splitAction' && <DetailSplitActionEditor settings={draft.detailSplitAction}
+          savedPresets={draft.detailSplitActionPresets}
+          onChange={detailSplitAction => setDraft(prev => ({ ...prev, detailSplitAction }))}
+          onPresetsChange={detailSplitActionPresets => setDraft(prev => ({ ...prev, detailSplitActionPresets }))} />}
         {activeSection === 'colors' && (
           <div>
             <p className="text-[10px] opacity-50 mb-2">

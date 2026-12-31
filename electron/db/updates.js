@@ -6,6 +6,7 @@ const dbModule = require('./index')
 const getDb = () => dbModule.db
 const { insertJsonData } = require('./atlas')
 const { withWriteLock } = require('./writeLock')
+const { readLocalF95Versions, newlyAvailableF95Changelogs } = require('./f95ChangelogUpdates')
 const { invalidateLcMediaAllowlist } = require('./gamesPlusGate')
 const {
   refreshCatalogIndexForAtlasIds,
@@ -369,6 +370,13 @@ const checkDbUpdates = async (updatesDir, mainWindow) => {
       };
     }
 
+    // Only take a baseline when a new catalog package exists. Changelog
+    // detection is optional and must never turn a valid catalog sync into an error.
+    const beforeF95 = await readLocalF95Versions(getDb()).catch(error => {
+      console.warn("Could not capture F95 version baseline:", error.message);
+      return null;
+    });
+
     const ordered = newUpdates.reverse();
     let processed = 0;
     let skipped = 0;
@@ -615,6 +623,15 @@ const checkDbUpdates = async (updatesDir, mainWindow) => {
       await markCatalogIndexStale("incremental refresh failed").catch(() => {});
     }
 
+    let updatedF95Threads = [];
+    if (processed > 0 && beforeF95?.length) {
+      try {
+        updatedF95Threads = newlyAvailableF95Changelogs(beforeF95, await readLocalF95Versions(getDb()));
+      } catch (error) {
+        console.warn("Could not detect new F95 changelog versions:", error.message);
+      }
+    }
+
     return {
       success: true,
       message: `Processed ${processed} updates${skipped > 0 ? `, skipped ${skipped}` : ""}`,
@@ -622,6 +639,7 @@ const checkDbUpdates = async (updatesDir, mainWindow) => {
       processed,
       skipped,
       catalogIndexStale: snapshotApplied,
+      updatedF95Threads,
     };
   } catch (err) {
     console.error("Error checking database updates:", err.message);

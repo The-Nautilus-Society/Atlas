@@ -8,7 +8,7 @@ const VIEW_TABS = ['Library', 'Browse', 'Favorites', 'Collections', 'Downloads']
 
 const Sidebar = ({
   onToggleGameList, onCheckDbUpdates, onGoHome, onBrowseCatalog, onOpenWishlist,
-  onToggleSearchSidebar, onOpenAbout, onOpenCollections, showGameList, libraryMode = 'local',
+  onToggleSearchSidebar, onOpenCollections, showGameList, libraryMode = 'local',
   browseAvailable, favoritesActive = false, collectionsActive = false,
   onOpenDownloads, downloadsActive = false,
 }) => {
@@ -17,15 +17,12 @@ const Sidebar = ({
   const [hoveredItem, setHoveredItem] = useState(null)
   // Filters is a topnav-only shared nav item (see TopNav.jsx) — the left
   // rail already has its own inline SearchBox with a built-in filter
-  // toggle, so it's left out here. About is NOT shown in the rail: it's
-  // pinned to the header's top-right corner in both layouts (see App.jsx),
-  // so the About button always lives in the same place regardless of
-  // whether the nav is a top bar or this left rail.
+  // toggle, so it's left out here.
   const items = getNavItems({
     onToggleGameList, onCheckDbUpdates, onBrowseCatalog, onOpenWishlist,
-    onToggleSearchSidebar, onOpenAbout, onOpenCollections, onOpenDownloads,
+    onToggleSearchSidebar, onOpenCollections, onOpenDownloads,
     browseModeAvailable: browseAvailable,
-  }).filter((item) => item.name !== 'Filters' && item.name !== 'About')
+  }).filter((item) => item.name !== 'Filters')
   // Destinations stay together at the top; the List toggle and utilities sit below a gap.
   const mainItems = items.filter((item) => item.group === 'main')
   const listItem = items.find((item) => item.name === 'List')

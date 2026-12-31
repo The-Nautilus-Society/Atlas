@@ -136,3 +136,48 @@ test('Linux launch options do not appear for nonlaunchable titles', () => {
   openCaret()
   expect(screen.queryByText('Linux launch options')).toBeNull()
 })
+
+
+test('integrated toolbar uses adaptive primary caret, keeps both acquisition routes and direct play', () => {
+  const onLaunch = vi.fn(), onOpenUpdate = vi.fn(), onToggleLocalImport = vi.fn(), onSelectVersion = vi.fn()
+  const selected = { version_id: 2, version: 'v2', isInstalled: true }
+  renderBar({ game: { ...INSTALLED_GAME, isUpdateAvailable: true }, onLaunch, onOpenUpdate, onToggleLocalImport,
+    versionPicker: { versions: [selected], onSelectVersion } })
+  fireEvent.click(screen.getByText('PLAY'))
+  expect(onLaunch).toHaveBeenCalledOnce()
+  const picker = screen.getByRole('button', { name: 'Choose version or install options' })
+  fireEvent.click(picker)
+  expect(screen.getByText('Download Version')).toBeTruthy()
+  expect(screen.getByText('Manual Install')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /v2 Installed/ }))
+  expect(onSelectVersion).toHaveBeenCalledWith(selected)
+  expect(onLaunch).toHaveBeenCalledOnce()
+  fireEvent.click(picker)
+  fireEvent.click(screen.getByText('Download Version'))
+  expect(onOpenUpdate).toHaveBeenCalledOnce()
+  fireEvent.click(picker)
+  fireEvent.click(screen.getByText('Manual Install'))
+  expect(onToggleLocalImport).toHaveBeenCalledOnce()
+})
+
+test('integrated toolbar shows compact ratings, moves destructive actions under Advanced, hides redundant actions', () => {
+  const onRate = vi.fn(), onRemoveTitle = vi.fn(), onDeleteTitle = vi.fn(), onAdvancedOpenChange = vi.fn()
+  renderBar({ versionPicker: {}, onlineRating: 7.2, onlineRatingSources: ['F95'], personalRating: 9,
+    canManagePersonalRatings: true, onRate, onRemoveTitle, onDeleteTitle, onAdvancedOpenChange,
+    onOpenWebsite: vi.fn(), onOpenSteam: vi.fn(), onOpenGog: vi.fn(), onUninstallSteam: vi.fn(), onToggleInfo: vi.fn() })
+  expect(screen.getByText('7.2/10')).toBeTruthy()
+  expect(screen.getByText('9/10')).toBeTruthy()
+  fireEvent.click(screen.getByTitle('Set your rating'))
+  expect(onRate).toHaveBeenCalledOnce()
+  for (const title of ['Website', 'Open in Steam', 'Open on GOG', 'Uninstall from Steam', 'About & Description', 'Remove Title from Library', 'Delete Title and Files']) {
+    expect(screen.queryByTitle(title)).toBeNull()
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Advanced actions' }))
+  expect(onAdvancedOpenChange).toHaveBeenLastCalledWith(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Title from Library' }))
+  expect(onRemoveTitle).toHaveBeenCalledOnce()
+  expect(onAdvancedOpenChange).toHaveBeenLastCalledWith(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Advanced actions' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Title and Files' }))
+  expect(onDeleteTitle).toHaveBeenCalledOnce()
+})

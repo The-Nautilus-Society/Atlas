@@ -21,35 +21,22 @@ export default function DetailTagsPanel({
   readOnlyTags = [],
   onSearchTag,
   defaultSearchMode = 'browse',
+  hideHeading = false,
 }) {
   const [editing, setEditing] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const showEditor = editable && editing
-  const chips = editable ? tags : readOnlyTags
+  const chips = [...new Set(editable ? tags : readOnlyTags)]
+  // Keep the small overview scannable; the editor receives every tag.
+  const previewLimit = 9
+  const visibleChips = expanded ? chips : chips.slice(0, previewLimit)
 
   return (
-    <section className="bg-secondary border border-border p-2">
-      <div className="mb-3 flex items-center justify-between gap-2">
+    <section aria-label="Tags" className="bg-secondary border border-border p-2">
+      {!hideHeading && <div className="mb-2 flex items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">Tags</h2>
-        <div className="flex items-center gap-2">
-          {editable && overridden && (
-            <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-accent">
-              Custom
-            </span>
-          )}
-          {editable && (
-            <button
-              type="button"
-              onClick={() => setEditing((value) => !value)}
-              title={showEditor ? 'Done editing' : 'Edit tags'}
-              aria-label={showEditor ? 'Done editing' : 'Edit tags'}
-              aria-pressed={showEditor}
-              className={`rounded px-2 py-1 text-xs ${showEditor ? 'bg-accent text-white' : 'bg-button text-text hover:bg-buttonHover'}`}
-            >
-              <i className="fas fa-pen" aria-hidden="true"></i>
-            </button>
-          )}
-        </div>
-      </div>
+        {chips.length > 0 && <span className="text-xs text-muted">{chips.length} tags</span>}
+      </div>}
       {showEditor ? (
         loading ? (
           <p className="text-xs text-muted">Loading tags…</p>
@@ -64,23 +51,41 @@ export default function DetailTagsPanel({
           />
         )
       ) : (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {[...new Set(chips)].map((tag) => (
+        <div className="flex flex-wrap gap-1">
+          {visibleChips.map((tag) => (
             <button
               key={tag}
               type="button"
               onClick={(event) => onSearchTag?.(tag, event)}
               title={searchTooltip('tag', tag, defaultSearchMode)}
-              className="bg-primary border border-border px-2 py-1 text-xs text-left hover:border-accent hover:text-accent"
+              className="bg-primary border border-border px-1.5 py-0.5 text-xs text-left hover:border-accent hover:text-accent"
             >
               {tag}
             </button>
           ))}
+          {chips.length > previewLimit && (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(value => !value)}
+              className="rounded-sm bg-accent/15 px-1.5 py-0.5 text-xs text-accent hover:bg-selected"
+            >
+              {expanded ? 'Show less' : `+${chips.length - previewLimit} more`}
+            </button>
+          )}
         </div>
       )}
       {showEditor && error && (
         <p className="mt-1 text-xs text-danger">{error}</p>
       )}
+      {editable && <div className="flex items-center justify-end gap-2 mt-1">
+        {overridden && <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-accent">Custom</span>}
+        <button type="button" onClick={()=>setEditing(value=>!value)} title={showEditor ? 'Done editing' : 'Edit tags'}
+          aria-label={showEditor ? 'Done editing' : 'Edit tags'} aria-pressed={showEditor}
+          className={`rounded px-2 py-1 text-xs ${showEditor ? 'bg-accent text-white' : 'bg-button text-text hover:bg-buttonHover'}`}>
+          <i className="fas fa-pen" aria-hidden="true"/>
+        </button>
+      </div>}
     </section>
   )
 }

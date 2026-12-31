@@ -15,7 +15,6 @@ const railProps = {
   onBrowseCatalog: () => {},
   onOpenWishlist: () => {},
   onToggleSearchSidebar: () => {},
-  onOpenAbout: () => {},
   onOpenCollections: () => {},
   showGameList: false,
   browseAvailable: true,
@@ -78,5 +77,11 @@ test('#177 selected top navigation uses the theme accent for its foreground', as
   })
   expect(navNodeFor('Library').classList.contains('text-accent')).toBe(true)
   expect(navNodeFor('Library').classList.contains('bg-accent')).toBe(false)
+  view.unmount()
+})
+
+test('top navigation no longer duplicates About beside the notification/version controls',async()=>{
+  const view=render(withTheme(<TopNav {...railProps} group="right"/>))
+  expect(screen.queryByTitle('About')).toBeNull()
   view.unmount()
 })

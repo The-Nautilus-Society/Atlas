@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import PanelOptionsModal from './PanelOptionsModal.jsx'
 
 // Row + column-band layout for the game detail page.
 //
@@ -26,10 +27,11 @@ export const DEFAULT_DETAIL_LAYOUT = {
   rows: [
     {
       type: 'columns',
-      columns: [{ mode: 'flex' }, { mode: 'fixed', px: 360 }],
+      columns: [{ mode: 'flex' }, { mode: 'fixed', px: 220 }, { mode: 'fixed', px: 320 }],
       cells: [
-        ['videos', 'previews'],
-        ['versions', 'rating', 'details', 'links', 'tags'],
+        ['description', 'videos', 'previews'],
+        ['cover', 'tags'],
+        ['details', 'versions'],
       ],
     },
     { type: 'full', panels: ['related'] },
@@ -112,7 +114,7 @@ export function normalizeDetailLayout(layout, availableIds) {
     if (seen.has(id)) continue
     // Older saved layouts predate related titles. Preserve every existing
     // position and append the new panel as a full-width row, just as before.
-    if (id === 'related') rows.push({ type: 'full', panels: [id] })
+    if (id === 'related' || id === 'relatedSimilar') rows.push({ type: 'full', panels: [id] })
     else lastBand.cells[lastBand.cells.length - 1].push(id)
     seen.add(id)
   }
@@ -124,7 +126,11 @@ export function normalizeDetailLayout(layout, availableIds) {
   return { rows }
 }
 
-export default function DetailPanelGrid({ layout, panels, editing, onLayoutChange }) {
+export default function DetailPanelGrid({ layout, panels, editing, onLayoutChange, panelOptions = {} }) {
+  const [optionsPanel, setOptionsPanel] = useState(null)
+  // Leaving edit mode also dismisses the edit-only options overlay.
+  if (!editing && optionsPanel !== null) setOptionsPanel(null)
+  const activeOptions = editing ? panelOptions[optionsPanel] : null
   const [drag, setDrag] = useState(null) // { id }
   // Where the dragged panel would land. For a column cell:
   //   { kind:'cell', rowIndex, colIndex, index }
@@ -134,7 +140,7 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
   const availableIds = Object.keys(panels).filter((id) => panels[id] != null)
   const norm = normalizeDetailLayout(layout, availableIds)
 
-  const commit = (rows) => onLayoutChange?.({ rows })
+  const commit = (rows) => onLayoutChange?.({ rows: rows.filter(row => row.type !== 'full' || row.panels.length > 0) })
 
   // Remove an id from wherever it currently sits (mutates a deep copy).
   const removeFrom = (rows, id) => {
@@ -316,10 +322,21 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
               className="absolute inset-0 z-10 cursor-move bg-accent/5 hover:bg-accent/10 rounded"
               title="Drag to move this panel"
             >
-              <div className="absolute top-3 right-3 bg-accent text-white text-sm font-semibold px-3 py-2 rounded-md shadow-lg flex items-center gap-2 select-none pointer-events-none">
+              <div className={`absolute top-3 ${panelOptions[id] ? "right-14" : "right-3"} bg-accent text-white text-sm font-semibold px-3 py-2 rounded-md shadow-lg flex items-center gap-2 select-none pointer-events-none`}>
                 <i className="fas fa-up-down-left-right text-base" aria-hidden="true"></i> Drag
               </div>
             </div>
+            {panelOptions[id] && (
+              <button
+                type="button"
+                aria-label={`${panelOptions[id].title || id} settings`}
+                title={`${panelOptions[id].title || id} settings`}
+                className="absolute top-3 right-3 z-20 rounded-md bg-accent text-white shadow-lg h-9 w-9 hover:bg-selected hover:text-accent"
+                onClick={() => setOptionsPanel(id)}
+              >
+                <i className="fas fa-gear" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       )
@@ -445,6 +462,11 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
       })}
 
       {editing && drag && dropZone('Drop here for a full-width row (bottom)', () => dropIntoNewFull('bottom'))}
+      {activeOptions && (
+        <PanelOptionsModal title={activeOptions.title || optionsPanel} onClose={() => setOptionsPanel(null)}>
+          {activeOptions.content}
+        </PanelOptionsModal>
+      )}
     </div>
   )
 }

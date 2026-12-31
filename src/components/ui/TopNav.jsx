@@ -20,17 +20,16 @@ const LABELS = {
   Updates: 'Updates',
   Settings: 'Settings',
   Filters: 'Filters',
-  About: 'About',
 }
 
 // Explicit left-to-right order for each group, independent of the order
 // getNavItems() happens to return them in — see App.jsx's task notes:
 // left = Library, Browse, Import, Settings, Filters, Downloads; right =
-// Updates, List, Wishlist, About (icon-only by default, like the
+// Updates, List, Favorites, Collections (icon-only by default, like the
 // help/list/theme icon cluster in the reference design's top-right corner
 // — but see navDisplayMode for how this can include text too).
 const LEFT_ORDER = ['Library', 'Browse', 'Add', 'Settings', 'Filters', 'Downloads']
-const RIGHT_ORDER = ['Updates', 'List', 'Favorites', 'Collections', 'About']
+const RIGHT_ORDER = ['Updates', 'List', 'Favorites', 'Collections']
 
 const orderItems = (items, order) =>
   order.map((name) => items.find((item) => item.name === name)).filter(Boolean)
@@ -55,7 +54,7 @@ const orderItems = (items, order) =>
  */
 const TopNav = ({
   onToggleGameList, onCheckDbUpdates, onGoHome, onBrowseCatalog, onOpenWishlist,
-  onToggleSearchSidebar, onOpenAbout, onOpenCollections, showGameList, libraryMode = 'local', group = 'left',
+  onToggleSearchSidebar, onOpenCollections, showGameList, libraryMode = 'local', group = 'left',
   forceIconsOnly = false, browseAvailable, favoritesActive = false, collectionsActive = false,
   onOpenDownloads, downloadsActive = false,
 }) => {
@@ -63,7 +62,7 @@ const TopNav = ({
   const [selected, setSelected] = useState(null)
   const items = getNavItems({
     onToggleGameList, onCheckDbUpdates, onBrowseCatalog, onOpenWishlist,
-    onToggleSearchSidebar, onOpenAbout, onOpenCollections, onOpenDownloads,
+    onToggleSearchSidebar, onOpenCollections, onOpenDownloads,
     browseModeAvailable: browseAvailable,
   })
   const groupItems = orderItems(items, group === 'right' ? RIGHT_ORDER : LEFT_ORDER)
