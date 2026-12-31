@@ -1,5 +1,5 @@
 import LinuxLaunchOptions from './LinuxLaunchOptions.jsx'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import RatingModal from './RatingModal.jsx'
 import {
   PERSONAL_RATING_CATEGORIES,
@@ -11,10 +11,11 @@ import HeroBanner from './page/HeroBanner.jsx'
 import { detailKeyDirection } from '../../utils/detailGalleryNavigation.js'
 import ActionBar from './page/ActionBar.jsx'
 import LatestVersionToggle from './page/LatestVersionToggle.jsx'
-import { CoverPanel, DescriptionPanel, hasCoverArt } from './page/InfoPanel.jsx'
+import { ResolvedCoverPanel, DescriptionPanel, hasDescription, useResolvedCoverArt } from './page/InfoPanel.jsx'
 import TitleChangelog from './page/TitleChangelog.jsx'
 import PreviewLightbox from './page/PreviewLightbox.jsx'
 import HoverVideo from './page/HoverVideo.jsx'
+import { buildPreviewMedia } from './page/previewMedia.js'
 import DetailPanelGrid, { DEFAULT_DETAIL_LAYOUT } from './page/DetailPanelGrid.jsx'
 import DetailTagsPanel from './page/DetailTagsPanel.jsx'
 import RelatedTitles, { normalizeRelatedBannerSize, normalizeRelatedDisplay, useRelatedTitles } from './page/RelatedTitles.jsx'
@@ -28,9 +29,9 @@ import VersionCard from './page/VersionCard.jsx'
 import RefreshMediaModal from '../ui/RefreshMediaModal.jsx'
 import {
   LAUNCH_STATE, filterOutBanner, formatPlaytime,
-  sortVersionsDesc, getRunnableVersions, getDefaultVersion, isVideoUrl, formatReleaseDate,
+  sortVersionsDesc, getRunnableVersions, getDefaultVersion, formatReleaseDate,
   isSteamGame, getMappedSteamAppId, getMappedGogId, resolveDeveloper, formatLanguages, splitCsv,
-  seasonLogoOverride, dedupePreviewsForDisplay,
+  seasonLogoOverride,
 } from './page/gameDetailUtils.js'
 import { buildGroupedGameLinks, gogStoreUrl } from './gameLinks.js'
 import { buildThreadUrl } from '../downloads/threadUrl.js'
@@ -202,7 +203,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // so a click on a folder that had been moved did nothing at all.
   const [folderError, setFolderError] = useState('')
   const [launchState, setLaunchState] = useState(LAUNCH_STATE.IDLE)
-  const [lightboxIndex, setLightboxIndex] = useState(null)
+  const [lightbox, setLightbox] = useState(null)
+  const lightboxIndex = lightbox?.index ?? null
   const [bannerMask, setBannerMask] = useState({ image: 'none', composite: null })
   const [catalogImportPath, setCatalogImportPath] = useState('')
   const [catalogImportVersion, setCatalogImportVersion] = useState('')
@@ -250,6 +252,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   // Keep fetched groups above the movable grid: toggling editing, dragging the
   // panel or changing card sizing must not refetch the recommendation queries.
   const [panelPrefs, setPanelPrefs] = useState({})
+  const showPreviewVideos = panelPrefs.previews?.showVideos === true
+  const showPreviewCover = panelPrefs.previews?.showCover === true
+  const disabledPanels = Array.isArray(detailLayout.disabledPanels) ? detailLayout.disabledPanels : []
+  const coverSrc = useResolvedCoverArt(game, selectedVersion, !disabledPanels.includes('cover') || (!disabledPanels.includes('previews') && showPreviewCover))
   const relatedUnseenOnly = panelPrefs.related?.unseenOnly === true
   const related = useRelatedTitles(game, Boolean(onOpenRelated && !navigation?.discovery), relatedUnseenOnly)
   const relatedAvailable = related.groups.creator === null || related.groups.similar === null
@@ -419,7 +425,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   useEffect(() => {
     setVersionPickerOpen(false)
     setAdvancedOpen(false)
-    setLightboxIndex(null)
+    setLightbox(null)
     // Seed synchronously from the derived flag so the panel renders the correct
     // state immediately — and, when the game prop changes on an already-mounted
     // panel, before the async DB check below has a chance to resolve. Without it,
@@ -694,13 +700,30 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const latestVersion = game.latestVersion || game.latest_version || ''
   const versionOptions = sortVersionsDesc(game.versions || [])
 
-  // Keep each item's index in the original `previews` array so the lightbox
-  // (which indexes into that array) opens the right item from either section.
-  const dedupedPreviews = dedupePreviewsForDisplay(previews)
-  const videoPreviews = dedupedPreviews.filter((p) => isVideoUrl(p.url))
-  const imagePreviews = dedupedPreviews
-    .filter((p) => !isVideoUrl(p.url))
-    .filter((p) => !failedPreviews.has(p.url))
+  const galleryCover = showPreviewCover ? coverSrc : null
+  const mediaGallery = useMemo(() => buildPreviewMedia(previews, failedPreviews, galleryCover), [previews, failedPreviews, galleryCover])
+  const videoPreviews = mediaGallery.filter(item => item.type === 'video')
+  const previewTiles = mediaGallery.filter(item => item.type !== 'video' || showPreviewVideos)
+  // Snapshot this exact ordered set when the viewer opens; an asynchronously
+  // resolved cover or a failed background thumbnail must not move its index.
+  const openMedia = index => setLightbox({ items: mediaGallery, index })
+  const moveMedia = offset => setLightbox(current => current ? {
+    ...current, index: (current.index + offset + current.items.length) % current.items.length,
+  } : null)
+  const videoTile = ({ url, index, youtubeId }) => youtubeId ? (
+    <button type="button" className="border border-border hover:border-accent relative w-full h-full overflow-hidden bg-black"
+      title="Click to play trailer" aria-label={'Trailer ' + (index + 1)} onClick={() => openMedia(index)}>
+      <SafeImage src={movieThumbs[url] || 'https://i.ytimg.com/vi/' + youtubeId + '/hqdefault.jpg'} alt="" fallbackMode="hidden"
+        style={{ width: '100%', height: '100%', objectFit: 'cover' }}/>
+      <span className="absolute inset-0 flex items-center justify-center bg-black/25 pointer-events-none">
+        <i className="fas fa-play-circle text-4xl text-white" aria-hidden="true"/>
+      </span>
+    </button>
+  ) : (
+    <button type="button" className="w-full h-full block" aria-label={'Trailer ' + (index + 1)} onClick={() => openMedia(index)}>
+      <HoverVideo src={toMediaSrc(url)} poster={movieThumbs[url] || ''}/>
+    </button>
+  )
 
   const steamAppId = getMappedSteamAppId(game)
   // Version-aware Steam identity: when the selected/acted-on version is itself a
@@ -1345,7 +1368,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     {headingOption(id)}
     {id === 'details' && <DetailMetadataFieldsControl metadataRows={metadataRows} fields={detailFields} onFieldsChange={fields => { setDetailFields(fields); saveAppearance({detailMetadataFields:JSON.stringify(fields)}) }}/>}
     {['previews','related','relatedSimilar'].includes(id) && thumbnailOption(id)}
-    {id === 'versions' && <label className="flex items-center gap-2"><input type="checkbox" checked={panelPrefs.versions?.visible === true} onChange={e=>updatePanel(id,{visible:e.target.checked})}/> Show Versions panel</label>}
+    {id === 'previews' && <>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={showPreviewVideos} onChange={e=>updatePanel(id,{showVideos:e.target.checked})}/> Show videos</label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={showPreviewCover} onChange={e=>updatePanel(id,{showCover:e.target.checked})}/> Show cover</label>
+    </>}
     {id === 'related' && <label className="flex items-center gap-2"><input type="checkbox" checked={relatedSplit} onChange={e=>changeRelatedSplit(e.target.checked)}/> Split related title rows</label>}
     {['related','relatedSimilar'].includes(id) && <label className="flex items-center gap-2">Related display <select value={displayForPanel(id)} onChange={e=>updatePanel(id,{display:normalizeRelatedDisplay(e.target.value)})}><option value="row">Horizontal row</option><option value="grid">Wrapping grid</option><option value="vertical">Vertical scrolling list</option></select></label>}
   </div>}]))
@@ -1674,9 +1700,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           editing={editingLayout}
           onLayoutChange={handleLayoutChange}
           panelOptions={panelOptions}
+          defaultDisabledPanels={panelPrefs.versions?.visible === true ? [] : ['versions']}
           panels={{
-            description: <DescriptionPanel game={game} hideHeading={hideHeading('description')}/>,
-            cover: hasCoverArt(game,selectedVersion) ? <CoverPanel game={game} selectedVersion={selectedVersion} hideHeading={hideHeading('cover')}/> : null,
+            description: hasDescription(game) ? <DescriptionPanel game={game} hideHeading={hideHeading('description')}/> : null,
+            cover: coverSrc ? <ResolvedCoverPanel game={game} src={coverSrc} hideHeading={hideHeading('cover')}/> : null,
             videos: videoPreviews.length > 0 ? (
               <section className="border border-border bg-secondary" style={{ padding: 6 }}>
                 {!hideHeading('videos') && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
@@ -1694,13 +1721,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                     paddingBottom: 4,
                   }}
                 >
-                  {videoPreviews.map(({ url, index }) => (
-                    <div key={`video-${url}-${index}`} style={{ flex: '0 0 auto', height: 162, aspectRatio: '16 / 9' }}>
-                      <HoverVideo
-                        src={toMediaSrc(url)}
-                        poster={movieThumbs[url] || ''}
-                        onClick={() => setLightboxIndex(index)}
-                      />
+                  {videoPreviews.map(item => (
+                    <div key={item.url} style={{ flex: '0 0 auto', height: 162, aspectRatio: '16 / 9' }}>
+                      {videoTile(item)}
                     </div>
                   ))}
                 </div>
@@ -1710,33 +1733,28 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
               <section className="border border-border bg-secondary" style={{ padding: 6 }}>
                 {!hideHeading('previews') && <div className="flex items-center justify-between mb-2">
                   <h2 className="text-lg font-semibold">Previews</h2>
-                  <span style={{fontSize:11,color:'var(--color-muted)'}}>{imagePreviews.length} available</span>
+                  <span style={{fontSize:11,color:'var(--color-muted)'}}>{previewTiles.length} available</span>
                 </div>}
-                {imagePreviews.length > 0 ? (
+                {previewTiles.length > 0 ? (
                   <div
                     className="grid gap-3"
-                    style={{ gridTemplateColumns: thumbnailGridColumns(previewWidth, imagePreviews.length) }} data-testid="preview-thumbnail-grid"
+                    style={{ gridTemplateColumns: thumbnailGridColumns(previewWidth, previewTiles.length) }} data-testid="preview-thumbnail-grid"
                   >
-                    {imagePreviews.map(({ url: preview, index }) => (
-                      <div
-                        key={`${preview}-${index}`}
-                        className="border border-border overflow-hidden aspect-video cursor-pointer hover:border-accent transition-colors relative w-full"
-                        style={{maxWidth:previewWidth || undefined}}
-                        onClick={() => setLightboxIndex(index)}
-                        title="Click to view"
-                      >
-                        <SafeImage
-                          src={preview}
-                          alt={`Preview ${index + 1}`}
-                          fallbackMode="hidden"
-                          onError={() => setFailedPreviews((prev) => {
-                            if (prev.has(preview)) return prev
-                            const next = new Set(prev)
-                            next.add(preview)
-                            return next
-                          })}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                        />
+                    {previewTiles.map(item => (
+                      <div key={item.url} data-media-kind={item.type} className="aspect-video w-full" style={{ maxWidth: previewWidth || undefined }}>
+                        {item.type === 'video' ? videoTile(item) : (
+                          <button type="button" className="border border-border overflow-hidden hover:border-accent transition-colors relative w-full h-full"
+                            onClick={() => openMedia(item.index)}
+                            title="Click to view">
+                            <SafeImage
+                              src={item.url}
+                              alt={item.type === 'cover' ? (game.title || 'Game') + ' box art' : 'Preview ' + (item.index + 1)}
+                              fallbackMode="hidden"
+                              onError={item.type === 'cover' ? undefined : () => setFailedPreviews(prev => prev.has(item.url) ? prev : new Set([...prev, item.url]))}
+                              style={{ width: '100%', height: '100%', objectFit: item.type === 'cover' ? 'contain' : 'cover', display: 'block' }}
+                            />
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1750,7 +1768,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                 </div>}
               </section>
             ),
-            versions: panelPrefs.versions?.visible === true ? (
+            versions: (
               <section className="bg-secondary border border-border p-2">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
                   {!hideHeading('versions') && <h2 className="text-lg font-semibold">Versions</h2>}
@@ -1798,7 +1816,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                   <div style={{ color: 'var(--color-muted)' }}>No versions recorded</div>
                 )}
               </section>
-            ) : editingLayout ? <section className="border border-border bg-secondary p-2 text-muted">Versions panel is hidden. Enable it in panel options.</section> : null,
+            ),
             details: <DetailMetadataPanel metadataRows={metadataRows} steam={steam} categories={categories} defaultSearchMode={defaultSearchMode} onSearchDetail={onSearchDetail} fields={detailFields} hideHeading={hideHeading('details')}/>,
             // Editable here as well as in the properties window. When an
             // override exists the editor is the source of truth; otherwise it
@@ -1833,11 +1851,11 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       {changelogOpen && <TitleChangelog game={game} selectedVersion={actionVersion} onClose={() => setChangelogOpen(false)} />}
 
       <PreviewLightbox
-        previews={previews}
+        previews={lightbox?.items || []}
         lightboxIndex={lightboxIndex}
-        onClose={() => setLightboxIndex(null)}
-        onPrev={() => setLightboxIndex((i) => (i === null ? i : (i - 1 + previews.length) % previews.length))}
-        onNext={() => setLightboxIndex((i) => (i === null ? i : (i + 1) % previews.length))}
+        onClose={() => setLightbox(null)}
+        onPrev={() => moveMedia(-1)}
+        onNext={() => moveMedia(1)}
       />
 
       <RatingModal

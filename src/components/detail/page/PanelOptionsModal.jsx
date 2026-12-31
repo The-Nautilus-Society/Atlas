@@ -36,7 +36,7 @@ export default function PanelOptionsModal({ title, children, onClose }) {
         }}
         className="w-full max-w-lg max-h-full flex flex-col rounded-lg border border-border bg-primary shadow-2xl overflow-hidden">
         <h2 className="px-4 py-3 border-b border-border text-base font-semibold">{title} settings</h2>
-        <div className="p-4 overflow-y-auto space-y-3">{children}</div>
+        <div className="p-4 overflow-y-auto space-y-3 [&_select]:bg-primary [&_select]:text-text [&_select]:border [&_select]:border-border [&_select]:p-1 [&_option]:bg-primary [&_option]:text-text">{children}</div>
         <div className="px-4 py-2 border-t border-border flex justify-end">
           <button ref={done} type="button" onClick={onClose} className="h-8 px-4 text-xs rounded-buttonTheme bg-accent hover:bg-selected text-white">Done</button>
         </div>

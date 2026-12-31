@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import SafeImage from '../../ui/SafeImage.jsx'
 import DashVideo from './DashVideo.jsx'
 import { toMediaSrc } from '../../../utils/mediaSrc.js'
+import { youtubeTrailerId } from './previewMedia.js'
 import { PREVIEW_BACK_EVENT } from '../../../lib/keyboardShortcuts.js'
 
 // Navigation buttons scale with the viewport so they stay comfortably sized
@@ -62,8 +63,8 @@ export default function PreviewLightbox({ previews, lightboxIndex, onClose, onPr
     const onKey = (e) => {
       if (e.defaultPrevented || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return
       if (e.key === 'Escape') onBack(e)
-      else if (e.key === 'ArrowLeft') navRef.current.onPrev()
-      else if (e.key === 'ArrowRight') navRef.current.onNext()
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); navRef.current.onPrev() }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); navRef.current.onNext() }
     }
     window.addEventListener(PREVIEW_BACK_EVENT, onBack)
     window.addEventListener('keydown', onKey)
@@ -78,15 +79,8 @@ export default function PreviewLightbox({ previews, lightboxIndex, onClose, onPr
   const isVideo = /\.(mp4|webm|m4v|mpd)(\?|#|$)/i.test(String(current || ''))
   // GOG trailers are stored as YouTube embed URLs (no file extension); play them
   // inline via an <iframe> rather than the <video> element.
-  const youTubeEmbed = (() => {
-    const u = String(current || '')
-    let id = ''
-    const embed = u.match(/youtube\.com\/embed\/([A-Za-z0-9_-]{6,})/i)
-    const watch = u.match(/[?&]v=([A-Za-z0-9_-]{6,})/i)
-    const short = u.match(/youtu\.be\/([A-Za-z0-9_-]{6,})/i)
-    id = (embed && embed[1]) || (watch && watch[1]) || (short && short[1]) || ''
-    return id ? `https://www.youtube.com/embed/${id}?autoplay=1&rel=0` : ''
-  })()
+  const youtubeId = youtubeTrailerId(current)
+  const youTubeEmbed = youtubeId ? `https://www.youtube.com/embed/${youtubeId}?autoplay=1&rel=0` : ''
   const isYouTube = !!youTubeEmbed
   const fit = fitSize(natural, vp)
 
@@ -139,6 +133,7 @@ export default function PreviewLightbox({ previews, lightboxIndex, onClose, onPr
           backdrop, which closes the viewer on click. */}
       {isYouTube ? (
         <iframe
+          key={current}
           src={youTubeEmbed}
           title={`Trailer ${lightboxIndex + 1}`}
           allow="accelerated-download; autoplay; encrypted-media; picture-in-picture"
@@ -151,6 +146,7 @@ export default function PreviewLightbox({ previews, lightboxIndex, onClose, onPr
         />
       ) : isVideo ? (
         <DashVideo
+          key={current}
           src={toMediaSrc(current)}
           controls
           autoPlay
@@ -161,6 +157,7 @@ export default function PreviewLightbox({ previews, lightboxIndex, onClose, onPr
         />
       ) : (
         <SafeImage
+          key={current}
           src={current}
           alt={`Preview ${lightboxIndex + 1}`}
           fallbackLabel="Preview unavailable"
