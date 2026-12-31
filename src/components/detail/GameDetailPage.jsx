@@ -1361,7 +1361,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const renderRelated = (id, mode) => {
     const available = mode && mode !== 'combined' ? related.groups[mode] === null || Boolean(related.groups[mode]?.length) : relatedAvailable
     return onOpenRelated && !navigation?.discovery && (available || editingLayout)
-      ? <RelatedTitles key={related.identity} groups={related.groups} mode={mode} editing={editingLayout} bannerSize={widthForPanel(id)} display={displayForPanel(id)} hideHeading={hideHeading(id)} unseenOnly={relatedUnseenOnly} unseenGroups={related.unseenGroups} onToggleUnseen={value=>updatePanel('related',{unseenOnly:value})} onSelect={onOpenRelated}/>
+      ? <RelatedTitles key={related.identity} groups={related.groups} mode={mode} editing={editingLayout} bannerSize={widthForPanel(id)} display={displayForPanel(id)} hideHeading={hideHeading(id)} unseenOnly={relatedUnseenOnly} unseenGroups={related.unseenGroups} onRequestLimit={related.requestLimit} onToggleUnseen={value=>updatePanel('related',{unseenOnly:value})} onSelect={onOpenRelated}/>
       : editingLayout ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">{mode === 'creator' ? 'Same creator' : mode === 'similar' ? 'Similar titles' : 'Related titles'}</h2><p className="text-sm text-muted">Unavailable in this view.</p></section> : null
   }
   const headingOption = id => <label className="flex items-center gap-2"><input type="checkbox" checked={!hideHeading(id)} onChange={e => updatePanel(id, {hideHeading:!e.target.checked})}/> Show panel heading and count</label>
@@ -1369,6 +1369,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     {headingOption(id)}
     <label className="flex items-center gap-2"><input type="checkbox" checked={panelPrefs[id]?.fitHeight === true} onChange={e=>updatePanel(id,{fitHeight:e.target.checked})}/> Fit height to neighboring panels</label>
     <p className="text-xs text-muted">Scroll overflow within the column band, using uncapped neighboring panels as the height reference. Full-width or lone panels retain their natural height.</p>
+    {id === 'tags' && <label className="flex items-center gap-2"><input type="checkbox" checked={panelPrefs.tags?.showAllTags === true} onChange={e=>updatePanel(id,{showAllTags:e.target.checked})}/> Show all tags</label>}
     {id === 'details' && <DetailMetadataFieldsControl metadataRows={metadataRows} fields={detailFields} onFieldsChange={fields => { setDetailFields(fields); saveAppearance({detailMetadataFields:JSON.stringify(fields)}) }}/>}
     {['previews','related','relatedSimilar'].includes(id) && thumbnailOption(id)}
     {id === 'previews' && <>
@@ -1846,6 +1847,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                 onApplyTags={tagState.applyTags}
                 onResetTags={tagState.resetTags}
                 hideHeading={hideHeading('tags')}
+                showAllTags={panelPrefs.tags?.showAllTags === true}
                 readOnlyTags={detailTags}
                 onSearchTag={onSearchTag}
                 defaultSearchMode={defaultSearchMode}

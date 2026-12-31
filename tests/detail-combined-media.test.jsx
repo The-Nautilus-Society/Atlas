@@ -128,3 +128,25 @@ test('height fit is optional in every panel settings overlay and saved globally'
   render(<GameDetailPage game={{...game,record_id:72}}/>)
   await screen.findByTestId('detail-height-fit-previews')
 })
+
+test('Show all tags preference persists for subsequent detail pages',async()=>{
+  let config={Appearance:{}}
+  const tags=Array.from({length:16},(_,i)=>'Tag'+i).join(',')
+  window.electronAPI={getPreviews:async()=>[],onGameUpdated:()=>()=>{},getConfig:async()=>config,saveSettings:vi.fn(async next=>{config=next;return {success:true}})}
+  const record={catalogKey:'atlas:9001',atlas_id:9001,isCatalogEntry:true,title:'Tags fixture',tags,versions:[]}
+  const view=render(<GameDetailPage game={record}/>)
+  await screen.findByRole('button',{name:'+7 more'})
+  fireEvent.click(screen.getByTitle('Edit panel layout'))
+  fireEvent.click(screen.getByRole('button',{name:'Tags settings'}))
+  const modal=screen.getByRole('dialog',{name:'Tags settings'})
+  const toggle=within(modal).getByRole('checkbox',{name:'Show all tags'})
+  expect(toggle.checked).toBe(false)
+  await act(async()=>fireEvent.click(toggle))
+  expect(JSON.parse(config.Appearance.detailPanelPrefs).tags.showAllTags).toBe(true)
+  fireEvent.click(within(modal).getByRole('button',{name:'Done'}))
+  fireEvent.click(screen.getByTitle('Done editing layout'))
+  expect(screen.getByRole('button',{name:'Tag15'})).toBeTruthy()
+  view.unmount()
+  render(<GameDetailPage game={{...record,atlas_id:9002,catalogKey:'atlas:9002'}}/>)
+  await screen.findByRole('button',{name:'Tag15'})
+})

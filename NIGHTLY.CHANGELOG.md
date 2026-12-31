@@ -8,6 +8,9 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Add an optional Show all tags setting to the Tags panel, preserving compact mode by default (#606).
+- Fill the last wrapping Related Titles row with additional ranked matches when available, adapting to the column width without changing horizontal/vertical list limits (#606, #588).
+
 - Add an opt-in per-panel height setting in the detail layout editor: fit to neighboring column panels, scroll overflowing content, and bring the next full-width row up without changing panel placement or width (#606).
 
 - Fix the global New to me filter across combined, tabbed, and split Related Titles: exclude acquired library records (including owned but uninstalled Steam titles) and wishlist aliases before ranking, with a persistent, clearly labelled pill switch (#606, #588).

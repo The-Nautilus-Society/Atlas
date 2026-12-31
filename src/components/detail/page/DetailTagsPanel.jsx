@@ -22,6 +22,7 @@ export default function DetailTagsPanel({
   onSearchTag,
   defaultSearchMode = 'browse',
   hideHeading = false,
+  showAllTags = false,
 }) {
   const [editing, setEditing] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -29,7 +30,7 @@ export default function DetailTagsPanel({
   const chips = [...new Set(editable ? tags : readOnlyTags)]
   // Keep the small overview scannable; the editor receives every tag.
   const previewLimit = 9
-  const visibleChips = expanded ? chips : chips.slice(0, previewLimit)
+  const visibleChips = showAllTags || expanded ? chips : chips.slice(0, previewLimit)
 
   return (
     <section aria-label="Tags" className="bg-secondary border border-border p-2">
@@ -63,7 +64,7 @@ export default function DetailTagsPanel({
               {tag}
             </button>
           ))}
-          {chips.length > previewLimit && (
+          {!showAllTags && chips.length > previewLimit && (
             <button
               type="button"
               aria-expanded={expanded}

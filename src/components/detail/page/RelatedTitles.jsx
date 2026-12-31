@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import GameBanner from '../../library/GameBanner.jsx'
 import { useBannerTemplate } from '../../../theme/BannerTemplateProvider.jsx'
 import { getBannerTotalSize } from '../../library/bannerLayout/bannerLayoutSchema.js'
@@ -10,7 +10,9 @@ export const normalizeRelatedDisplay = value => ['grid', 'vertical'].includes(va
 
 // Prefetch each bounded row once, independently. The default creator row can
 // appear before similarity scoring completes; toggling or splitting never refetches.
-function useRelatedGroups(game, enabled, unseenOnly = false) {
+const RELATED_BASE = 12
+
+function useRelatedGroups(game, enabled, unseenOnly = false, limit = RELATED_BASE) {
   const [result, setResult] = useState(null)
   const recordId = Number(game?.record_id)
   const localId = Number.isSafeInteger(recordId) && recordId > 0 ? recordId : null
@@ -26,10 +28,10 @@ function useRelatedGroups(game, enabled, unseenOnly = false) {
       setResult(null)
       return
     }
-    setResult({identity, groups:{creator:null, similar:null}})
+    setResult(current => current?.identity === identity ? current : {identity, groups:{creator:null, similar:null}})
     const fetchMode = async mode => {
       const result = await window.electronAPI.getCatalogGames({
-        options: {relatedMode:mode, ...(unseenOnly ? {relatedUnseenOnly:true} : {}), relatedTo:{catalogKey, recordId:localId}},
+        options: {relatedMode:mode, ...(limit > RELATED_BASE ? {relatedLimit:limit} : {}), ...(unseenOnly ? {relatedUnseenOnly:true} : {}), relatedTo:{catalogKey, recordId:localId}},
       })
       return (result?.games || []).map(normalizeGameForRenderer).filter(Boolean)
     }
@@ -43,19 +45,23 @@ function useRelatedGroups(game, enabled, unseenOnly = false) {
       })
     }
     return () => { canceled = true }
-  },[catalogKey,localId,identity,enabled,unseenOnly])
+  },[catalogKey,localId,identity,enabled,unseenOnly,limit])
   return {identity, groups}
 }
 
 // Keep the original row available when disabling the global filter. Both
 // filtered groups are queried before their own LIMIT, never trimmed locally.
 export function useRelatedTitles(game, enabled = true, unseenOnly = false) {
-  const normal = useRelatedGroups(game, enabled)
-  const unseen = useRelatedGroups(game, enabled && unseenOnly, true)
-  return {...normal, unseenGroups:unseen.groups}
+  const [limit, setLimit] = useState(RELATED_BASE)
+  // Only grow the requested reserve while a detail page is open; retain the
+  // ranked prefix across resizing, tab switching and changing display modes.
+  const requestLimit = useCallback(value => setLimit(previous => Math.max(previous, value)), [])
+  const normal = useRelatedGroups(game, enabled, false, limit)
+  const unseen = useRelatedGroups(game, enabled && unseenOnly, true, limit)
+  return {...normal, unseenGroups:unseen.groups, requestLimit}
 }
 
-export default function RelatedTitles({groups, mode = null, editing = false, bannerSize = 480, display = 'row', hideHeading = false, unseenOnly = false, unseenGroups = {creator:null, similar:null}, onToggleUnseen, onSelect}) {
+export default function RelatedTitles({groups, mode = null, editing = false, bannerSize = 480, display = 'row', hideHeading = false, unseenOnly = false, unseenGroups = {creator:null, similar:null}, onToggleUnseen, onRequestLimit, onSelect}) {
   const [selected, setSelected] = useState('creator')
   const template = useBannerTemplate('browse')
   const nativeWidth = template.type === 'layout' ? getBannerTotalSize(template.value).width : template.value.bannerWidth || 537
@@ -67,23 +73,57 @@ export default function RelatedTitles({groups, mode = null, editing = false, ban
   const canFilter = Boolean(onToggleUnseen)
   const filtering = canFilter && unseenOnly
   const visible = filtering ? unseenGroups : groups
-  // Similarity normally excludes the same creator; guard duplicate aliases.
-  const seen = new Set()
+  const cap = normalizeRelatedBannerSize(bannerSize)
+  const grid = display === 'grid'
+  const vertical = display === 'vertical'
+  const gridRef = useRef(null)
+  const [columns, setColumns] = useState(1)
+  // Keep the original bounded count in row/vertical modes, and use real
+  // ranked candidates to complete the last wrapping row without duplicates.
+  const distinct = list => {
+    const seen = new Set()
+    return list.filter(item => !seen.has(item.catalogKey) && seen.add(item.catalogKey))
+  }
+  const creator = visible.creator || []
+  const similar = visible.similar || []
+  const base = combined ? distinct([...creator.slice(0,RELATED_BASE),...similar.slice(0,RELATED_BASE)]) : (visible[active] || []).slice(0,RELATED_BASE)
+  const extra = grid && base.length ? (columns - base.length % columns) % columns : 0
+  const complete = combined ? visible.creator !== null && visible.similar !== null : visible[active] !== null
+  const canExtend = combined ? creator.length >= RELATED_BASE || similar.length >= RELATED_BASE : base.length >= RELATED_BASE
+  useEffect(() => {
+    if (complete && extra && canExtend) onRequestLimit?.(RELATED_BASE + extra)
+  },[complete,extra,canExtend,onRequestLimit])
+  const baseKeys = new Set(base.map(item=>item.catalogKey))
+  const reserve = combined
+    ? distinct([...similar.slice(RELATED_BASE),...creator.slice(RELATED_BASE)]).filter(item=>!baseKeys.has(item.catalogKey)).slice(0,extra)
+    : (visible[active] || []).slice(RELATED_BASE,RELATED_BASE+extra)
+  const shown = new Set([...base,...reserve].map(item=>item.catalogKey))
   const items = combined
-    ? [...(visible.creator || []), ...(visible.similar || [])].filter(item => {
-      if (seen.has(item.catalogKey)) return false
-      seen.add(item.catalogKey)
-      return true
-    })
-    : visible[active]
+    ? distinct([...creator,...similar]).filter(item=>shown.has(item.catalogKey))
+    : visible[active] === null ? null : [...base,...reserve]
   const available = combined ? Boolean(groups.creator?.length || groups.similar?.length) : Boolean(groups[active]?.length)
+  const hasGrid = grid && available && !(shared && groups.creator === null)
+    && !(combined && visible.creator === null) && Boolean(items?.length)
+  // Match thumbnailGridColumns' min track and actual gap. The scrollbar,
+  // fixed columns and window resizing are reflected in the measured width.
+  useEffect(() => {
+    const node = gridRef.current
+    if (!hasGrid || !node) return
+    const measure = () => {
+      const gap = Number.parseFloat(getComputedStyle(node).columnGap) || 12
+      const count = cap ? Math.floor((node.clientWidth + gap) / (Math.round(cap * 0.75) + gap)) : 4
+      setColumns(Math.max(1, Math.min(89, count)))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  },[hasGrid,cap])
   const heading = combined ? 'Related titles' : names[active]
   if (!available || (shared && groups.creator === null)) return pending
     ? <div className="text-sm text-muted" role="status">Loading {shared ? 'related titles' : names[mode].toLowerCase()}…</div>
     : editing ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">{shared ? 'Related titles' : names[mode]}</h2><p className="text-sm text-muted">No matching titles for this game.</p></section> : null
-  const cap = normalizeRelatedBannerSize(bannerSize)
-  const grid = display === 'grid'
-  const vertical = display === 'vertical'
   return <div className="min-w-0" data-testid="related-titles">
     <section aria-label={heading} className="border border-border bg-secondary p-2 min-w-0">
       {(!mode || !hideHeading || canFilter) && <div className="flex items-center gap-2 mb-2 flex-wrap">
@@ -102,7 +142,7 @@ export default function RelatedTitles({groups, mode = null, editing = false, ban
       {combined && visible.creator === null ? <p role="status" className="p-2 text-sm text-muted">Finding new related titles…</p>
         : items === null ? <p role="status" className="p-2 text-sm text-muted">Finding new related titles…</p>
         : filtering && items.length === 0 && (!combined || visible.similar !== null) ? <p className="p-2 text-sm text-muted">No new matches.</p>
-        : items.length > 0 && <div className={grid ? 'grid gap-3 py-2' : vertical ? 'flex flex-col gap-3 overflow-y-auto overflow-x-hidden py-2' : 'flex gap-3 overflow-x-auto overflow-y-hidden py-2'}
+        : items.length > 0 && <div ref={gridRef} className={grid ? 'grid gap-3 py-2' : vertical ? 'flex flex-col gap-3 overflow-y-auto overflow-x-hidden py-2' : 'flex gap-3 overflow-x-auto overflow-y-hidden py-2'}
         style={grid ? {gridTemplateColumns:thumbnailGridColumns(cap,items.length)} : vertical ? {maxHeight:'min(60vh, 480px)'} : undefined}
         data-testid="related-banner-row" data-display={display}>
         {items.map(item=><div key={item.catalogKey} className="shrink-0 min-w-0" style={{width:grid ? '100%' : cap ? `min(100%, ${cap}px)` : '100%',maxWidth:cap || undefined,containerType:'inline-size'}} role="button" tabIndex={0}
