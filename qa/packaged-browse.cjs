@@ -141,7 +141,8 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
         await api(main,'editBrowseBlacklistRules',{type:'enable',enabled:true})
       }
       assert.equal((await api(main,'getCachedF95Changelog',{threadId:900001})).changelog,'QA cached offline changelog')
-      assert.equal(await api(main,'getCachedF95Changelog',{threadId:900002}),null)
+      assert.equal((await api(main,'getCachedF95Changelog',{threadId:900002})).version,'Xmas Special 2026')
+      assert.equal(await api(main,'getCachedF95Changelog',{threadId:999999}),null)
     })
     await check('Real Browse filters and cards',async()=>{
       await nav('Browse').click()
@@ -305,6 +306,7 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
       await shot(main,'13-preview-back')
     })
     await check('Packaged optional mixed media, visibility and exact viewer order',async()=>{
+      try {
       await nav('Library').click()
       await card('QA Installed Current').first().click()
       const heading=main.getByRole('heading',{name:'QA Installed Current',exact:true})
@@ -336,7 +338,13 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
       const close=main.getByTitle('Close (Esc)')
       await close.waitFor()
       const viewer=close.locator('xpath=../..')
-      await eventually(()=>viewer.locator('video').evaluate(v=>v.readyState>=1 && v.videoWidth>0),'Silent fixture trailer failed to load')
+      const trailer=viewer.locator('video')
+      await trailer.waitFor()
+      await eventually(async()=>{
+        const state=await trailer.evaluate(v=>({ready:v.readyState,width:v.videoWidth,error:v.error?.message,code:v.error?.code}))
+        if(state.error)throw Error('Video '+state.code+': '+state.error)
+        return state.ready>=1 && state.width>0
+      },'Silent fixture trailer failed to load')
       await main.getByTitle('Next (→)').click()
       await viewer.locator('img[alt="Preview 2"]').waitFor()
       await main.keyboard.press('ArrowRight')
@@ -377,6 +385,19 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
       await main.getByRole('button',{name:'Description settings'}).waitFor()
       await main.getByRole('button',{name:'Done',exact:true}).click()
       await main.getByRole('button',{name:'Back',exact:true}).first().click()
+      } finally {
+        // A failed assertion must not leave a modal intercepting all later tests.
+        const close=main.getByTitle('Close (Esc)')
+        if(await close.isVisible().catch(()=>false))await close.click({timeout:2000}).catch(()=>{})
+        if(await main.getByRole('dialog').isVisible().catch(()=>false))await main.keyboard.press('Escape').catch(()=>{})
+        const edit=main.getByTitle('Edit panel layout')
+        const reset=main.getByRole('button',{name:'Reset to defaults',exact:true})
+        if(await edit.isVisible().catch(()=>false))await edit.click({timeout:2000}).catch(()=>{})
+        if(await reset.isVisible().catch(()=>false)){
+          await reset.click({timeout:2000}).catch(()=>{})
+          await main.getByRole('button',{name:'Done',exact:true}).first().click({timeout:2000}).catch(()=>{})
+        }
+      }
     })
     await check('Actual related banners, toggle, layout persistence and parent Back',async()=>{
       await nav('Library').click()

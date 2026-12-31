@@ -51,12 +51,11 @@ with sqlite3.connect(db) as connection:
         image.write_bytes(pixel)
         connection.execute("INSERT INTO previews (record_id,path,is_custom) VALUES (?,?,1)",
                            (102, image.relative_to(db.parent.parent).as_posix()))
-    # A silent, one-second solid-color WebM and a synthetic portrait test the
-    # mixed gallery without external network access or actual title content.
-    trailer = preview_dir / "qa-trailer.webm"
-    trailer.write_bytes(base64.b64decode("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJLEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggI17AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WI1k1MVmiMR3GcgQAitZyDdW5kiIEAhoVWX1ZQOYOBASPjg4QL68IA4JCwgUC6gSSagQJVsIRVuYEBElTDZ0B/c3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2MS43LjEwM3Nz2mPAi2PFiNZNTFZojEdxZ8ilRaOHRU5DT0RFUkSHmExhdmM2MS4xOS4xMDEgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDEuMDAwMDAwMDAwAB9DtnVAh+eBAKOugQAAgIJJg0IAA/ACNgA4JBwYQgAAMGAAABO///bQ0AAj////4GqP////7aGgAKOTgQDIAIYAQJKcAElAAAMgAABUcKOTgQGQAIYAQJKcAErAAAMgAABUcKOTgQJYAIYAQJKcAEnAAAMgAABUcKOTgQMgAIYAQJKcAEigAAMgAABUcBxTu2uRu4+zgQC3iveBAfGCAajwgQM="))
-    connection.execute("INSERT INTO previews (record_id,path,is_custom) VALUES (?,?,1)",
-                       (102, trailer.relative_to(db.parent.parent).as_posix()))
+    # A silent synthetic WebM via a data URL tests the existing streaming
+    # trailer path while keeping the local artwork protocol raster-only.
+    trailer = "data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJLEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggI17AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WI1k1MVmiMR3GcgQAitZyDdW5kiIEAhoVWX1ZQOYOBASPjg4QL68IA4JCwgUC6gSSagQJVsIRVuYEBElTDZ0B/c3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2MS43LjEwM3Nz2mPAi2PFiNZNTFZojEdxZ8ilRaOHRU5DT0RFUkSHmExhdmM2MS4xOS4xMDEgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDEuMDAwMDAwMDAwAB9DtnVAh+eBAKOugQAAgIJJg0IAA/ACNgA4JBwYQgAAMGAAABO///bQ0AAj////4GqP////7aGgAKOTgQDIAIYAQJKcAElAAAMgAABUcKOTgQGQAIYAQJKcAErAAAMgAABUcKOTgQJYAIYAQJKcAEnAAAMgAABUcKOTgQMgAIYAQJKcAEigAAMgAABUcBxTu2uRu4+zgQC3iveBAfGCAajwgQM=#qa-trailer.webm"
+    connection.execute("INSERT INTO previews (record_id,path,remote_url,is_custom) VALUES (?,?,?,1)",
+                       (102, "data/images/102/qa-unavailable-trailer.webm", trailer))
     cover = preview_dir / "qa-cover.png"
     cover.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAACAAAAAwCAIAAAD/zu84AAAAMklEQVR4nO3NMQEAMAjAsDGXWEEZ8jABXyqgiep8l/3TOwAAAAAAAAAAAAAAAAAAYLkBihwB6xYJv9EAAAAASUVORK5CYII="))
     connection.execute("UPDATE atlas_data SET cover = ?, overview = ? WHERE atlas_id = 2",
