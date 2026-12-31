@@ -130,3 +130,19 @@ test('panel height opt-in is bounded only within a visible column band with an u
   fireEvent.click(screen.getByRole('button',{name:'Toggle editing'}))
   expect(fit()).toBeNull()
 })
+
+test('fitted preview expands naturally when no subsequent full-width panel is visible',()=>{
+  const fit=()=>screen.queryByTestId('detail-height-fit-previews')
+  const view=render(<Harness fitHeightPanels={['previews']}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Toggle editing'}))
+  expect(fit()).toBeNull()
+  // A later visible full-width row still bounds the band even if the first
+  // reserved full-width panel has no content.
+  const filled={...panels,relatedSimilar:<div>Similar content</div>}
+  view.rerender(<Harness currentPanels={filled} fitHeightPanels={['previews']}/>)
+  expect(fit()).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Toggle editing'}))
+  fireEvent.click(screen.getByRole('button',{name:'Remove relatedSimilar panel'}))
+  fireEvent.click(screen.getByRole('button',{name:'Toggle editing'}))
+  expect(fit()).toBeNull()
+})
