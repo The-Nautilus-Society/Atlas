@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTheme } from '../../../theme/ThemeProvider.jsx'
-import { normalizeSplitAction } from '../../../theme/detailSplitAction.js'
+import { normalizeSplitAction, splitDropdownStyle } from '../../../theme/detailSplitAction.js'
 import DetailSplitAction from './DetailSplitAction.jsx'
 import { createPortal } from 'react-dom'
 import { PREVIEW_BACK_EVENT } from '../../../lib/keyboardShortcuts.js'
@@ -116,7 +116,12 @@ export default function ActionBar({
   const theme = useTheme(true)?.theme
   const splitSettings = useMemo(() => normalizeSplitAction(theme?.detailSplitAction), [theme?.detailSplitAction])
   const useAdaptivePicker = compact && (canManageLocalTitle || routes.showInstallMenu)
-  const combined = useAdaptivePicker && canLaunch && !showInstallCta && launchState === LAUNCH_STATE.IDLE && game.isUpdateAvailable
+  const launchBusy = launchState === LAUNCH_STATE.RUNNING || launchState === LAUNCH_STATE.LAUNCHING
+  const combined = useAdaptivePicker && !showInstallCta && (canLaunch || launchBusy) && game.isUpdateAvailable
+  const dropdownStyle = splitDropdownStyle(splitSettings)
+  const compactPlay = useAdaptivePicker && !showInstallCta && (canLaunch || launchBusy)
+  const playLabelStyle = { display: 'flex', alignItems: 'center', gap: compactPlay ? splitSettings.iconGap : 7, fontSize: compactPlay ? splitSettings.labelSize : undefined }
+  const playIconSize = fallback => compactPlay ? splitSettings.iconSize : fallback
   // One lookup, so the handler and the label cannot disagree. They used to:
   // the click went through `installRoute` and the label through a separate
   // `steamInstallCta` expression, and only the latter decided whether the
@@ -212,6 +217,7 @@ export default function ActionBar({
 
   const playColor =
     showInstallCta ? 'var(--color-detail-accent-text)'
+    : launchState === LAUNCH_STATE.RUNNING && compact ? 'var(--color-text)'
     : launchState === LAUNCH_STATE.RUNNING ? 'var(--color-detail-accent-text)'
     : !canLaunch ? 'var(--color-muted)'
     : compact ? splitSettings.playTextColor : 'var(--color-detail-play-text)'
@@ -222,10 +228,10 @@ export default function ActionBar({
     : showInstallCta
       ? <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}><i className="fas fa-download" style={{ fontSize: 11 }}></i>INSTALL</span>
     : launchState === LAUNCH_STATE.LAUNCHING
-      ? <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}><i className="fas fa-circle-notch fa-spin" style={{ fontSize: 11 }}></i>LAUNCHING</span>
+      ? <span style={playLabelStyle}><i className="fas fa-circle-notch fa-spin" style={{ fontSize: playIconSize(11) }}></i>LAUNCHING</span>
     : launchState === LAUNCH_STATE.RUNNING
-      ? <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}><i className="fas fa-circle" style={{ fontSize: 9, color: 'var(--color-success)' }}></i>RUNNING</span>
-    : <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}><i className="fas fa-play" style={{ fontSize: 11 }}></i>PLAY</span>
+      ? <span style={playLabelStyle}><i className="fas fa-circle" style={{ fontSize: compactPlay ? splitSettings.iconSize * .6 : 9, color: 'var(--color-success)' }}></i>RUNNING</span>
+    : <span style={playLabelStyle}><i className="fas fa-play" style={{ fontSize: playIconSize(11) }}></i>PLAY</span>
 
   return (
     <div className="sticky top-0 z-30 bg-primary border-b border-border" style={{
@@ -264,13 +270,14 @@ export default function ActionBar({
         {/* PLAY / INSTALL. Declared as a value so the caret can wrap it without
             the markup being written out twice for the wrapped and bare cases. */}
         {(() => {
-          const primaryButton = combined ? <DetailSplitAction settings={splitSettings} onPlay={onLaunch}
+          const primaryButton = combined ? <DetailSplitAction settings={splitSettings} onPlay={onLaunch} playStatus={launchState}
             onUpdate={onOpenUpdate || onOpenWebsite} updateTitle={onOpenUpdate ? 'Choose a download mirror' : 'Open the game page'} /> : (
             <button
-              onClick={showInstallCta ? onInstallCta : onLaunch}
+              onClick={showInstallCta ? onInstallCta : compact && launchBusy ? undefined : onLaunch}
+              aria-disabled={compact && !showInstallCta && launchBusy || undefined}
               disabled={!showInstallCta && !canLaunch && launchState === LAUNCH_STATE.IDLE}
               style={{
-                ...ACTION_BTN, minWidth: 130, background: playBg, color: playColor,
+                ...ACTION_BTN, minWidth: 130, ...(compactPlay ? { width: 130, padding: '0 4px', letterSpacing: 0 } : {}), background: playBg, color: playColor,
                 cursor: showInstallCta ? 'pointer'
                   : launchState === LAUNCH_STATE.LAUNCHING ? 'wait'
                   : launchState === LAUNCH_STATE.RUNNING ? 'default'
@@ -302,7 +309,7 @@ export default function ActionBar({
                   green beside PLAY and accent beside INSTALL or UPDATE. playBg is
                   already green only when the button really is PLAY. */}
               {useAdaptivePicker ? (
-                <AdaptiveVersionPicker {...versionPicker} items={installMenuItems} caretBackground={splitSettings.dropdownColor} caretColor={splitSettings.dropdownTextColor}>
+                <AdaptiveVersionPicker {...versionPicker} items={installMenuItems} caretBackground={dropdownStyle.background} caretColor={dropdownStyle.color} caretBorder={dropdownStyle.border}>
                   {primaryButton}
                 </AdaptiveVersionPicker>
               ) : caretHost === 'primary' ? (

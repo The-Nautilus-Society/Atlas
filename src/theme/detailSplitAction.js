@@ -1,4 +1,4 @@
-const BASE={playColor:'#5da000',updateColor:'#3177c9',dropdownColor:'#be783a',seamColor:'#e0e9c7',seamWidth:1,expansion:16,restAngle:110,tiltSwing:34,rotationAnchor:0,curvature:35,responseMs:270,returnDelayMs:300,returnResponseMs:350,bounce:32,horizontalBounce:32,labelSize:16,iconSize:16,iconGap:6,playLabelX:0,updateLabelX:0,playHoverX:0,updateHoverX:0,playHoverY:0,updateHoverY:0,playLabelRotation:0,updateLabelRotation:0,playHoverRotation:0,updateHoverRotation:0,labelY:0,iconY:0,playTextColor:'#f9fbee',updateTextColor:'#f9fbee',dropdownTextColor:'#17110c',verticalResponse:false,mirrorAngles:true,disableMotion:false};
+const BASE={playColor:'#5da000',updateColor:'#3177c9',dropdownColor:'#be783a',dropdownUseThemeAccent:true,seamColor:'#e0e9c7',seamWidth:1,expansion:16,restAngle:110,tiltSwing:34,rotationAnchor:0,curvature:35,responseMs:270,returnDelayMs:300,returnResponseMs:350,bounce:32,horizontalBounce:32,labelSize:16,iconSize:16,iconGap:6,playLabelX:0,updateLabelX:0,playHoverX:0,updateHoverX:0,playHoverY:0,updateHoverY:0,playLabelRotation:0,updateLabelRotation:0,playHoverRotation:0,updateHoverRotation:0,labelY:0,iconY:0,playTextColor:'#f9fbee',updateTextColor:'#f9fbee',dropdownTextColor:'#17110c',verticalResponse:false,mirrorAngles:true,disableMotion:false};
 export const SPLIT_ACTION_PRESETS={liquid:{...BASE},
   arcade:{...BASE,seamWidth:0,expansion:16,restAngle:90,tiltSwing:60,rotationAnchor:80,curvature:0,responseMs:200,returnDelayMs:500,returnResponseMs:200,bounce:30,horizontalBounce:30,labelSize:16,iconSize:16,playHoverX:-15,updateHoverX:15},
   sharp:{...BASE,expansion:0,restAngle:122,tiltSwing:0,curvature:0,responseMs:0,returnDelayMs:0,returnResponseMs:0,bounce:0,horizontalBounce:0,disableMotion:true},
@@ -53,6 +53,7 @@ export const SPLIT_ACTION_LABELS = {
   glide: 'Glide', tide: 'Tide', snap: 'Snap',
 }
 export const SPLIT_ACTION_FLAGS = [
+  ['dropdownUseThemeAccent', 'Use theme accent for version dropdown'],
   ['mirrorAngles', 'Mirror active angles around 90°'],
   ['verticalResponse', 'Respond to vertical mouse movement'],
   ['disableMotion', 'Disable motion (instant transitions)'],
@@ -71,6 +72,11 @@ export function normalizeSplitAction(input) {
   }
   for (const [key] of SPLIT_ACTION_FLAGS) {
     if (typeof source[key] === 'boolean') next[key] = source[key]
+  }
+  // Existing custom colors stay custom; the former stock orange migrates to theme accent.
+  if (!Object.hasOwn(source, 'dropdownUseThemeAccent') &&
+      (next.dropdownColor !== SPLIT_ACTION_DEFAULT.dropdownColor || next.dropdownTextColor !== SPLIT_ACTION_DEFAULT.dropdownTextColor)) {
+    next.dropdownUseThemeAccent = false
   }
   if (!Object.hasOwn(source, 'horizontalBounce') && Object.hasOwn(source, 'bounce')) next.horizontalBounce = next.bounce
   for (const side of ['play', 'update']) {
@@ -91,4 +97,14 @@ export function normalizeSplitActionPresets(input) {
     names.add(name)
     return [{ name, settings: normalizeSplitAction(preset.settings) }]
   })
+}
+
+// Derive the muted caret treatment from the current theme so switching themes
+// or editing live colors does not leave the old orange or an arbitrary accent.
+export function splitDropdownStyle(settings) {
+  return settings.dropdownUseThemeAccent ? {
+    background: 'color-mix(in srgb, var(--color-primary) 70%, var(--color-accent) 30%)',
+    color: 'var(--color-text)',
+    border: '1px solid color-mix(in srgb, var(--color-border) 45%, var(--color-accent) 55%)',
+  } : { background: settings.dropdownColor, color: settings.dropdownTextColor, border: 'none' }
 }

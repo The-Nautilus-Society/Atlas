@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { DEFAULT_THEME, normalizeTheme } from '../src/theme/themes.js'
-import { SPLIT_ACTION_DEFAULT, SPLIT_ACTION_PRESETS, normalizeSplitAction } from '../src/theme/detailSplitAction.js'
+import { SPLIT_ACTION_DEFAULT, SPLIT_ACTION_PRESETS, normalizeSplitAction, splitDropdownStyle } from '../src/theme/detailSplitAction.js'
 import { ThemeProvider } from '../src/theme/ThemeProvider.jsx'
 import ThemeBuilder from '../src/components/settings/ThemeBuilder.jsx'
 import DetailSplitAction from '../src/components/detail/page/DetailSplitAction.jsx'
@@ -13,13 +13,17 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 describe('theme-controlled detail action', () => {
   it('migrates old themes to the approved Vertical Spring and validates imported settings', () => {
     expect(normalizeTheme({ colors: {} }).detailSplitAction).toEqual(SPLIT_ACTION_DEFAULT)
-    expect(SPLIT_ACTION_DEFAULT).toMatchObject({ restAngle: 90, tiltSwing: 0, bounce: 0, horizontalBounce: 30, seamWidth: 0 })
+    expect(SPLIT_ACTION_DEFAULT).toMatchObject({ dropdownUseThemeAccent: true, restAngle: 90, tiltSwing: 0, bounce: 0, horizontalBounce: 30, seamWidth: 0 })
     expect(Object.keys(SPLIT_ACTION_PRESETS)).toHaveLength(9)
     for (const preset of Object.values(SPLIT_ACTION_PRESETS)) {
       expect(normalizeSplitAction(preset)).toEqual(preset)
       expect(preset.labelSize).toBe(16)
       expect(preset.iconSize).toBe(16)
     }
+    expect(normalizeSplitAction({ dropdownColor: '#be783a', dropdownTextColor: '#17110c' }).dropdownUseThemeAccent).toBe(true)
+    expect(normalizeSplitAction({ dropdownColor: '#ff77bb' }).dropdownUseThemeAccent).toBe(false)
+    expect(splitDropdownStyle(normalizeSplitAction({ dropdownColor: '#ff77bb' })).background).toBe('#ff77bb')
+    expect(splitDropdownStyle(SPLIT_ACTION_DEFAULT).background).toContain('var(--color-accent)')
     expect(normalizeSplitAction({ expansion: 900, bounce: 17, playColor: 'url(x)', playLabelX: -5 })).toMatchObject({
       expansion: 25, bounce: 17, horizontalBounce: 17, playColor: SPLIT_ACTION_DEFAULT.playColor, playHoverX: -5,
     })
@@ -65,8 +69,24 @@ describe('theme-controlled detail action', () => {
     expect(onSteamInstall).toHaveBeenCalledOnce()
     expect(onLaunch).toHaveBeenCalledOnce()
     rerender(<ActionBar {...props} launchState="running" />)
-    expect(screen.queryByRole('group', { name: 'Play and Update' })).toBeNull()
-    expect(screen.getByText('RUNNING')).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Running and Update' })).toBeTruthy()
+    const running = screen.getByRole('button', { name: 'Running' })
+    expect(running.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(running)
+    expect(onLaunch).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+    expect(onOpenUpdate).toHaveBeenCalledTimes(2)
+    rerender(<ActionBar {...props} launchState="launching" />)
+    expect(screen.getByRole('group', { name: 'Launching and Update' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Launching' }))
+    expect(onLaunch).toHaveBeenCalledOnce()
+    rerender(<ActionBar {...props} game={{ ...props.game, isUpdateAvailable: false }} />)
+    const single = screen.getByRole('button', { name: 'PLAY' })
+    expect(single.style.width).toBe('130px')
+    expect(single.querySelector('span').style.fontSize).toBe('16px')
+    expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
+    fireEvent.click(single)
+    expect(onLaunch).toHaveBeenCalledTimes(2)
   })
 
   it('saves edited action and reusable named presets through normal theme saving and loads them again', async () => {

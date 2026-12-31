@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import DetailSplitAction from '../detail/page/DetailSplitAction.jsx'
-import { SPLIT_ACTION_PRESETS, SPLIT_ACTION_LABELS, SPLIT_ACTION_NUMBERS, SPLIT_ACTION_COLORS, SPLIT_ACTION_FLAGS, normalizeSplitAction } from '../../theme/detailSplitAction.js'
+import { SPLIT_ACTION_PRESETS, SPLIT_ACTION_LABELS, SPLIT_ACTION_NUMBERS, SPLIT_ACTION_COLORS, SPLIT_ACTION_FLAGS, normalizeSplitAction, splitDropdownStyle } from '../../theme/detailSplitAction.js'
 
 const buttonClass = 'rounded border border-border bg-button px-2 py-1.5 text-xs hover:bg-buttonHover'
 const sameSettings = (a, b) => Object.keys(a).every(key => a[key] === b[key])
 
 export default function DetailSplitActionEditor({ settings, savedPresets, onChange, onPresetsChange }) {
+  const [previewStatus, setPreviewStatus] = useState('idle')
   const [name, setName] = useState('')
   const [message, setMessage] = useState('')
   const [jsonDraft, setJsonDraft] = useState(null)
@@ -23,10 +24,13 @@ export default function DetailSplitActionEditor({ settings, savedPresets, onChan
     <div className="sticky top-0 z-10 space-y-2 border border-border bg-primary p-3">
       <h2 className="font-semibold text-sm">Play / Update preview</h2>
       <div className="flex flex-wrap items-center gap-1">
-        <DetailSplitAction settings={settings} onPlay={() => setMessage('Play selected (preview only).')} onUpdate={() => setMessage('Update selected (preview only).')} />
+        <DetailSplitAction settings={settings} playStatus={previewStatus} onPlay={() => setMessage('Play selected (preview only).')} onUpdate={() => setMessage('Update selected (preview only).')} />
         <button type="button" aria-label="Preview version dropdown" className="h-9 w-[30px] rounded-buttonTheme"
-          style={{ background: settings.dropdownColor, color: settings.dropdownTextColor }}
+          style={splitDropdownStyle(settings)}
           onClick={() => setMessage('Version picker selected (preview only).')}><i className="fas fa-caret-down" aria-hidden="true" /></button>
+      </div>
+      <div className="flex gap-1.5">
+        {[['idle','Play + Update'], ['running','Running + Update'], ['launching','Launching + Update']].map(([state, label]) => <button key={state} type="button" aria-pressed={previewStatus === state} className={buttonClass} onClick={() => setPreviewStatus(state)}>{label}</button>)}
       </div>
       <p className="text-xs text-muted">Move across the control and off it to test the animation. No title will launch.</p>
       <span className="block text-xs text-muted" role="status">{message}</span>
@@ -59,9 +63,12 @@ export default function DetailSplitActionEditor({ settings, savedPresets, onChan
     </div>
     <div className="border-t border-border pt-3">
       <h3 className="font-semibold text-sm mb-2">Colors</h3>
+      <label className="flex gap-2 items-center text-xs mb-2">
+        <input type="checkbox" checked={settings.dropdownUseThemeAccent} onChange={event => update('dropdownUseThemeAccent', event.target.checked)} />Use theme accent for version dropdown
+      </label>
       <div className="flex flex-wrap gap-3">
         {SPLIT_ACTION_COLORS.map(([key, label]) => <label key={key} className="flex items-center gap-2 text-xs">
-          <input type="color" aria-label={label} value={settings[key]} onChange={event => update(key, event.target.value)} />{label}
+          <input type="color" aria-label={label} value={settings[key]} disabled={settings.dropdownUseThemeAccent && (key === 'dropdownColor' || key === 'dropdownTextColor')} onChange={event => update(key, event.target.value)} />{label}
         </label>)}
       </div>
     </div>
@@ -74,7 +81,7 @@ export default function DetailSplitActionEditor({ settings, savedPresets, onChan
       </label>)}
     </div>
     <div className="space-y-2">
-      {SPLIT_ACTION_FLAGS.map(([key, label]) => <label key={key} className="flex gap-2 items-center text-xs">
+      {SPLIT_ACTION_FLAGS.filter(([key]) => key !== 'dropdownUseThemeAccent').map(([key, label]) => <label key={key} className="flex gap-2 items-center text-xs">
         <input type="checkbox" checked={settings[key]} onChange={event => update(key, event.target.checked)} />{label}
       </label>)}
     </div>

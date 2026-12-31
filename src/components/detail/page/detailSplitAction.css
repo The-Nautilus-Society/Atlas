@@ -41,6 +41,7 @@
   outline: 1px solid currentColor;
   outline-offset: 3px;
 }
+.detail-split-action > button[aria-disabled="true"] { cursor: default; filter: none; }
 .detail-split-action > button:active { filter: brightness(.88); }
 .detail-split-label {
   position: absolute;

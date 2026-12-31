@@ -511,7 +511,7 @@ export const DEFAULT_THEME = {
     detailPlay:            '#5ba300',
     detailPlayText:        '#d2e885',
     detailLaunching:       '#b58e00',
-    detailRunning:         '#3a6db5',
+    detailRunning:         '#34493f',
     detailAccent:          '#2f6fc0',
     detailAccentText:      '#c8e0ff',
     detailWishlistAdd:     '#2f5f78',

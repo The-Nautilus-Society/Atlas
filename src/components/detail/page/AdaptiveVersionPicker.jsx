@@ -9,7 +9,7 @@ import VersionContextMenu, { VersionSteamBadge, versionHasSteam } from './Versio
 export default function AdaptiveVersionPicker({ children, versions = [], selectedVersionId, onSelectVersion,
   items = [], onManageVersions, onOpenSteam, getSteamAppId, onOpenFolder, onVersionProperties, onUninstallSteam,
   onSetPlaystate, titlePlaystate, onSetTitlePlaystate, onOpenChange,
-  caretBackground = 'var(--color-detail-accent)', caretColor = 'var(--color-detail-accent-text)',
+  caretBackground = 'var(--color-detail-accent)', caretColor = 'var(--color-detail-accent-text)', caretBorder = 'none',
   label = 'Choose version or install options' }) {
   const isInstalled = version => version.isInstalled === true && !['pending', 'missing'].includes(version.installState)
   const available = versions.filter(version => isInstalled(version) || (version.installState !== 'pending' && versionHasSteam(version, getSteamAppId)))
@@ -76,9 +76,13 @@ export default function AdaptiveVersionPicker({ children, versions = [], selecte
   const run = callback => { close(); callback?.() }
   const stopHover = () => clearTimeout(hoverTimer.current)
   const startHover = () => {
-    if (large || open) return
     stopHover()
+    if (large || open) return
     hoverTimer.current = setTimeout(() => setOpen(true), 120)
+  }
+  const leaveHover = () => {
+    stopHover()
+    if (!large && open && !context) hoverTimer.current = setTimeout(close, 2000)
   }
   const toggle = () => { stopHover(); if (open) close(); else setOpen(true) }
   const menuFor = (event, version, caret = false) => {
@@ -86,6 +90,7 @@ export default function AdaptiveVersionPicker({ children, versions = [], selecte
     event.preventDefault()
     event.stopPropagation()
     const rect = event.currentTarget.getBoundingClientRect()
+    stopHover()
     setContext({ version, point: caret ? { x: rect.right, y: rect.bottom } : { x: event.clientX, y: event.clientY } })
   }
   const panel = <section ref={panelRef} role="dialog" aria-modal={large || undefined} aria-label="Choose version" tabIndex={-1}
@@ -93,7 +98,9 @@ export default function AdaptiveVersionPicker({ children, versions = [], selecte
     style={large ? { width: 'min(660px, 95vw)', maxHeight: '85vh' } : { position: 'fixed', zIndex: 3001,
       left: position?.left ?? 0, top: position?.top ?? 0, visibility: position ? 'visible' : 'hidden',
       width: 'min(376px, calc(100vw - 16px))', maxHeight: 'calc(100vh - 16px)' }}
+    onMouseEnter={stopHover} onMouseLeave={leaveHover}
     onKeyDown={event => {
+      stopHover()
       if (!large || event.key !== 'Tab') return
       const buttons = [...event.currentTarget.querySelectorAll('button:not(:disabled), select:not(:disabled)')]
       if (event.shiftKey && document.activeElement === buttons[0]) { event.preventDefault(); buttons.at(-1)?.focus() }
@@ -157,8 +164,8 @@ export default function AdaptiveVersionPicker({ children, versions = [], selecte
   return <span ref={hostRef} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
     {children}
     <button ref={caretRef} type="button" title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={open}
-      onMouseEnter={startHover} onMouseLeave={stopHover} onClick={event => { event.stopPropagation(); toggle() }}
-      style={{ ...ACTION_BTN, width: 30, minWidth: 30, padding: 0, borderRadius: 2, background: caretBackground, color: caretColor }}>
+      onMouseEnter={startHover} onMouseLeave={leaveHover} onClick={event => { event.stopPropagation(); toggle() }}
+      style={{ ...ACTION_BTN, width: 30, minWidth: 30, padding: 0, borderRadius: 2, background: caretBackground, color: caretColor, border: caretBorder }}>
       <i className="fas fa-caret-down text-xs" aria-hidden="true" /></button>
     {open && createPortal(large ? <div className="fixed inset-0 z-[2800] flex items-center justify-center bg-black/60 p-4"
       onClick={event => { if (event.target === event.currentTarget) close() }}>{panel}</div> : panel, document.body)}
