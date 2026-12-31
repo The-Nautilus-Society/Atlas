@@ -1,6 +1,7 @@
 'use strict'
 
 const { writeConfigAtomic } = require('../config/writeConfigAtomic')
+const { readRecommendationPresets } = require('../config/recommendationPresets')
 const { ipcMain, BrowserWindow } = require('electron')
 const fs = require('fs')
 const path = require('path')
@@ -54,6 +55,7 @@ const defaultSavedFilterState = {
   browseDateBasis: 'thread_updated',
   browseDateRange: 'any',
   browseSort: DEFAULT_SAVED_BROWSE_SORT,
+  recommendationPreset: 'balanced',
   tagLogic: 'AND',
   updateAvailable: false,
   favoritesOnly: false,
@@ -126,6 +128,7 @@ const normalizeSavedFilterState = (filters = {}) => {
     ? merged.browseDateRange
     : 'any'
   merged.browseSort = normalizeSavedBrowseSort(merged.browseSort)
+  merged.recommendationPreset = typeof merged.recommendationPreset === 'string' ? merged.recommendationPreset.slice(0,71) : 'balanced'
   merged.tagLogic = merged.tagLogic === 'OR' ? 'OR' : 'AND'
   merged.updateAvailable = merged.updateAvailable === true
   merged.favoritesOnly = merged.favoritesOnly === true
@@ -216,9 +219,28 @@ module.exports = function registerSettingsHandlers(ctx) {
   })
 
   ipcMain.handle('get-settings', async () => {
-    return sanitizeFeatureSettings(
-      mergeWithDefaults(ctx.appConfig, buildDefaultConfig(ctx.dataDir)),
-    )
+    const config = sanitizeFeatureSettings(mergeWithDefaults(ctx.appConfig, buildDefaultConfig(ctx.dataDir)))
+    config.Recommendations = { ...config.Recommendations,
+      presets: JSON.stringify(readRecommendationPresets(config.Recommendations?.presets)) }
+    return config
+  })
+
+  // Presets have their own atomic save so a stale snapshot in another
+  // Settings tab cannot overwrite named profiles. Publish only after disk.
+  ipcMain.handle('save-recommendation-presets', async (_, entries) => {
+    try {
+      if (!Array.isArray(entries)) return {success:false,error:'Invalid recommendation presets'}
+      const presets = readRecommendationPresets(entries)
+      const next = {...ctx.appConfig, Recommendations:{...ctx.appConfig?.Recommendations,presets:JSON.stringify(presets)}}
+      writeConfigAtomic(ctx.configPath, next)
+      ctx.appConfig = next
+      BrowserWindow.getAllWindows().forEach(win => {
+        if (!win.isDestroyed()) win.webContents.send('recommendation-presets-changed', presets)
+      })
+      return {success:true,presets}
+    } catch (err) {
+      return {success:false,error:err.message}
+    }
   })
 
   ipcMain.handle('save-settings', async (event, settings) => {
@@ -237,7 +259,7 @@ module.exports = function registerSettingsHandlers(ctx) {
       const nextSettings = { ...current }
       for (const section of Object.keys(incoming)) {
         // Dedicated blacklist IPC edits live state atomically; stale Settings snapshots cannot overwrite it.
-        if (section === 'BrowseBlacklist') continue
+        if (section === 'BrowseBlacklist' || section === 'Recommendations') continue
         const value = incoming[section]
         nextSettings[section] =
           value && typeof value === 'object' && !Array.isArray(value)

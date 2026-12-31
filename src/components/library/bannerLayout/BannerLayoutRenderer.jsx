@@ -1,3 +1,4 @@
+import SameCreatorBadge from '../SameCreatorBadge.jsx'
 import React from 'react'
 import SafeImage from '../../ui/SafeImage.jsx'
 import { getGameTitle } from '../../../utils/gameDisplay.js'
@@ -386,7 +387,7 @@ const Overlay = ({ position, overlay }) => {
   )
 }
 
-const BannerLayoutRenderer = ({ game, layout, onSelect, onContextMenu, onOpenUpdate = null }) => {
+const BannerLayoutRenderer = ({ game, layout, onSelect, onContextMenu, onOpenUpdate = null, sameCreator = false }) => {
   const normalizedLayout = normalizeBannerLayout(layout)
   const displayTitle = getGameTitle(game)
   const imageConfig = normalizedLayout?.image || {}
@@ -544,6 +545,12 @@ const BannerLayoutRenderer = ({ game, layout, onSelect, onContextMenu, onOpenUpd
     fields.push(field)
     fieldsBySlot.set(field.slot, fields)
   }
+
+  // If a floating badge already occupies the corner, share its flex row
+  // rather than drawing another layer over it.
+  const markerSlot = sameCreator && fieldsBySlot.get('top-left-floating')?.some(field =>
+    field.visible && fieldPassesConditions(field, game) && resolveBannerField(field.id, game)?.visible)
+    ? 'top-left-floating' : 'top-left'
 
   // Which panels are actually active, and how far they inset the image.
   const panels = normalizedLayout?.panels || {}
@@ -725,9 +732,11 @@ const BannerLayoutRenderer = ({ game, layout, onSelect, onContextMenu, onOpenUpd
       <div className="absolute z-30" style={imageRegionStyle}>
         {orderedSlots.map((slot) => {
           const fields = (fieldsBySlot.get(slot) || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0))
-          if (fields.length === 0) return null
+          const markCreator = sameCreator && slot === markerSlot
+          if (fields.length === 0 && !markCreator) return null
           return (
             <div key={slot} className={slotClasses[slot] || slotClasses['bottom-left']}>
+              {markCreator && <SameCreatorBadge/>}
               {fields.map((field, index) => (
                 <BannerField key={`${field.id}-${index}`} field={field} game={game} index={index} onOpenUpdate={onOpenUpdate} />
               ))}

@@ -12,6 +12,12 @@ export const settingsIcons = [
     viewBox: "0 0 32 32",
   },
   {
+    name: "Recommendations",
+    icon: "recommendations_icon",
+    path: "M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
+    viewBox: "0 0 24 24",
+  },
+  {
     // Browse titles the user hid. Sits beside Library because it is about which
     // games are shown, and it is the only place a blacklisted title can be
     // brought back from.

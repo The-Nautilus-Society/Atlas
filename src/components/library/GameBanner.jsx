@@ -3,7 +3,7 @@ import useImageFallback from '../../hooks/useImageFallback.js'
 import BannerLayoutRenderer from './bannerLayout/BannerLayoutRenderer.jsx'
 import { useBannerTemplate } from '../../theme/BannerTemplateProvider.jsx'
 
-const GameBanner = ({ game, onSelect, onContextMenu, onOpenUpdate = null, templateScope = 'global' }) => {
+const GameBanner = ({ game, onSelect, onContextMenu, onOpenUpdate = null, templateScope = 'global', sameCreator = false }) => {
   // Resolved once per window by BannerTemplateProvider (see src/theme/
   // BannerTemplateProvider.jsx) instead of once per card — previously every
   // <GameBanner> instance fetched this itself via getSelectedBannerTemplate()
@@ -29,7 +29,7 @@ const GameBanner = ({ game, onSelect, onContextMenu, onOpenUpdate = null, templa
   }
 
   if (selectedTemplate.type === 'legacy') {
-    return React.createElement(selectedTemplate.value, { game: resolvedGame, onSelect })
+    return React.createElement(selectedTemplate.value, { game: resolvedGame, onSelect, sameCreator })
   }
 
   return (
@@ -39,6 +39,7 @@ const GameBanner = ({ game, onSelect, onContextMenu, onOpenUpdate = null, templa
       onSelect={onSelect}
       onContextMenu={handleContextMenu}
       onOpenUpdate={onOpenUpdate}
+      sameCreator={sameCreator}
     />
   )
 }

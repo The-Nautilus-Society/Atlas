@@ -1,6 +1,7 @@
+import SameCreatorBadge from '../../../components/library/SameCreatorBadge.jsx';
 import SafeImage from '../../../components/ui/SafeImage.jsx';
 
-const CustomBannerTemplate = ({ game, onSelect }) => {
+const CustomBannerTemplate = ({ game, onSelect, sameCreator = false }) => {
   // Engine background color mapping based on C# DataTriggers
   const getEngineBackgroundColor = (engine) => {
     const engineColors = {
@@ -105,6 +106,7 @@ const CustomBannerTemplate = ({ game, onSelect }) => {
               style: { backgroundColor: getEngineBackgroundColor(game.engine) },
               children: game.engine || "Unknown",
             }),
+            sameCreator && React.createElement(SameCreatorBadge, { key: "same-creator" }),
             React.createElement("div", {
               key: "creator",
               className: "text-white text-sm ml-3 drop-shadow-md",

@@ -271,3 +271,48 @@ test('new-to-me filters acquired titles including uninstalled Steam and wishlist
   expect(filtered.games.every(game=>!game.isWishlisted&&!game.hasInstalledVersion)).toBe(true)
   expect(keys(await getCatalogGames(dir,false,options))).toEqual(keys(normal))
 })
+
+
+test('recommendation weights switch owned and favorite influence, never reuse a different weight cache, and preserve filters',async()=>{
+  await atlas(3001,'Preset favorite seed','Preset QA','favorite-specific')
+  await atlas(3002,'Preset owned seed','Preset other','owned-specific')
+  await local(3001,3001,'Preset QA',null,true)
+  await local(3002,3002,'Preset other')
+  await atlas(3005,'Preset owned seed two','Preset other','owned-specific')
+  await local(3005,3005,'Preset other')
+  await atlas(3003,'Preset Candidate A','Candidate','favorite-specific')
+  await atlas(3004,'Preset Candidate B','Candidate','owned-specific')
+  await rebuildCatalogIndex()
+  const search={text:'Preset Candidate'}
+  const favoriteWeights={favoriteWeight:2,installedWeight:0,wishlistWeight:0,ratingWeight:0,exampleWeight:4,creatorAffinity:0,engineAffinity:0,likesWeight:0,recencyWeight:0}
+  const ownedWeights={...favoriteWeights,favoriteWeight:0,installedWeight:2,exampleWeight:0}
+  const opts={search,recommendedOrder:true,discoveryQueue:true,recommendationPreset:'custom-test',recommendationWeights:favoriteWeights}
+  const first=await browse(opts)
+  expect(first.candidateKeys[0]).toBe('atlas:3003')
+  expect((await browse({...opts,recommendationWeights:ownedWeights})).candidateKeys[0]).toBe('atlas:3004')
+  expect((await browse({...opts,filters:{installState:'discovery',tags:['owned-specific'],browseSort:'recommended'}})).candidateKeys).toEqual(['atlas:3004'])
+  await (await requestRecommendationCache(dbIndex.db)).refreshing
+  const cache=await requestRecommendationCache(dbIndex.db,undefined,favoriteWeights)
+  await cache.refreshing
+  const warm=await requestRecommendationCache(dbIndex.db,undefined,favoriteWeights)
+  expect(warm.generation).toBeGreaterThan(0)
+  const switched=await requestRecommendationCache(dbIndex.db,undefined,ownedWeights)
+  expect(switched.generation).toBe(0)
+  await switched.refreshing
+  expect((await requestRecommendationCache(dbIndex.db,undefined,ownedWeights)).generation).not.toBe(warm.generation)
+})
+
+
+test('a strongly rated favorite is not penalized by a ratings-first preset',async()=>{
+  await atlas(3100,'Rated favorite fixture','Example QA','rating-favorite')
+  await atlas(3101,'Rated nonfavorite fixture','Example QA','rating-ordinary')
+  await local(3100,3100,'Example QA',10,true)
+  await local(3101,3101,'Example QA',10,false)
+  await atlas(3102,'Favorite match','Other QA','rating-favorite')
+  await atlas(3103,'Ordinary match','Other QA','rating-ordinary')
+  await rebuildCatalogIndex()
+  const preferences={favoriteWeight:.25,ratingWeight:2.5,tagAffinity:0,creatorAffinity:0,engineAffinity:0,likesWeight:0,recencyWeight:0}
+  const scores=(await getAffinityProfile(dbIndex.db,true,preferences)).scores
+  expect(scores['atlas:3102']).toBeCloseTo(scores['atlas:3103'],10)
+  expect(scores['atlas:3102']).toBeGreaterThan(0)
+})

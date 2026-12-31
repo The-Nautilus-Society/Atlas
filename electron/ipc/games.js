@@ -1,5 +1,7 @@
 'use strict'
 
+const { resolveRecommendationWeights } = require('../config/recommendationPresets')
+
 const { readBrowseBlacklist, editBrowseBlacklist, applyBrowseBlacklist } = require('../config/browseBlacklistRules')
 const { writeConfigAtomic } = require('../config/writeConfigAtomic')
 const { app, ipcMain, BrowserWindow, shell } = require('electron')
@@ -551,6 +553,10 @@ function registerGamesHandlers(ctx) {
         limit,
         includeTotal: args?.includeTotal === true,
         filters: applyBrowseBlacklist(args?.filters || {}, ctx.appConfig),
+        recommendationWeights: resolveRecommendationWeights(ctx.appConfig?.Recommendations?.presets,
+          args?.options?.recommendedOrder && args?.options?.discoveryQueue
+            ? args.options.recommendationPreset ?? args?.filters?.recommendationPreset
+            : args?.filters?.recommendationPreset),
         search: args?.search || {},
         mediaStorageMode: getMediaStorageMode(),
         // Notify only after a complete published score generation is usable.
@@ -578,6 +584,10 @@ function registerGamesHandlers(ctx) {
         limit: 50,
         countOnly: true,
         filters: applyBrowseBlacklist(args?.filters || {}, ctx.appConfig),
+        recommendationWeights: resolveRecommendationWeights(ctx.appConfig?.Recommendations?.presets,
+          args?.options?.recommendedOrder && args?.options?.discoveryQueue
+            ? args.options.recommendationPreset ?? args?.filters?.recommendationPreset
+            : args?.filters?.recommendationPreset),
         search: args?.search || {},
         mediaStorageMode: getMediaStorageMode(),
       },

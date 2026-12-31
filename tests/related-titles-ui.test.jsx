@@ -217,7 +217,7 @@ test('New to me requests a full fresh similar row, persists, and can be turned o
 })
 
 test('combined mode uses one shared list with creator first, dedupes, and filters both groups',()=>{
-  const extra=card(10,'Extra creator'), newSimilar=card(11,'Unseen fixture')
+  const extra={...card(10,'Extra creator'),isFavorite:true}, newSimilar=card(11,'Unseen fixture')
   const select=vi.fn(), toggle=vi.fn()
   const groups={creator:[creator,extra],similar:[creator,similar]}
   const {rerender}=render(<RelatedTitlesPanel mode="combined" groups={groups} display="grid" onSelect={select} onToggleUnseen={toggle}/>)
@@ -225,6 +225,11 @@ test('combined mode uses one shared list with creator first, dedupes, and filter
   const names=()=>within(row()).getAllByRole('button',{name:/^Open /}).map(n=>n.getAttribute('aria-label'))
   expect(screen.getAllByTestId('related-banner-row')).toHaveLength(1)
   expect(names()).toEqual(['Open Creator fixture','Open Extra creator','Open Similar fixture'])
+  const badgeFor = title=>within(screen.getByRole('button',{name:'Open '+title})).queryByRole('img',{name:'Same creator'})
+  expect(badgeFor('Creator fixture')).toBeTruthy()
+  expect(badgeFor('Extra creator')).toBeTruthy()
+  expect(within(badgeFor('Extra creator').parentElement).getByText('Favorite')).toBeTruthy()
+  expect(badgeFor('Similar fixture')).toBeNull()
   expect(row().dataset.display).toBe('grid')
   expect(screen.queryByRole('button',{name:'Same creator'})).toBeNull()
   expect(screen.queryByRole('button',{name:'Similar titles'})).toBeNull()
@@ -237,6 +242,10 @@ test('combined mode uses one shared list with creator first, dedupes, and filter
   expect(screen.getByText('Finding new similar titles…')).toBeTruthy()
   rerender(<RelatedTitlesPanel mode="combined" groups={groups} unseenOnly unseenGroups={{creator:[extra],similar:[extra,newSimilar]}} onSelect={select} onToggleUnseen={toggle}/>)
   expect(names()).toEqual(['Open Extra creator','Open Unseen fixture'])
+  expect(badgeFor('Extra creator')).toBeTruthy()
+  expect(badgeFor('Unseen fixture')).toBeNull()
+  rerender(<RelatedTitlesPanel mode="creator" groups={groups} onSelect={select}/>)
+  expect(screen.queryByRole('img',{name:'Same creator'})).toBeNull()
   rerender(<RelatedTitlesPanel mode="combined" groups={groups} unseenOnly unseenGroups={{creator:[],similar:[]}} onSelect={select} onToggleUnseen={toggle}/>)
   expect(screen.queryByTestId('related-banner-row')).toBeNull()
   expect(screen.getByText('No new matches.')).toBeTruthy()
