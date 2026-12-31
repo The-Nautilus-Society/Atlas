@@ -400,9 +400,9 @@ export function ThemeProvider({ children }) {
  * setLayout, setNavDisplayMode, setAccentBarEnabled, setFilterSidebarSide,
  * setFilterSidebarMode, isLoaded, availableThemes }.
  */
-export function useTheme() {
+export function useTheme(optional = false) {
   const ctx = useContext(ThemeContext)
-  if (!ctx) {
+  if (!ctx && !optional) {
     throw new Error('useTheme() must be called within a <ThemeProvider>')
   }
   return ctx

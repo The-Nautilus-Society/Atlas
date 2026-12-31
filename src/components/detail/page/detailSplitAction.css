@@ -1,0 +1,69 @@
+.detail-split-action {
+  position: relative;
+  width: 260px;
+  max-width: 100%;
+  height: 36px;
+  flex-shrink: 0;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--radius-button-active, 2px);
+  box-shadow: 0 1px 3px #0008;
+  touch-action: manipulation;
+  background: var(--split-update);
+}
+.detail-split-action > button {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  cursor: pointer;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  font-weight: 700;
+  line-height: 1;
+}
+.detail-split-play {
+  background: var(--split-play);
+  color: var(--split-play-text);
+  clip-path: polygon(0 0, 50% 0, 50% 100%, 0 100%);
+}
+.detail-split-update {
+  background: var(--split-update);
+  color: var(--split-update-text);
+  clip-path: polygon(50% 0, 100% 0, 100% 100%, 50% 100%);
+}
+.detail-split-action > button.hot, .detail-split-action > button:focus-visible {
+  filter: brightness(1.16);
+}
+.detail-split-action > button:focus-visible .detail-split-label {
+  outline: 1px solid currentColor;
+  outline-offset: 3px;
+}
+.detail-split-action > button:active { filter: brightness(.88); }
+.detail-split-label {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  gap: var(--split-icon-gap);
+  align-items: center;
+  transform: translate(-50%, -50%) rotate(var(--label-rotation, 0deg)) scale(var(--label-fit, 1));
+  font-size: var(--split-label-size);
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: 0 1px 2px #0006;
+}
+.detail-split-label i {
+  font-size: var(--split-icon-size);
+  transform: translateY(var(--split-icon-y));
+}
+.detail-split-seam {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}

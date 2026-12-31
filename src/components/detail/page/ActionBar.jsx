@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTheme } from '../../../theme/ThemeProvider.jsx'
+import { normalizeSplitAction } from '../../../theme/detailSplitAction.js'
+import DetailSplitAction from './DetailSplitAction.jsx'
 import { createPortal } from 'react-dom'
 import { PREVIEW_BACK_EVENT } from '../../../lib/keyboardShortcuts.js'
 import ContextMenu from '../../ui/ContextMenu.jsx'
@@ -110,7 +113,10 @@ export default function ActionBar({
   // The integrated detail grid owns the former link/about actions. Standalone
   // callers retain legacy layout unless they supply the new picker contract.
   const compact = versionPicker !== null
+  const theme = useTheme(true)?.theme
+  const splitSettings = useMemo(() => normalizeSplitAction(theme?.detailSplitAction), [theme?.detailSplitAction])
   const useAdaptivePicker = compact && (canManageLocalTitle || routes.showInstallMenu)
+  const combined = useAdaptivePicker && canLaunch && !showInstallCta && launchState === LAUNCH_STATE.IDLE && game.isUpdateAvailable
   // One lookup, so the handler and the label cannot disagree. They used to:
   // the click went through `installRoute` and the label through a separate
   // `steamInstallCta` expression, and only the latter decided whether the
@@ -202,13 +208,13 @@ export default function ActionBar({
     : launchState === LAUNCH_STATE.LAUNCHING ? STEAM_YELLOW
     : launchState === LAUNCH_STATE.RUNNING ? STEAM_BLUE
     : !canLaunch ? STEAM_GRAY
-    : STEAM_GREEN
+    : compact ? splitSettings.playColor : STEAM_GREEN
 
   const playColor =
     showInstallCta ? 'var(--color-detail-accent-text)'
     : launchState === LAUNCH_STATE.RUNNING ? 'var(--color-detail-accent-text)'
     : !canLaunch ? 'var(--color-muted)'
-    : 'var(--color-detail-play-text)'
+    : compact ? splitSettings.playTextColor : 'var(--color-detail-play-text)'
 
   const playLabel =
     showInstallCta && soleSource?.id === 'steam'
@@ -258,7 +264,8 @@ export default function ActionBar({
         {/* PLAY / INSTALL. Declared as a value so the caret can wrap it without
             the markup being written out twice for the wrapped and bare cases. */}
         {(() => {
-          const primaryButton = (
+          const primaryButton = combined ? <DetailSplitAction settings={splitSettings} onPlay={onLaunch}
+            onUpdate={onOpenUpdate || onOpenWebsite} updateTitle={onOpenUpdate ? 'Choose a download mirror' : 'Open the game page'} /> : (
             <button
               onClick={showInstallCta ? onInstallCta : onLaunch}
               disabled={!showInstallCta && !canLaunch && launchState === LAUNCH_STATE.IDLE}
@@ -276,10 +283,10 @@ export default function ActionBar({
               {playLabel}
             </button>
           )
-          const updateButton = game.isUpdateAvailable ? (
+          const updateButton = game.isUpdateAvailable && !combined ? (
             <button
               onClick={onOpenUpdate || onOpenWebsite}
-              style={{ ...ACTION_BTN, minWidth: 130, background: 'var(--color-detail-accent)', color: 'var(--color-detail-accent-text)' }}
+              style={{ ...ACTION_BTN, minWidth: 130, background: compact ? splitSettings.updateColor : 'var(--color-detail-accent)', color: compact ? splitSettings.updateTextColor : 'var(--color-detail-accent-text)' }}
               onMouseEnter={(e) => { e.currentTarget.style.filter = 'brightness(1.12)' }}
               onMouseLeave={(e) => { e.currentTarget.style.filter = 'none' }}
               title={onOpenUpdate ? 'Choose a download mirror' : 'Open the game\u2019s page'}
@@ -295,7 +302,7 @@ export default function ActionBar({
                   green beside PLAY and accent beside INSTALL or UPDATE. playBg is
                   already green only when the button really is PLAY. */}
               {useAdaptivePicker ? (
-                <AdaptiveVersionPicker {...versionPicker} items={installMenuItems} caretBackground={playBg} caretColor={playColor}>
+                <AdaptiveVersionPicker {...versionPicker} items={installMenuItems} caretBackground={splitSettings.dropdownColor} caretColor={splitSettings.dropdownTextColor}>
                   {primaryButton}
                 </AdaptiveVersionPicker>
               ) : caretHost === 'primary' ? (

@@ -1,3 +1,5 @@
+import { SPLIT_ACTION_DEFAULT, normalizeSplitAction, normalizeSplitActionPresets } from './detailSplitAction.js'
+
 /**
  * Theme schema + the one theme that's always guaranteed to exist.
  *
@@ -446,6 +448,8 @@ export const DEFAULT_THEME = {
   nav: { ...DEFAULT_NAV },
   buttonEffects: { ...DEFAULT_BUTTON_EFFECTS },
   textEffects: { ...DEFAULT_TEXT_EFFECTS },
+  detailSplitAction: SPLIT_ACTION_DEFAULT,
+  detailSplitActionPresets: [],
   // Whether the accent-colored border drawn around every window (see
   // src/components/ui/WindowBorderFrame.jsx) is shown at all. The
   // border's color is colors.windowBorder below, like any other theme
@@ -567,6 +571,8 @@ export const normalizeTheme = (theme) => {
     nav: normalizeNav(theme.nav),
     buttonEffects: normalizeButtonEffects(theme.buttonEffects),
     textEffects: normalizeTextEffects(theme.textEffects),
+    detailSplitAction: normalizeSplitAction(theme.detailSplitAction),
+    detailSplitActionPresets: normalizeSplitActionPresets(theme.detailSplitActionPresets),
     // The decorative window border overlay has been removed app-wide (it
     // was a CSS overlay, not OS chrome). Force it off here in the normalizer
     // so ANY theme JSON that still sets windowBorderEnabled: true is
