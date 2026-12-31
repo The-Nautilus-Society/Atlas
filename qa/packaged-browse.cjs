@@ -816,6 +816,14 @@ const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
       const seeded=spawnSync('python',['qa/seed_browse_fixture.py',root,'--related-grid'],{stdio:'inherit'})
       assert.equal(seeded.status,0)
       await launch()
+      // The fresh seed deliberately marks the catalog index stale. A fast
+      // Linux startup can open detail before the rebuild settles; related
+      // queries correctly return empty during that window. Wait for the
+      // actual ranked IPC result before first opening the title.
+      await eventually(async()=>{
+        const r=await api(main,'getCatalogGames',{options:{relatedMode:'similar',relatedTo:{recordId:101},relatedLimit:15}})
+        return r.games?.length===15 && r.games.every(g=>g.title.startsWith('QA Grid Match'))
+      },'Seeded related catalog did not become ready')
       await nav('Library').click()
       await card('QA Installed Update').first().click()
       const heading=main.getByRole('heading',{name:'QA Installed Update',exact:true})
