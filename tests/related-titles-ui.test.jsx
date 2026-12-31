@@ -315,3 +315,38 @@ test('New to me is a globally saved pill switch on creator and similar panels',a
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(screen.queryByRole('button',{name:'Open Creator fixture'})).toBeNull()
 })
+
+test('five-column related grid requests three more actual matches and displays 15 ranked cards',async()=>{
+  const previous=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'clientWidth')
+  Object.defineProperty(HTMLElement.prototype,'clientWidth',{configurable:true,get:()=>1500})
+  try{
+    const cards=Array.from({length:20},(_,i)=>card(100+i,'Ranked '+i))
+    const request=vi.fn()
+    const view=render(<RelatedTitlesPanel mode="similar" groups={{creator:[],similar:cards.slice(0,12)}} bannerSize={360} display="grid" onRequestLimit={request} onSelect={()=>{}}/>)
+    await waitFor(()=>expect(request).toHaveBeenCalledWith(15))
+    view.rerender(<RelatedTitlesPanel mode="similar" groups={{creator:[],similar:cards}} bannerSize={360} display="grid" onRequestLimit={request} onSelect={()=>{}}/>)
+    expect(screen.getAllByRole('button',{name:/^Open Ranked /})).toHaveLength(15)
+    expect(screen.getByRole('button',{name:'Open Ranked 14'})).toBeTruthy()
+    expect(screen.queryByRole('button',{name:'Open Ranked 15'})).toBeNull()
+    view.rerender(<RelatedTitlesPanel mode="similar" groups={{creator:[],similar:cards}} bannerSize={360} display="row" onRequestLimit={request} onSelect={()=>{}}/>)
+    expect(screen.getAllByRole('button',{name:/^Open Ranked /})).toHaveLength(12)
+  }finally{if(previous)Object.defineProperty(HTMLElement.prototype,'clientWidth',previous);else delete HTMLElement.prototype.clientWidth}
+})
+
+test('combined new-to-me grid fills the bottom row using real ranked filtered results and keeps creator first',async()=>{
+  const previous=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'clientWidth')
+  Object.defineProperty(HTMLElement.prototype,'clientWidth',{configurable:true,get:()=>1500})
+  try{
+    const config={Appearance:{detailPanelPrefs:JSON.stringify({related:{combined:true,display:'grid',maxWidth:360,unseenOnly:true}})}}
+    fixtureApi(undefined,config)
+    const cs=[card(201,'Unseen creator 1'),card(202,'Unseen creator 2')]
+    const ss=Array.from({length:15},(_,i)=>card(300+i,'Unseen similar '+i))
+    getCatalogGames.mockImplementation(async({options})=>({games:(options.relatedMode==='creator'?cs:ss).slice(0,options.relatedLimit||12)}))
+    render(<GameDetailPage game={parent} onOpenRelated={()=>{}}/>)
+    await screen.findByRole('button',{name:'Open Unseen similar 12'})
+    const row=screen.getByTestId('related-banner-row')
+    const labels=within(row).getAllByRole('button',{name:/^Open Unseen/}).map(el=>el.getAttribute('aria-label'))
+    expect(labels).toEqual([...cs,...ss.slice(0,13)].map(c=>'Open '+c.title))
+    expect(getCatalogGames).toHaveBeenCalledWith(expect.objectContaining({options:expect.objectContaining({relatedMode:'similar',relatedLimit:13,relatedUnseenOnly:true})}))
+  }finally{if(previous)Object.defineProperty(HTMLElement.prototype,'clientWidth',previous);else delete HTMLElement.prototype.clientWidth}
+})

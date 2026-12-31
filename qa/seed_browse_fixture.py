@@ -9,6 +9,16 @@ db = root / "application" / "data" / "data.db"
 assert root.name == "atlas-browse-disposable-qa"
 assert (root / "application" / "portable.txt").is_file()
 assert db.is_file()
+if "--related-grid" in sys.argv:
+    # Only after the ordinary disposable-app checks and clean shutdown.
+    # A unique match tag keeps earlier browse/queue fixtures isolated.
+    with sqlite3.connect(db) as connection:
+        connection.execute("UPDATE atlas_data SET tags=? WHERE atlas_id=1",
+                           (",".join(["qa-row-fill"] + [f"qa-tag-{i}" for i in range(15)]),))
+        connection.executemany("INSERT INTO atlas_data(atlas_id,title,creator,tags,version) VALUES(?,?,?,?,?)",
+                               [(99001+i, f"QA Grid Match {i:02d}", "QA Grid Guest", "qa-row-fill", "1.0") for i in range(20)])
+        connection.execute("INSERT INTO catalog_index_meta(key,value) VALUES('stale','1') ON CONFLICT(key) DO UPDATE SET value='1'")
+    sys.exit(0)
 game_path = root / "synthetic-install"
 game_path.mkdir()
 fake_exe = game_path / "fixture.exe"

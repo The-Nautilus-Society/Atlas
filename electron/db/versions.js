@@ -1364,7 +1364,9 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   const discoveryQueue = discovery && resolved.discoveryQueue === true && !resolved.hydrateKeys
   const exactDiscoveryKeys = discovery && Array.isArray(resolved.hydrateKeys)
     && resolved.hydrateKeys.length > 0 ? resolved.hydrateKeys : null
-  const emptyRelated = { games: [], offset: 0, limit: 12, total: null, hasMore: false }
+  // Wrapping grids may need a few extra ranked matches to finish a row.
+  const relatedLimit = Math.min(100, Math.max(12, Math.floor(Number(resolved.relatedLimit) || 12)))
+  const emptyRelated = { games: [], offset: 0, limit: relatedLimit, total: null, hasMore: false }
   const scopeRequired = needsCatalogScope(resolved.filters)
   const blacklistActive = !scopeRequired && await hasCatalogBlacklist(getDb())
   const loadScope = async (indexedAliases = false) => {
@@ -1392,7 +1394,7 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
         const rawOffset = Number.parseInt(options.offset, 10)
         const rawLimit = Number.parseInt(options.limit, 10)
         const offset = Number.isInteger(rawOffset) && rawOffset > 0 ? rawOffset : 0
-        const limit = relatedMode ? 12 : discoveryQueue ? 50 : Number.isInteger(rawLimit) ? Math.min(1000, Math.max(50, rawLimit)) : 250
+        const limit = relatedMode ? relatedLimit : discoveryQueue ? 50 : Number.isInteger(rawLimit) ? Math.min(1000, Math.max(50, rawLimit)) : 250
         const countOnly = options.countOnly === true
         const includeTotal = options.includeTotal === true
 

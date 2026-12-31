@@ -105,3 +105,15 @@ test('read-only hidden tag heading leaves no header row', () => {
   expect(region.firstElementChild.textContent).toBe('RPG')
   expect(screen.queryByText('1 tags')).toBeNull()
 })
+
+test('opt-in all tags displays every chip without a disclosure button',()=>{
+  const tags=Array.from({length:16},(_,i)=>'Tag'+i)
+  const view=render(<DetailTagsPanel {...baseProps} tags={tags} showAllTags/>)
+  expect(screen.getByRole('button',{name:'Tag15'})).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'+7 more'})).toBeNull()
+  view.rerender(<DetailTagsPanel {...baseProps} editable={false} readOnlyTags={tags} showAllTags/>)
+  expect(screen.getByRole('button',{name:'Tag15'})).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'Show less'})).toBeNull()
+  view.rerender(<DetailTagsPanel {...baseProps} editable={false} readOnlyTags={tags}/>)
+  expect(screen.getByRole('button',{name:'+7 more'})).toBeTruthy()
+})

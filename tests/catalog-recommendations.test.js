@@ -260,6 +260,9 @@ test('new-to-me filters acquired titles including uninstalled Steam and wishlist
   const options={relatedMode:'similar',relatedTo:{catalogKey:'atlas:1800'}}
   const normal=await getCatalogGames(dir,false,options)
   expect(normal.games.length).toBe(12)
+  const extended=await getCatalogGames(dir,false,{...options,relatedLimit:15})
+  expect(extended.games.length).toBe(15)
+  expect(keys(extended).slice(0,12)).toEqual(keys(normal))
   expect(keys(normal)).not.toContain('atlas:1820')
   const filtered=await getCatalogGames(dir,false,{...options,relatedUnseenOnly:true})
   expect(keys(filtered)).toEqual(['atlas:1820'])
