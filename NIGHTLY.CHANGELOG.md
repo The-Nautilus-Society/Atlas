@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Introduce a shared animated Play/Update control with independent click targets, compact Play when no update is available, and consistent Running/Launching + Update states (#606).
+- Add a Play / Update tab to Theme Builder with ten built-in presets, including Vertical Spring (default), motion-free Vertical 90° and Classic Split, adjustable spring/rotation/label geometry and colors, theme-matched divider and dropdown, and reusable custom presets saved with the theme (#606).
+- Close the quick version selector two seconds after the pointer leaves, while preserving keyboard navigation and the larger version overlay (#606).
+
 - Move About and its community links, license notices, and tour into an About tab in the client changelog; click the version number to open it. Remove the separate header information button (#606).
 
 - Add a New to me toggle on Similar Titles that excludes installed and wishlisted games before ranking, making room for genuinely new suggestions (#588).
