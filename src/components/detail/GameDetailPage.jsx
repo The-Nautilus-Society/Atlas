@@ -1367,6 +1367,8 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const headingOption = id => <label className="flex items-center gap-2"><input type="checkbox" checked={!hideHeading(id)} onChange={e => updatePanel(id, {hideHeading:!e.target.checked})}/> Show panel heading and count</label>
   const panelOptions = Object.fromEntries(Object.entries({videos:'Videos',previews:'Previews',versions:'Versions',cover:'Cover',description:'Description',details:'Details',tags:'Tags',related:relatedSplit ? 'Same creator' : 'Related titles', ...(relatedSplit ? {relatedSimilar:'Similar titles'} : {})}).map(([id,title])=>[id,{title,content:<div className="space-y-3">
     {headingOption(id)}
+    <label className="flex items-center gap-2"><input type="checkbox" checked={panelPrefs[id]?.fitHeight === true} onChange={e=>updatePanel(id,{fitHeight:e.target.checked})}/> Fit height to neighboring panels</label>
+    <p className="text-xs text-muted">Scroll overflow within the column band, using uncapped neighboring panels as the height reference. Full-width or lone panels retain their natural height.</p>
     {id === 'details' && <DetailMetadataFieldsControl metadataRows={metadataRows} fields={detailFields} onFieldsChange={fields => { setDetailFields(fields); saveAppearance({detailMetadataFields:JSON.stringify(fields)}) }}/>}
     {['previews','related','relatedSimilar'].includes(id) && thumbnailOption(id)}
     {id === 'previews' && <>
@@ -1704,6 +1706,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           editing={editingLayout}
           onLayoutChange={handleLayoutChange}
           panelOptions={panelOptions}
+          fitHeightPanels={Object.keys(panelPrefs).filter(id => panelPrefs[id]?.fitHeight === true)}
           defaultDisabledPanels={panelPrefs.versions?.visible === true ? [] : ['versions']}
           panels={{
             description: hasDescription(game) ? <DescriptionPanel game={game} hideHeading={hideHeading('description')}/> : null,

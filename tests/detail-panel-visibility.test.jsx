@@ -19,14 +19,14 @@ const options = {
 const panels = {
   previews:<div>Preview content</div>, cover:null, videos:<div>Video content</div>, versions:<div>Version content</div>, description:null,
 }
-function Harness({initial=positions, currentPanels=panels, currentOptions=options, defaults=[], onSave=()=>{}}) {
+function Harness({initial=positions, currentPanels=panels, currentOptions=options, fitHeightPanels=[], defaults=[], onSave=()=>{}}) {
   const [layout, setLayout] = useState(initial)
   const [editing, setEditing] = useState(true)
   return <>
     <button onClick={()=>setEditing(value=>!value)}>Toggle editing</button>
     <button onClick={()=>setLayout(positions)}>Reset</button>
     <DetailPanelGrid layout={layout} panels={currentPanels} editing={editing} panelOptions={currentOptions}
-      defaultDisabledPanels={defaults} onLayoutChange={next=>{setLayout(next);onSave(next)}}/>
+      fitHeightPanels={fitHeightPanels} defaultDisabledPanels={defaults} onLayoutChange={next=>{setLayout(next);onSave(next)}}/>
   </>
 }
 const addPanel = ()=>screen.getByRole('combobox',{name:'Add panel'})
@@ -109,4 +109,24 @@ test('hidden or unavailable columns do not consume rendered width but restore in
   expect(grid.children).toHaveLength(1)
   fireEvent.click(screen.getByRole('button',{name:'Toggle editing'}))
   expect(screen.getByText('Col 2')).toBeTruthy()
+})
+
+test('panel height opt-in is bounded only within a visible column band with an uncapped neighbor',()=>{
+  const filled={...panels,description:<div>Description content</div>}
+  const view=render(<Harness currentPanels={filled} fitHeightPanels={['previews','description']}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Toggle editing'}))
+  const fit=()=>screen.queryByTestId('detail-height-fit-previews')
+  expect(fit()).toBeTruthy()
+  expect(fit().style.overflowY).toBe('auto')
+  expect(fit().style.flex).toBe('1 1 0px')
+  expect(screen.queryByTestId('detail-height-fit-description')).toBeNull()
+  // A missing/hidden sister column must not collapse the remaining panel.
+  view.rerender(<Harness currentPanels={{...filled,videos:null,versions:null}} fitHeightPanels={['previews','description']}/>)
+  expect(fit()).toBeNull()
+  view.rerender(<Harness currentPanels={filled} fitHeightPanels={['previews','videos','versions','description']}/>)
+  expect(fit()).toBeNull()
+  view.rerender(<Harness currentPanels={filled} fitHeightPanels={['previews','description']}/>)
+  expect(fit()).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Toggle editing'}))
+  expect(fit()).toBeNull()
 })
