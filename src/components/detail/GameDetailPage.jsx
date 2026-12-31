@@ -257,6 +257,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const disabledPanels = Array.isArray(detailLayout.disabledPanels) ? detailLayout.disabledPanels : []
   const coverSrc = useResolvedCoverArt(game, selectedVersion, !disabledPanels.includes('cover') || (!disabledPanels.includes('previews') && showPreviewCover))
   const relatedUnseenOnly = panelPrefs.related?.unseenOnly === true
+  const relatedCombined = !relatedSplit && panelPrefs.related?.combined === true
   const related = useRelatedTitles(game, Boolean(onOpenRelated && !navigation?.discovery), relatedUnseenOnly)
   const relatedAvailable = related.groups.creator === null || related.groups.similar === null
     || Boolean(related.groups.creator.length || related.groups.similar.length)
@@ -1358,7 +1359,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const displayForPanel = id => normalizeRelatedDisplay(panelPrefs[id]?.display ?? (id === 'relatedSimilar' ? panelPrefs.related?.display : undefined) ?? relatedDisplay)
   const thumbnailOption = id => <label className="flex items-center justify-between gap-3">Maximum thumbnail width <select className="bg-primary border border-border p-1" value={widthForPanel(id)} onChange={e=>updatePanel(id,{maxWidth:Number(e.target.value)})}>{THUMBNAIL_WIDTHS.map(v=><option key={v} value={v}>{v ? v+' px':'Unlimited'}</option>)}</select></label>
   const renderRelated = (id, mode) => {
-    const available = mode ? related.groups[mode] === null || Boolean(related.groups[mode]?.length) : relatedAvailable
+    const available = mode && mode !== 'combined' ? related.groups[mode] === null || Boolean(related.groups[mode]?.length) : relatedAvailable
     return onOpenRelated && !navigation?.discovery && (available || editingLayout)
       ? <RelatedTitles key={related.identity} groups={related.groups} mode={mode} editing={editingLayout} bannerSize={widthForPanel(id)} display={displayForPanel(id)} hideHeading={hideHeading(id)} unseenOnly={relatedUnseenOnly} unseenSimilar={related.unseenSimilar} onToggleUnseen={value=>updatePanel('related',{unseenOnly:value})} onSelect={onOpenRelated}/>
       : editingLayout ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">{mode === 'creator' ? 'Same creator' : mode === 'similar' ? 'Similar titles' : 'Related titles'}</h2><p className="text-sm text-muted">Unavailable in this view.</p></section> : null
@@ -1372,7 +1373,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       <label className="flex items-center gap-2"><input type="checkbox" checked={showPreviewVideos} onChange={e=>updatePanel(id,{showVideos:e.target.checked})}/> Show videos</label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={showPreviewCover} onChange={e=>updatePanel(id,{showCover:e.target.checked})}/> Show cover</label>
     </>}
-    {id === 'related' && <label className="flex items-center gap-2"><input type="checkbox" checked={relatedSplit} onChange={e=>changeRelatedSplit(e.target.checked)}/> Split related title rows</label>}
+    {id === 'related' && <>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={relatedSplit} onChange={e=>changeRelatedSplit(e.target.checked)}/> Split related title rows</label>
+      {!relatedSplit && <label className="flex items-center gap-2"><input type="checkbox" checked={relatedCombined} onChange={e=>updatePanel(id,{combined:e.target.checked})}/> Combined related list (same creator first)</label>}
+    </>}
     {['related','relatedSimilar'].includes(id) && <label className="flex items-center gap-2">Related display <select value={displayForPanel(id)} onChange={e=>updatePanel(id,{display:normalizeRelatedDisplay(e.target.value)})}><option value="row">Horizontal row</option><option value="grid">Wrapping grid</option><option value="vertical">Vertical scrolling list</option></select></label>}
   </div>}]))
   const versionPicker = {
@@ -1822,7 +1826,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             // override exists the editor is the source of truth; otherwise it
             // seeds from the catalog list, which is also what detailTags shows
             // for records the user has never touched.
-            related: renderRelated('related', relatedSplit ? 'creator' : null),
+            related: renderRelated('related', relatedSplit ? 'creator' : relatedCombined ? 'combined' : null),
             ...(relatedSplit ? {relatedSimilar:renderRelated('relatedSimilar','similar')} : {}),
             tags: (tagsEditable
               ? (tagState.tags.length > 0 || tagState.catalogTags.length > 0 || tagState.loading)
