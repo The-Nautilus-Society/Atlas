@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import useImageFallback from '../../../hooks/useImageFallback.js'
 import SafeImage from '../../ui/SafeImage.jsx'
+import { toMediaSrc } from '../../../utils/mediaSrc.js'
 import { getSteamAppId, selectedSteamAppId, isGogGame, htmlToText } from './gameDetailUtils.js'
 
 // A selected Steam season must not inherit another season's capsule. Only
@@ -22,16 +23,27 @@ function coverCandidates(game = {}, selectedVersion) {
   ].filter(Boolean)
 }
 
-// Omit an empty cover while exposing it in layout edit mode.
+// Candidate availability is useful for editor controls, but is not proof that
+// any of these URLs actually serves an image.
 export const hasCoverArt = (game, selectedVersion) => coverCandidates(game, selectedVersion).length > 0
 
+// Resolve once for both the standalone panel and the combined preview gallery.
+// While probing, never reserve a tall placeholder for a nonexistent cover.
+export function useResolvedCoverArt(game, selectedVersion, enabled = true) {
+  const candidates = enabled ? coverCandidates(game, selectedVersion) : []
+  const { src, loading, failed } = useImageFallback(candidates)
+  return !loading && !failed && src && candidates.some(candidate => toMediaSrc(candidate) === src) ? src : null
+}
+
 // Cap portrait sizes regardless of column width so text can breathe.
-function CoverArtwork({ game, src }) {
+function CoverArtwork({ game, src, hideOnError = false, onError }) {
   return (
     <SafeImage
       src={src}
       alt={`${game.title || 'Game'} box art`}
       fallbackLabel="Box art unavailable"
+      fallbackMode={hideOnError ? "hidden" : undefined}
+      onError={onError}
       placeholderStyle={{ minHeight: 80 }}
       style={{ width: '100%', maxWidth: 200, maxHeight: 300, aspectRatio: '2 / 3', objectFit: 'contain', objectPosition: 'top', display: 'block', margin: '0 auto', borderRadius: 4 }}
     />
@@ -39,14 +51,20 @@ function CoverArtwork({ game, src }) {
 }
 
 // A standalone cover can live in any detail grid column.
-export function CoverPanel({ game = {}, selectedVersion, hideHeading = false }) {
-  const { src, failed } = useImageFallback(coverCandidates(game, selectedVersion))
+export function ResolvedCoverPanel({ game = {}, src, hideHeading = false }) {
+  const [failedSrc, setFailedSrc] = useState(null)
+  if (!src || failedSrc === src) return null
   return (
     <section aria-label="Cover" className="bg-secondary border border-border p-2">
       {!hideHeading && <h2 className="mb-2 text-lg font-semibold">Cover</h2>}
-      <CoverArtwork game={game} src={failed ? null : src} />
+      <CoverArtwork game={game} src={src} hideOnError onError={() => setFailedSrc(src)} />
     </section>
   )
+}
+
+export function CoverPanel({ game = {}, selectedVersion, hideHeading = false }) {
+  const src = useResolvedCoverArt(game, selectedVersion)
+  return <ResolvedCoverPanel game={game} src={src} hideHeading={hideHeading} />
 }
 
 // Actual wrapped height, not character count, decides whether a disclosure
@@ -95,11 +113,15 @@ function DescriptionText({ description }) {
 }
 
 // Standalone description preserves access to the complete overview.
+export const hasDescription = (game = {}) => Boolean(htmlToText(game.overview))
+
 export function DescriptionPanel({ game = {}, hideHeading = false }) {
+  const description = htmlToText(game.overview)
+  if (!description) return null
   return (
     <section aria-label="Description" className="bg-secondary border border-border p-2">
       {!hideHeading && <h2 className="mb-2 text-lg font-semibold">Description</h2>}
-      <DescriptionText description={htmlToText(game.overview)} />
+      <DescriptionText description={description} />
     </section>
   )
 }

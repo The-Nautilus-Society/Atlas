@@ -126,7 +126,7 @@ export function normalizeDetailLayout(layout, availableIds) {
   return { rows }
 }
 
-export default function DetailPanelGrid({ layout, panels, editing, onLayoutChange, panelOptions = {} }) {
+export default function DetailPanelGrid({ layout, panels, editing, onLayoutChange, panelOptions = {}, defaultDisabledPanels = [] }) {
   const [optionsPanel, setOptionsPanel] = useState(null)
   // Leaving edit mode also dismisses the edit-only options overlay.
   if (!editing && optionsPanel !== null) setOptionsPanel(null)
@@ -137,10 +137,31 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
   // For a full-width row: { kind:'full', rowIndex, index }
   const [dropTarget, setDropTarget] = useState(null)
 
-  const availableIds = Object.keys(panels).filter((id) => panels[id] != null)
-  const norm = normalizeDetailLayout(layout, availableIds)
+  // Keep layout positions apart from content availability and user visibility.
+  // A title without a cover (or a temporary empty related row) must not erase
+  // that panel's saved location when another panel is moved.
+  const availableIds = new Set([...Object.keys(panels), ...Object.keys(panelOptions)])
+  const layoutIds = new Set(availableIds)
+  if (Array.isArray(layout?.rows) && layout.rows.some(row =>
+    row?.panels?.includes?.('relatedSimilar') || row?.cells?.some?.(cell => cell?.includes?.('relatedSimilar')))) {
+    layoutIds.add('relatedSimilar')
+  }
+  const norm = normalizeDetailLayout(layout, [...layoutIds])
+  const disabled = new Set(Array.isArray(layout?.disabledPanels) ? layout.disabledPanels : defaultDisabledPanels)
+  const visible = (id) => availableIds.has(id) && !disabled.has(id) && (editing || panels[id] != null)
+  const panelTitle = (id) => panelOptions[id]?.title || id
 
-  const commit = (rows) => onLayoutChange?.({ rows: rows.filter(row => row.type !== 'full' || row.panels.length > 0) })
+  const commit = (rows, hidden = disabled) => onLayoutChange?.({
+    rows: rows.filter(row => row.type !== 'full' || row.panels.length > 0),
+    disabledPanels: [...hidden],
+  })
+  const setPanelEnabled = (id, enabled) => {
+    const hidden = new Set(disabled)
+    if (enabled) hidden.delete(id)
+    else hidden.add(id)
+    commit(norm.rows, hidden)
+  }
+  const disabledAvailable = [...availableIds].filter(id => disabled.has(id))
 
   // Remove an id from wherever it currently sits (mutates a deep copy).
   const removeFrom = (rows, id) => {
@@ -295,7 +316,7 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
           {showBarBefore && <div className="absolute -top-2 left-0 right-0 h-1 bg-accent rounded z-30 pointer-events-none" />}
 
           <div
-            className="relative rounded outline-dashed outline-2 outline-accent/50"
+            className="relative min-h-[60px] rounded outline-dashed outline-2 outline-accent/50"
           >
             {/* Panel content, rendered in normal flow so it defines the box
                 height. Made inert for both pointer and native drag so its
@@ -304,7 +325,10 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
               className="pointer-events-none select-none"
               style={{ WebkitUserDrag: 'none', userSelect: 'none' }}
             >
-              {panels[id]}
+              {panels[id] ?? <div className="border border-border bg-secondary px-3 pt-14 pb-3">
+                <h2 className="font-semibold">{panelTitle(id)}</h2>
+                <p className="text-sm text-muted">Unavailable for this title.</p>
+              </div>}
             </div>
 
             {/* Transparent capture layer covering the WHOLE panel. This is the
@@ -322,7 +346,7 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
               className="absolute inset-0 z-10 cursor-move bg-accent/5 hover:bg-accent/10 rounded"
               title="Drag to move this panel"
             >
-              <div className={`absolute top-3 ${panelOptions[id] ? "right-14" : "right-3"} bg-accent text-white text-sm font-semibold px-3 py-2 rounded-md shadow-lg flex items-center gap-2 select-none pointer-events-none`}>
+              <div className={`absolute top-3 ${panelOptions[id] ? "right-24" : "right-14"} bg-accent text-white text-sm font-semibold px-3 py-2 rounded-md shadow-lg flex items-center gap-2 select-none pointer-events-none`}>
                 <i className="fas fa-up-down-left-right text-base" aria-hidden="true"></i> Drag
               </div>
             </div>
@@ -331,12 +355,21 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
                 type="button"
                 aria-label={`${panelOptions[id].title || id} settings`}
                 title={`${panelOptions[id].title || id} settings`}
-                className="absolute top-3 right-3 z-20 rounded-md bg-accent text-white shadow-lg h-9 w-9 hover:bg-selected hover:text-accent"
+                className="absolute top-3 right-14 z-20 rounded-md bg-accent text-white shadow-lg h-9 w-9 hover:bg-selected hover:text-accent"
                 onClick={() => setOptionsPanel(id)}
               >
                 <i className="fas fa-gear" aria-hidden="true" />
               </button>
             )}
+            <button
+              type="button"
+              aria-label={`Remove ${panelTitle(id)} panel`}
+              title={`Remove ${panelTitle(id)} panel`}
+              className="absolute top-3 right-3 z-20 rounded-md bg-secondary border border-border text-text shadow-lg h-9 w-9 hover:bg-selected"
+              onClick={() => setPanelEnabled(id, false)}
+            >
+              <i className="fas fa-eye-slash" aria-hidden="true" />
+            </button>
           </div>
         </div>
       )
@@ -361,10 +394,22 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
 
   return (
     <div className="flex flex-col gap-3">
+      {editing && (
+        <label className="flex items-center gap-2 text-sm">
+          <span>Add panel</span>
+          <select aria-label="Add panel" value="" disabled={disabledAvailable.length === 0}
+            className="bg-secondary text-text border border-border rounded px-2 py-1 disabled:opacity-50"
+            onChange={event => { if (disabled.has(event.target.value)) setPanelEnabled(event.target.value, true) }}>
+            <option className="bg-secondary text-text" value="">{disabledAvailable.length ? 'Choose a panel…' : 'All panels enabled'}</option>
+            {disabledAvailable.map(id => <option className="bg-secondary text-text" key={id} value={id}>{panelTitle(id)}</option>)}
+          </select>
+        </label>
+      )}
       {editing && drag && dropZone('Drop here for a full-width row (top)', () => dropIntoNewFull('top'))}
 
       {norm.rows.map((row, rowIndex) => {
         if (row.type === 'full') {
+          if (!editing && !row.panels.some(visible)) return null
           return (
             <div
               key={`full-${rowIndex}`}
@@ -374,15 +419,19 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
             >
               {editing && <div className="text-[11px] uppercase tracking-wide text-muted mb-2">Full-width row</div>}
               <div className="flex flex-col gap-3">
-                {row.panels.length === 0 && editing
+                {!row.panels.some(visible) && editing
                   ? <div className="text-sm text-muted h-20 border-2 border-dashed border-border rounded flex items-center justify-center">Drop a panel here</div>
-                  : row.panels.map((id, index) => renderPanel(id, { kind: 'full', rowIndex, index }))}
+                  : row.panels.map((id, index) => visible(id) && renderPanel(id, { kind: 'full', rowIndex, index }))}
               </div>
             </div>
           )
         }
 
-        const template = row.columns.map((c, i) => colWidthToTrack(c, i === 0)).join(' ')
+        // Keep empty layout columns while editing, but never reserve screen
+        // space for a column with no enabled, available content in normal view.
+        const visibleColumns = row.columns.map((_, i) => i).filter(i => editing || row.cells[i].some(visible))
+        if (!visibleColumns.length) return null
+        const template = visibleColumns.map((i, at) => colWidthToTrack(row.columns[i], at === 0)).join(' ')
         return (
           <div key={`cols-${rowIndex}`} className={editing ? 'rounded outline-dashed outline-1 outline-border p-2' : ''}>
             {editing && (
@@ -436,26 +485,27 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
             )}
 
             <div className="grid gap-3 items-start" style={{ gridTemplateColumns: template }}>
-              {row.cells.map((cell, colIndex) => (
-                <div
+              {visibleColumns.map(colIndex => {
+                const cell = row.cells[colIndex]
+                return <div
                   key={colIndex}
                   className="flex flex-col gap-3 min-w-0"
                   style={{ minHeight: editing ? 60 : undefined }}
                   onDragOver={editing && drag ? (e) => { e.preventDefault(); setDropTarget({ kind: 'cell', rowIndex, colIndex, index: cell.length }) } : undefined}
                   onDrop={editing && drag ? (e) => { e.preventDefault(); dropIntoCell(rowIndex, colIndex, dropTarget?.kind === 'cell' && dropTarget.rowIndex === rowIndex && dropTarget.colIndex === colIndex ? dropTarget.index : cell.length) } : undefined}
                 >
-                  {cell.length === 0 && editing && (
+                  {!cell.some(visible) && editing && (
                     <div className="border-2 border-dashed border-border rounded-md text-sm text-muted flex items-center justify-center h-24">
                       Drop a panel here
                     </div>
                   )}
-                  {cell.map((id, index) => renderPanel(id, { kind: 'cell', rowIndex, colIndex, index }))}
+                  {cell.map((id, index) => visible(id) && renderPanel(id, { kind: 'cell', rowIndex, colIndex, index }))}
                   {/* End-of-column insertion indicator. */}
                   {editing && drag && dropTarget?.kind === 'cell' && dropTarget.rowIndex === rowIndex && dropTarget.colIndex === colIndex && dropTarget.index >= cell.length && cell.length > 0 && (
                     <div className="h-1 bg-accent rounded pointer-events-none" />
                   )}
                 </div>
-              ))}
+              })}
             </div>
           </div>
         )

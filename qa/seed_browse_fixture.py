@@ -29,6 +29,8 @@ with sqlite3.connect(db) as connection:
                        ("900001", "QA cached offline changelog", "2.0", 1700000000000))
     connection.execute("INSERT INTO f95_changelog_cache (f95_id,changelog,version,fetched_at) VALUES (?,?,?,?)",
                        ("900005", "v2.0\nNew menu\n\nv1.0\nFixed saves\n\nv0.5\nFirst release", "2.0", 1700000000000))
+    connection.execute("INSERT INTO f95_changelog_cache (f95_id,changelog,version,fetched_at) VALUES (?,?,?,?)",
+                       ("900002", "2026-12-28\nAdded winter update\n\nFinal\nN/A\n\nEpilogue\nN/A\n\nEpisode 1-29\nQuality improvement\n\n2020-12-27\nAdded\nChristmas Special: 2020", "Xmas Special 2026", 1700000000000))
     # Synthetic affinities: a favorited adventure title should rank its unseen
     # counterpart over an ordinary arcade acquisition, independent of Browse order.
     connection.execute("UPDATE atlas_data SET tags='adventure' WHERE atlas_id IN (1,5,6)")
@@ -49,6 +51,17 @@ with sqlite3.connect(db) as connection:
         image.write_bytes(pixel)
         connection.execute("INSERT INTO previews (record_id,path,is_custom) VALUES (?,?,1)",
                            (102, image.relative_to(db.parent.parent).as_posix()))
+    # A silent synthetic WebM via a data URL tests the existing streaming
+    # trailer path while keeping the local artwork protocol raster-only.
+    trailer = "data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJLEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggI17AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WI1k1MVmiMR3GcgQAitZyDdW5kiIEAhoVWX1ZQOYOBASPjg4QL68IA4JCwgUC6gSSagQJVsIRVuYEBElTDZ0B/c3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2MS43LjEwM3Nz2mPAi2PFiNZNTFZojEdxZ8ilRaOHRU5DT0RFUkSHmExhdmM2MS4xOS4xMDEgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDEuMDAwMDAwMDAwAB9DtnVAh+eBAKOugQAAgIJJg0IAA/ACNgA4JBwYQgAAMGAAABO///bQ0AAj////4GqP////7aGgAKOTgQDIAIYAQJKcAElAAAMgAABUcKOTgQGQAIYAQJKcAErAAAMgAABUcKOTgQJYAIYAQJKcAEnAAAMgAABUcKOTgQMgAIYAQJKcAEigAAMgAABUcBxTu2uRu4+zgQC3iveBAfGCAajwgQM=#qa-trailer.webm"
+    connection.execute("INSERT INTO previews (record_id,path,remote_url,is_custom) VALUES (?,?,?,1)",
+                       (102, "data/images/102/qa-unavailable-trailer.webm", trailer))
+    cover = preview_dir / "qa-cover.png"
+    cover.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAACAAAAAwCAIAAAD/zu84AAAAMklEQVR4nO3NMQEAMAjAsDGXWEEZ8jABXyqgiep8l/3TOwAAAAAAAAAAAAAAAAAAYLkBihwB6xYJv9EAAAAASUVORK5CYII="))
+    connection.execute("UPDATE atlas_data SET cover = ?, overview = ? WHERE atlas_id = 2",
+                       (cover.as_posix(), "QA description for the mixed media title."))
+    connection.execute("UPDATE atlas_data SET cover = ? WHERE atlas_id = 1",
+                       ((preview_dir / "missing-cover.png").as_posix(),))
     # Deliberately leave the favorite unrated: favoriting alone conveys taste.
     connection.executemany("INSERT INTO atlas_mappings (record_id,atlas_id) VALUES (?,?)",
                            [(101,1),(102,2),(103,3)])

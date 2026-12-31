@@ -11,20 +11,35 @@ function episodicVersion(value) {
   return { core: [match[1], match[2], match[3]].join('.'), revision: /^b/.test(suffix) ? Number(suffix.replace(/\D/g, '')) : /^f/.test(suffix) ? Infinity : null }
 }
 
+// Some games label releases by a named milestone, cumulative episode range,
+// date, or holiday rather than a semantic version. Match only whole lines.
+function episodeRange(value) {
+  return /^episode\s+(\d+)(?:\s*[-–]\s*(\d+))?(?:\s+(remaster))?\s*:?$/i.exec(String(value || '').trim())
+}
+
+function namedReleaseHeading(value) {
+  return episodeRange(value) ||
+    /^(?:final|epilogue|prologue|\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|v?\d{4}\s+(?:christmas|xmas)\s+special|(?:christmas|xmas)\s+special\s*:?\s*\d{4})\s*:?$/i.test(value)
+}
+
 // Group the already-sanitized text at display time so old cache rows need no
 // migration or network refresh. Only standalone versions count as headings;
 // ordinary notes (including version numbers mid-sentence) remain untouched.
 function changelogSections(text, version) {
   const sections = []
   let section = { title: 'Version history', lines: [] }
+  let atParagraphStart = true
   for (const line of text.split(/\r?\n/)) {
     const heading = line.trim()
-    if (/^(?:(?:changelog\s+)?v(?:ersion)?\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)(?:[a-z]\d*)?(?:[-+][\w.-]+)?\s*:?$/i.test(heading) || episodicVersion(heading)) {
+    if (/^(?:(?:changelog\s+)?v(?:ersion)?\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)(?:[a-z]\d*)?(?:[-+][\w.-]+)?\s*:?$/i.test(heading) || episodicVersion(heading) || (atParagraphStart && namedReleaseHeading(heading))) {
       if (section.lines.some(line => line.trim()) || section.title !== 'Version history') sections.push(section)
       section = { title: heading, lines: [] }
     } else {
       section.lines.push(line)
     }
+    // A standalone named release in the middle of prose can be a note,
+    // e.g. an Added line followed by a holiday title. Keep that note intact.
+    atParagraphStart = !heading
   }
   sections.push(section)
   if (sections.length === 1 && section.title === 'Version history' && version) section.title += ` · ${version}`
@@ -43,6 +58,17 @@ function changelogVersionOrder(title, baseline) {
     if (episode.revision === null || episodeBaseline.revision === null) return null
     return episode.revision > episodeBaseline.revision ? 1 : -1
   }
+  const range = episodeRange(title), rangeBaseline = episodeRange(baseline)
+  if (range || rangeBaseline) {
+    if (!range || !rangeBaseline) return null
+    if (Boolean(range[2]) !== Boolean(rangeBaseline[2]) ||
+        (range[2] && range[1] !== rangeBaseline[1]) ||
+        (range[3] || '').toLowerCase() !== (rangeBaseline[3] || '').toLowerCase()) return null
+    return compareVersions(range[2] || range[1], rangeBaseline[2] || rangeBaseline[1])
+  }
+  // Dates and named releases are not numeric builds; preserve them when the
+  // selected/played version uses a different format.
+  if (namedReleaseHeading(title) || namedReleaseHeading(baseline)) return null
   const parse = value => /^(?:changelog\s+)?(?:v(?:ersion)?\s*)?(\d+(?:\.\d+)*)([a-z]\d*|[-+][\w.-]+)?\s*:?$/i.exec(String(value || '').trim())
   const left = parse(title), right = parse(baseline)
   if (!left || !right) return null
