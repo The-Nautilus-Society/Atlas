@@ -106,3 +106,25 @@ test('empty title does not show description or phantom cover even with combined 
   expect(screen.queryByText('Box art unavailable')).toBeNull()
   expect([...screen.getByTestId('preview-thumbnail-grid').children].map(el => el.dataset.mediaKind)).toEqual(['image'])
 })
+
+test('height fit is optional in every panel settings overlay and saved globally',async()=>{
+  let config={Appearance:{}}
+  window.electronAPI={getPreviews:async()=>[image1],onGameUpdated:()=>()=>{},getConfig:async()=>config,saveSettings:vi.fn(async next=>{config=next;return {success:true}})}
+  const page=render(<GameDetailPage game={game}/>)
+  await screen.findByTestId('preview-thumbnail-grid')
+  fireEvent.click(screen.getByTitle('Edit panel layout'))
+  fireEvent.click(screen.getByRole('button',{name:'Previews settings'}))
+  const toggle=()=>screen.getByRole('checkbox',{name:'Fit height to neighboring panels'})
+  expect(toggle().checked).toBe(false)
+  await act(async()=>fireEvent.click(toggle()))
+  expect(JSON.parse(config.Appearance.detailPanelPrefs).previews.fitHeight).toBe(true)
+  fireEvent.click(within(screen.getByRole('dialog',{name:'Previews settings'})).getByRole('button',{name:'Done'}))
+  fireEvent.click(screen.getByRole('button',{name:'Details settings'}))
+  expect(toggle().checked).toBe(false)
+  fireEvent.click(within(screen.getByRole('dialog',{name:'Details settings'})).getByRole('button',{name:'Done'}))
+  fireEvent.click(screen.getByTitle('Done editing layout'))
+  expect(screen.getByTestId('detail-height-fit-previews')).toBeTruthy()
+  page.unmount()
+  render(<GameDetailPage game={{...game,record_id:72}}/>)
+  await screen.findByTestId('detail-height-fit-previews')
+})

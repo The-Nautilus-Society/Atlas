@@ -126,7 +126,7 @@ export function normalizeDetailLayout(layout, availableIds) {
   return { rows }
 }
 
-export default function DetailPanelGrid({ layout, panels, editing, onLayoutChange, panelOptions = {}, defaultDisabledPanels = [] }) {
+export default function DetailPanelGrid({ layout, panels, editing, onLayoutChange, panelOptions = {}, defaultDisabledPanels = [], fitHeightPanels = [] }) {
   const [optionsPanel, setOptionsPanel] = useState(null)
   // Leaving edit mode also dismisses the edit-only options overlay.
   if (!editing && optionsPanel !== null) setOptionsPanel(null)
@@ -150,6 +150,7 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
   const disabled = new Set(Array.isArray(layout?.disabledPanels) ? layout.disabledPanels : defaultDisabledPanels)
   const visible = (id) => availableIds.has(id) && !disabled.has(id) && (editing || panels[id] != null)
   const panelTitle = (id) => panelOptions[id]?.title || id
+  const fitHeight = new Set(fitHeightPanels)
 
   const commit = (rows, hidden = disabled) => onLayoutChange?.({
     rows: rows.filter(row => row.type !== 'full' || row.panels.length > 0),
@@ -269,7 +270,7 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
 
   // ctx describes where this panel lives so we can compute insertion order:
   //   { kind:'cell', rowIndex, colIndex, index } | { kind:'full', rowIndex, index }
-  const renderPanel = (id, ctx) => {
+  const renderPanel = (id, ctx, fit = false) => {
     const showBarBefore = editing && drag && dropTarget &&
       ((ctx.kind === 'cell' && dropTarget.kind === 'cell' && dropTarget.rowIndex === ctx.rowIndex && dropTarget.colIndex === ctx.colIndex && dropTarget.index === ctx.index) ||
        (ctx.kind === 'full' && dropTarget.kind === 'full' && dropTarget.rowIndex === ctx.rowIndex && dropTarget.index === ctx.index))
@@ -376,7 +377,10 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
     }
 
     return (
-      <div key={id} className="relative">
+      <div key={id} className="relative"
+        data-testid={fit ? `detail-height-fit-${id}` : undefined}
+        tabIndex={fit ? 0 : undefined} aria-label={fit ? `${panelTitle(id)} scroll area` : undefined}
+        style={fit ? {height:0, minHeight:120, flex:'1 1 0px', overflowY:'auto', overflowX:'hidden', outline:'1px solid var(--color-border)', outlineOffset:-1} : undefined}>
         {panels[id]}
       </div>
     )
@@ -432,6 +436,13 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
         const visibleColumns = row.columns.map((_, i) => i).filter(i => editing || row.cells[i].some(visible))
         if (!visibleColumns.length) return null
         const template = visibleColumns.map((i, at) => colWidthToTrack(row.columns[i], at === 0)).join(' ')
+        // Size the band from ordinary content in neighboring columns. Fitted
+        // panels contribute only a small usable minimum, then flex into the
+        // remaining height. With no natural neighbor (single column or all
+        // fitted), leave the original natural flow rather than collapsing it.
+        const fitColumns = new Set(editing ? [] : visibleColumns.filter(i =>
+          row.cells[i].some(id => visible(id) && fitHeight.has(id)) &&
+          visibleColumns.some(j => j !== i && row.cells[j].some(id => visible(id) && !fitHeight.has(id)))))
         return (
           <div key={`cols-${rowIndex}`} className={editing ? 'rounded outline-dashed outline-1 outline-border p-2' : ''}>
             {editing && (
@@ -484,7 +495,7 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
               </div>
             )}
 
-            <div className="grid gap-3 items-start" style={{ gridTemplateColumns: template }}>
+            <div className={`grid gap-3 ${fitColumns.size ? 'items-stretch' : 'items-start'}`} style={{ gridTemplateColumns: template }}>
               {visibleColumns.map(colIndex => {
                 const cell = row.cells[colIndex]
                 return <div
@@ -499,7 +510,7 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
                       Drop a panel here
                     </div>
                   )}
-                  {cell.map((id, index) => visible(id) && renderPanel(id, { kind: 'cell', rowIndex, colIndex, index }))}
+                  {cell.map((id, index) => visible(id) && renderPanel(id, { kind: 'cell', rowIndex, colIndex, index }, fitColumns.has(colIndex) && fitHeight.has(id)))}
                   {/* End-of-column insertion indicator. */}
                   {editing && drag && dropTarget?.kind === 'cell' && dropTarget.rowIndex === rowIndex && dropTarget.colIndex === colIndex && dropTarget.index >= cell.length && cell.length > 0 && (
                     <div className="h-1 bg-accent rounded pointer-events-none" />
