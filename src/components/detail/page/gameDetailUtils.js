@@ -215,7 +215,7 @@ export const isGogGame = (game = {}) => !!getGogId(game)
 // placeholder ("Unknown") or the publisher captured at import time, so fall back
 // to the enriched steam_data.developer when creator is missing/placeholder.
 export const resolveDeveloper = (game = {}) => {
-  const creator = String(game.creator || '').trim()
+  const creator = String(game.creatorDisplay || game.creator || '').trim()
   if (creator && creator.toLowerCase() !== 'unknown') return creator
   return String(game.steam_developer || game.gog_developer || '').trim()
 }

@@ -175,7 +175,7 @@ const F95BannerTemplate = ({ game, onSelect, sameCreator = false }) => {
                       className: "fas fa-user mr-1",
                     }),
                     sameCreator && React.createElement(SameCreatorBadge, { key: "same-creator" }),
-                    game.creator || "Unknown",
+                    game.creatorDisplay || game.creator || "Unknown",
                   ],
                 }),
               ],

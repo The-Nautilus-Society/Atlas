@@ -49,6 +49,8 @@ const { extractUrlId } = require('./urlIdExtractor')
 const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { buildTagsFilterValue, normalizeTagText, normalizeTagList } = require('./tagTokens')
 const { readCanonicalTagSnapshot } = require('./canonicalTags')
+const {readCreatorSnapshot}=require('./creatorIdentity')
+const {catalogCreatorProjection,creatorSearchPredicate}=require('./creatorProjection')
 const { escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
 const { catalogScopePredicate, needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope } = require('./catalogLibraryScope')
@@ -1233,7 +1235,7 @@ module.exports = {
 // projected into the index because they change on user action rather than on
 // catalog sync; they join in from games / game_personal_ratings /
 // wishlist_entries on local_record_id, which is indexed.
-const buildIndexWhere = (search = {}, filters = {}, scope = null, strictBlacklist = false, resolver) => {
+const buildIndexWhere = (search = {}, filters = {}, scope = null, strictBlacklist = false, resolver, creatorProjection) => {
   const parts = []
 
   // ── LewdCorner free-tier gate ─────────────────────────────────────────────
@@ -1339,6 +1341,10 @@ const buildIndexWhere = (search = {}, filters = {}, scope = null, strictBlacklis
       const clauses = columns.map(
         (f) => `LOWER(COALESCE(CAST(ci.${f} AS TEXT), '')) LIKE ? ESCAPE '\\'`)
       const values = columns.map(() => like(term))
+      if(creatorProjection&&fields.includes('creator')){
+        clauses.push(creatorSearchPredicate(creatorProjection))
+        values.push(like(term),like(term))
+      }
       if(resolver?.active&&fields.includes('tags')){
         const keys=resolver.searchKeys(term)
         if(keys.length){
@@ -1473,10 +1479,18 @@ const buildIndexWhere = (search = {}, filters = {}, scope = null, strictBlacklis
   // Blacklist exemption is about acquisition, not whether a path exists.
   // Related suggestions and Discovery should never suggest explicitly hidden
   // titles/creators, even if the title was later added to the local library.
+  if(Number.isSafeInteger(filters.creatorIdentityId)&&filters.creatorIdentityId>0){
+    parts.push(creatorProjection?`${creatorProjection.creatorId} = ?`:'0=1')
+    if(creatorProjection)params.push(filters.creatorIdentityId)
+  }
+  if(typeof filters.creatorIdentityKey==='string'&&filters.creatorIdentityKey.length<=1200){
+    parts.push(creatorProjection?`${creatorProjection.identity} = ?`:'0=1')
+    if(creatorProjection)params.push(filters.creatorIdentityKey)
+  }
   const hideAllBlacklisted = strictBlacklist || filters.installState === 'discovery'
   parts.push(buildBlacklistExclusionSql('ci', hideAllBlacklisted ? '0' : scope
     ? 'ci.catalog_key IN (SELECT value FROM json_each(?))'
-    : 'ci.is_installed = 1'))
+    : 'ci.is_installed = 1',creatorProjection?.identity))
   if (scope && !hideAllBlacklisted) params.push(JSON.stringify([...scope.recordsByKey.keys()]))
 
   // Generated from ratingCategories.js. This was a second hand-written copy of
@@ -1556,7 +1570,7 @@ const buildIndexWhere = (search = {}, filters = {}, scope = null, strictBlacklis
 // (tier ASC, ms DESC, title, catalog_key) matches the composite indexes exactly,
 // which is what lets the default newest-first page terminate early instead of
 // sorting the whole catalog.
-const buildIndexOrderBy = (filters = {}) => {
+const buildIndexOrderBy = (filters = {},creatorProjection) => {
   const aliases = {
     name: 'titleAsc', nameAsc: 'titleAsc', nameDesc: 'titleDesc',
     newest: 'threadUpdatedDesc', oldest: 'threadUpdatedAsc', recommended: 'threadUpdatedDesc',
@@ -1569,11 +1583,12 @@ const buildIndexOrderBy = (filters = {}) => {
     `ORDER BY ci.${prefix}_tier ASC, ci.${prefix}_ms ${dir}, ci.title COLLATE NOCASE ASC, ci.catalog_key ASC`
   const nullsLast = (column, dir) =>
     `ORDER BY CASE WHEN ci.${column} IS NULL THEN 1 ELSE 0 END ASC, ci.${column} ${dir}, ci.title COLLATE NOCASE ASC, ci.catalog_key ASC`
+  const creatorOrder=direction=>creatorProjection?`ORDER BY CASE WHEN ${creatorProjection.display} IS NULL THEN 1 ELSE 0 END ASC, ${creatorProjection.display} COLLATE NOCASE ${direction}, ci.title COLLATE NOCASE ASC, ci.catalog_key ASC`:nullsLast('creator',direction)
   switch (sort) {
     case 'titleDesc': return 'ORDER BY ci.title COLLATE NOCASE DESC, ci.catalog_key DESC'
     case 'titleAsc': return 'ORDER BY ci.title COLLATE NOCASE ASC, ci.catalog_key ASC'
-    case 'creatorAsc': return nullsLast('creator', 'ASC')
-    case 'creatorDesc': return nullsLast('creator', 'DESC')
+    case 'creatorAsc': return creatorOrder('ASC')
+    case 'creatorDesc': return creatorOrder('DESC')
     case 'likesDesc': return nullsLast('likes_best', 'DESC')
     case 'likesAsc': return nullsLast('likes_best', 'ASC')
     case 'ratingDesc': return nullsLast('rating_best', 'DESC')
@@ -1602,7 +1617,7 @@ const queryCatalogIndex = async ({
   if (scope === undefined) {
     if (needsCatalogScope(filters)) {
       scope = await readCatalogLibraryScope(getDb(), {
-        validate: filters.installState !== 'discovery',
+        validate: filters.installState !== 'discovery' && filters.creatorRemoteOnly!==true,
         excludeWishlist: filters.installState === 'discovery',
       })
     } else if (await hasCatalogBlacklist(getDb())) {
@@ -1610,21 +1625,24 @@ const queryCatalogIndex = async ({
     }
   }
   const {resolver}=await readCanonicalTagSnapshot(getDb())
-  const built = buildIndexWhere(search, filters, scope, ['creator', 'similar'].includes(ranking?.mode),resolver)
+  const creators=await readCreatorSnapshot(getDb())
+  const creatorProjection=creators.active||filters.creatorIdentityKey?catalogCreatorProjection('ci.catalog_key','ci.creator'):null
+  const joins=CATALOG_INDEX_JOINS+(creatorProjection?' '+creatorProjection.joins:'')
+  const built = buildIndexWhere(search, filters, scope, ['creator', 'similar'].includes(ranking?.mode),resolver,creatorProjection)
   // Home ranks a fixed recent pool BEFORE LIMIT, without altering saved filters.
   const where = candidateKeys === null ? built.where : built.where + (built.where ? ' AND ' : 'WHERE ') + 'ci.catalog_key IN (SELECT value FROM json_each(?))'
   const params = candidateKeys === null ? built.params : [...built.params,JSON.stringify(candidateKeys)]
   let total = null
   if (includeTotal || countOnly) {
     const row = await dbGet(
-      `SELECT COUNT(*) AS total FROM catalog_index ci ${CATALOG_INDEX_JOINS} ${where}`, params)
+      `SELECT COUNT(*) AS total FROM catalog_index ci ${joins} ${where}`, params)
     total = Number(row?.total || 0)
   }
   if (countOnly) return { keys: [], total }
-  const rank = require('./catalogRecommendations').rankingSql(ranking)
-  const order = buildIndexOrderBy(filters).replace('ORDER BY ', 'ORDER BY ' + rank.order)
+  const rank = require('./catalogRecommendations').rankingSql(ranking,creatorProjection)
+  const order = buildIndexOrderBy(filters,creatorProjection).replace('ORDER BY ', 'ORDER BY ' + rank.order)
   const rows = await dbAll(
-    `${rank.withSql} SELECT ci.catalog_key FROM catalog_index ci ${CATALOG_INDEX_JOINS} ${rank.joins}
+    `${rank.withSql} SELECT ci.catalog_key FROM catalog_index ci ${joins} ${rank.joins}
      ${where} ${rank.condition} ${order} LIMIT ? OFFSET ?`,
     [...rank.params, ...params, ...rank.whereParams, limit, offset])
   return { keys: rows.map((r) => r.catalog_key), total }

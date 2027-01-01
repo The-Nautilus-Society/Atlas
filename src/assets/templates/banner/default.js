@@ -110,7 +110,7 @@ const CustomBannerTemplate = ({ game, onSelect, sameCreator = false }) => {
             React.createElement("div", {
               key: "creator",
               className: "text-white text-sm ml-3 drop-shadow-md",
-              children: game.creator || "Unknown",
+              children: game.creatorDisplay || game.creator || "Unknown",
             }),
           ],
         ),

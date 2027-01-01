@@ -151,7 +151,8 @@ test('the gate is in the shared WHERE builder, so the count query gets it too', 
   )
   expect(builder).toContain(INDEX_PREDICATE)
   const countQuery = source.slice(source.indexOf('SELECT COUNT(*) AS total FROM catalog_index'))
-  expect(countQuery.slice(0, 200)).toContain('CATALOG_INDEX_JOINS')
+  expect(source).toContain('const joins=CATALOG_INDEX_JOINS+')
+  expect(countQuery.slice(0, 200)).toContain('${joins}')
 })
 
 test('the union fallback applies the gate as well', () => {

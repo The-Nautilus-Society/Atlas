@@ -6,6 +6,7 @@ const { formatCatalogRef, parseCatalogRef } = require('../library/catalogRef')
 const { readBrowseBlacklist } = require('../config/browseBlacklistRules')
 const { normalizeTagText } = require('./tagTokens')
 const {readCanonicalTagSnapshot}=require('./canonicalTags')
+const {catalogCreatorProjection}=require('./creatorProjection')
 
 const all = (db, sql, params = []) => new Promise((resolve, reject) =>
   db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || [])))
@@ -70,6 +71,16 @@ async function readWishlistQueue(db,{entries,blacklist,downloads,config,canUseLc
   const {installedVersionsByRecord}=await readLocalVersionScope(db,allRecords)
   const blockedKeys=new Set(blacklist.flatMap(row=>[...expand(keysFor(row))]))
   const blockedIdentities=new Set(blacklist.map(row=>row.identity_key))
+  // Keep the exact stable creator hide meaningful in Wishlist review too.
+  // Canonical Atlas credit wins over store aliases, just like Browse; no
+  // string similarity or blanket hide across unrelated provider identities.
+  const stableCreatorHides=new Set([...blockedIdentities].filter(value=>typeof value==='string'&&/^creator-id:[1-9]\d*$/.test(value)))
+  const creatorsByKey=new Map()
+  if(stableCreatorHides.size){
+    const creatorKeys=[...new Set([...expanded.flatMap(entry=>[...entry.keys].filter(k=>/^(atlas|steam|gog):/.test(k))),...allRecords.map(id=>'local:'+id)])]
+    const projection=catalogCreatorProjection('k.value','NULL')
+    for(const row of await all(db,`SELECT k.value AS key,${projection.identity} AS identity FROM json_each(?) k ${projection.joins}`,[JSON.stringify(creatorKeys)]))creatorsByKey.set(row.key,row.identity)
+  }
   const queuedKeys=new Set(active.flatMap(row=>[...expand(keysFor(row))]))
   const queuedRecords=new Set(active.map(row=>id(row.recordId)).filter(Boolean))
   const {enabled,rules}=readBrowseBlacklist(config)
@@ -94,6 +105,10 @@ async function readWishlistQueue(db,{entries,blacklist,downloads,config,canUseLc
     const records=recordsFor(keys)
     if(id(row.localRecordId))records.add(id(row.localRecordId))
     if([...records].some(record=>installedVersionsByRecord.has(record)||queuedRecords.has(record)||derivedRecords.has(record)))continue
+    if(stableCreatorHides.size){
+      const canonical=['atlas','steam','gog'].map(source=>[...keys].find(value=>value.startsWith(source+':'))).find(Boolean)
+      if(canonical?stableCreatorHides.has(creatorsByKey.get(canonical)):[...records].some(record=>stableCreatorHides.has(creatorsByKey.get('local:'+record))))continue
+    }
     if(enabled&&rules.some(rule=>rule.kind==='tag'
       ? String(row.tags||'').split(',').some(tag=>normalizeTagText(tag).trim()===rule.value||resolver?.queryKeys(rule.value).includes(resolver.resolve(row.source,tag)))
       : lower(row[rule.kind])===rule.value))continue

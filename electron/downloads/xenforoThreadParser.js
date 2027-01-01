@@ -1,5 +1,7 @@
 "use strict";
 
+const {creatorProfileLink}=require("./creatorProfileLinks");
+
 // ── XenForo thread download parser (client port) ─────────────────────────────
 //
 // Port of the download-link half of the scraper's detail agents
@@ -787,6 +789,35 @@ function firstPostBody(source, cfg) {
   return source.slice(bodyStart, findDivEnd(source, bodyStart));
 }
 
+// Creator evidence must come from an explicitly labeled developer region,
+// never a post's general links, downloads, replies, quotes or hidden copies.
+// Stop at the first rich/hidden block rather than guessing its contents.
+function creatorLinkCandidates(body, source, cfg) {
+  const found=new Map();
+  const add=fragment=>{
+    if(/<blockquote|bbCodeBlock|spoiler|js-noSelectToQuote|u-hidden|display\s*:\s*none/i.test(fragment))return;
+    for(const node of walkElements(fragment)){
+      if(node.tag!=="a"||node.hidden)continue;
+      const link=creatorProfileLink(node.attrs.href);
+      if(link)found.set(link.url,link);
+      if(found.size>=20)break;
+    }
+  };
+  const prefix=body.split(/<blockquote|bbCodeBlock|spoiler|js-noSelectToQuote|u-hidden|display\s*:\s*none/i,1)[0];
+  for(const node of walkElements(prefix)){
+    if(node.tag!=="b"||node.hidden)continue;
+    const label=stripTags(node.html).trim();
+    if(!/^(?:developer(?: links?| socials?)?|creator(?: links?| socials?)?)\s*:?$/i.test(label))continue;
+    const line=prefix.slice(node.end,node.end+1500).split(/<br\b|<\/?div\b|<b\b|<\/p\b/i,1)[0];
+    add(line);
+  }
+  // LC renders an explicit Developer Links custom field above the first post.
+  if(cfg.self==="lewdcorner.com"){
+    const before=source.slice(0,source.match(cfg.bodyPattern)?.index||0);
+    for(const match of before.matchAll(/<dt\b[^>]*>\s*Developer Links\s*<\/dt>\s*<dd\b[^>]*>([\s\S]*?)<\/dd>/gi))add(match[1]);
+  }
+  return [...found.values()].slice(0,20);
+}
 function parseThreadDownloads(html, site = "f95") {
   const cfg = SITES[site] || SITES.f95;
   const out = {
@@ -801,6 +832,7 @@ function parseThreadDownloads(html, site = "f95") {
     version: "",
     changelog: "",
     mods: [],
+    creatorLinks: [],
   };
 
   const source = String(html || "");
@@ -828,6 +860,7 @@ function parseThreadDownloads(html, site = "f95") {
   const body = firstPostBody(source, cfg);
   if (body === null) return out;
   out.found = true;
+  if(out.loggedIn===true&&out.threadId)out.creatorLinks=creatorLinkCandidates(body,source,cfg);
   if (site === "f95") {
     out.changelog = extractPostSections(body);
     if (out.loggedIn === true && out.threadId) out.mods = extractModListings(body,out.threadId);

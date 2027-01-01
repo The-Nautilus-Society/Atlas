@@ -193,12 +193,12 @@ export function buildGameContextMenu({ game, collections = [], collectionIdsByRe
     })
   }
 
-  const creator = typeof game.creator === 'string' ? game.creator.trim() : ''
+  const creator = game.creatorDisplay || (typeof game.creator === 'string' ? game.creator.trim() : '')
   if (game.isCatalogEntry === true && !isLocal && creator && creator.toLowerCase() !== 'unknown') {
     items.push({
       label: 'Hide creator from Browse',
       icon: 'fa-ban',
-      data: { action: 'blacklistGame', kind: 'creator', creator },
+      data: { action: 'blacklistGame', kind: 'creator', creator, creatorId:game.creatorId || undefined },
     })
   }
 

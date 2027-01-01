@@ -2,7 +2,7 @@ import useImageFallback from '../../../hooks/useImageFallback.js'
 import SafeImage from '../../ui/SafeImage.jsx'
 import GalleryPosition from './GalleryPosition.jsx'
 
-export default function HeroBanner({ game, heroOverride = null, logoOverride = null, bannerRef, bannerDimsRef, bannerMask, onLoad, onBack, showBack = true, navigation = null, externalLinks = null }) {
+export default function HeroBanner({ game, heroOverride = null, logoOverride = null, bannerRef, bannerDimsRef, bannerMask, onLoad, onBack, onOpenCreator, showBack = true, navigation = null, externalLinks = null }) {
   // When the hero is Steam key-art, zoom it slightly so it fills the frame the
   // way Steam presents library_hero (which has built-in padding).
   const isSteamHero = !!(game.steam_appid || game.steam_id || heroOverride)
@@ -124,7 +124,7 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
       ) : (
         <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, padding: '0 24px 70px' }}>
           <div className="text-sm text-highlight" style={{ marginBottom: 2, opacity: 0.9 }}>
-            {game.creator || 'Unknown creator'}
+            {onOpenCreator?<button type="button" className="hover:underline focus-visible:underline" onClick={onOpenCreator} title="Open creator page">{game.creatorDisplay || game.creator || 'Unknown creator'}</button>:game.creatorDisplay || game.creator || 'Unknown creator'}
           </div>
           <h1 style={{ fontSize: 32, fontWeight: 700, lineHeight: 1.2, textShadow: '0 2px 8px rgba(0,0,0,0.8)' }}>
             {game.title || 'Untitled Game'}

@@ -82,3 +82,23 @@ test('enabled derived tag exclusions apply to Wishlist without persisting tags',
   await saveMetadataTagRules(dbIndex.db,saved.revision,[])
   expect((await readWishlistQueue(dbIndex.db,opts)).map(game=>game.atlas_id)).toContain(6)
 })
+
+test('stable hidden creator identities exclude only confirmed wishlist credits, without clearing flags or guessing homonyms',async()=>{
+  const {applyCreatorChange}=require_('../electron/db/creatorIdentity')
+  const {addBlacklistEntry,getBlacklistEntries,removeBlacklistEntry}=require_('../electron/db/blacklist')
+  const state=await applyCreatorChange(dbIndex.db,0,{action:'create',displayName:'Confirmed QA',observations:[
+    {source:'atlas',role:'developer',subjectKey:'atlas:5',rawName:'QA',scope:'title'},
+    {source:'atlas',role:'developer',subjectKey:'atlas:6',rawName:'QA',scope:'title'}
+  ]})
+  const hidden=await addBlacklistEntry({kind:'creator',creator:'Confirmed QA',creatorId:state.identities[0].id})
+  const entries=await getWishlistEntries()
+  const opts={entries,blacklist:await getBlacklistEntries(),downloads:[],config:{BrowseBlacklist:{rules:'[]'}},canUseLc:async()=>false}
+  const ids=(await readWishlistQueue(dbIndex.db,opts)).map(row=>row.atlas_id)
+  expect(ids).toContain(3)
+  expect(ids).toContain(4)
+  expect(ids).not.toContain(5)
+  expect(ids).not.toContain(6)
+  expect(await getWishlistEntries()).toEqual(entries)
+  await removeBlacklistEntry(hidden.identityKey)
+  expect((await readWishlistQueue(dbIndex.db,{...opts,blacklist:[]})).map(row=>row.atlas_id)).toContain(6)
+})

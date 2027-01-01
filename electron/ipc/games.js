@@ -25,6 +25,10 @@ const { recordGameLaunchStarted, recordGamePlaytime, getLibraryStats } = require
 // undefined and set-tag-override failed with "getTagState is not a function"
 // AFTER already writing the override.
 const { getCanonicalTagEditorState, canonicalEditorInput, clearTagOverride, getKnownTags, getKnownTagEntries, bulkEditTags } = require('../db/tagOverrides')
+const {readCreatorSnapshot,hydrateCreator,readCreatorState,applyCreatorChange}=require('../db/creatorIdentity')
+const {searchCreatorCredits,authorizeCreatorCredit}=require('../db/creatorManager')
+const {localCreatorRecords,creatorLibraryScope}=require('../db/creatorPage')
+const {readCreatorLinks,changeCreatorLink}=require('../db/creatorLinks')
 const {readCanonicalTagSnapshot,canonicalGameTags,readTagManager,previewCanonicalTagState,saveCanonicalTagState}=require('../db/canonicalTags')
 const {getMetadataTagRules,previewMetadataTagRules,saveMetadataTagRules}=require('../db/metadataTagRulePreview')
 const {readTagPreferenceSnapshot,saveTagPreference} = require('../db/tagPreferences')
@@ -406,6 +410,7 @@ function registerGamesHandlers(ctx) {
   const withMedia = async (data) => {
     const sourceOrder = getMetadataSourceOrder()
     const {resolver}=await readCanonicalTagSnapshot(dbModule.db)
+    const creators=await readCreatorSnapshot(dbModule.db)
     const list = Array.isArray(data) ? data : [data]
     const exists = await Promise.all(list.map(bannerFileExists))
     // Then drop games+ LewdCorner art, thread link and details for users
@@ -414,7 +419,7 @@ function registerGamesHandlers(ctx) {
       const row=withholdLcDetails(withholdLcMediaCandidates(applyMediaSources(g, { sourceOrder, bannerFileExists: exists[i] })))
       if(!row)return row
       const canonicalTags=canonicalGameTags(resolver,row)
-      return {...row,canonicalTags}
+      return {...(creators.active?hydrateCreator(creators.resolver,row):row),canonicalTags}
     }
     if (Array.isArray(data)) return data.map(resolve)
     return resolve(data, 0)
@@ -989,6 +994,60 @@ function registerGamesHandlers(ctx) {
 
   // Canonical mapping edits are previewed, then committed as a single local
   // revision. Rebuild the derived index in the background, with live fallback.
+  const creatorAccess=()=>({browse:BROWSE_MODE_ENABLED&&ctx.appConfig?.NSFW?.enabled===true,plus:require('../accounts/accountStore').hasGamesPlusAccess()})
+  // Resolve the origin against trusted DB rows; preserve acquisition and source access when listing its creator.
+  ipcMain.handle('get-creator-page',async(_,payload={})=>{
+    const db=dbModule.db,access=creatorAccess(),id=Number(payload.recordId)
+    const offset=Math.max(0,Math.min(1000000,Math.floor(Number(payload.offset)||0))),limit=100
+    const {resolver,revision}=await readCreatorSnapshot(db)
+    let target
+    if(Number.isSafeInteger(id)&&id>0){
+      target=hydrateCreator(resolver,await getGame(id,getAssetBasePath(),process.defaultApp,getMediaStorageMode()))
+    }else if(access.browse&&typeof payload.catalogKey==='string'&&/^(atlas|steam|gog):[1-9]\d*$/.test(payload.catalogKey)){
+      const result=await getCatalogGames(getAssetBasePath(),process.defaultApp,{hydrateKeys:[payload.catalogKey],creatorProjection:true,mediaStorageMode:getMediaStorageMode()})
+      target=result.games?.find(row=>row.catalogKey===payload.catalogKey)
+    }
+    if(!target?.creatorIdentity)throw Error('No verified developer credit is available for this title.')
+    const scope=await creatorLibraryScope(db,(await getCatalogIndexStatus()).ready)
+    const local=await localCreatorRecords(db,target.creatorIdentity,scope)
+    const ids=[...local.installed.slice(offset,offset+limit),...local.owned.slice(offset,offset+limit)]
+    const rows=ids.length?await withMedia(await getGames(getAssetBasePath(),process.defaultApp,0,null,{includeUninstalled:true,skipPathValidation:true,mediaStorageMode:getMediaStorageMode()},ids)):[]
+    const byId=new Map(rows.map(row=>[Number(row.record_id),row]))
+    const hydrate=(ids,installed)=>ids.slice(offset,offset+limit).map(id=>byId.get(id)).filter(Boolean).map(row=>({...row,isInstalled:installed,hasInstalledVersion:installed}))
+    const remote=access.browse&&!target.creatorIdentity.startsWith('creator-source:["local"')?await getCatalogGames(getAssetBasePath(),process.defaultApp,{offset,limit,includeTotal:true,filters:{creatorIdentityKey:target.creatorIdentity,creatorRemoteOnly:true,browseSort:'titleAsc'},mediaStorageMode:getMediaStorageMode()}):{games:[],total:0}
+    const links=await readCreatorLinks(db,target.creatorIdentity,target.creatorId,access)
+    const now=creatorAccess()
+    if(now.browse!==access.browse||now.plus!==access.plus||(await readCreatorSnapshot(db)).revision!==revision)throw Error('Creator or source access changed. Refresh the page.')
+    return {identity:target.creatorIdentity,name:target.creatorDisplay||target.creator,creatorId:target.creatorId||null,revision,links,
+      installed:hydrate(local.installed,true),owned:hydrate(local.owned,false),catalog:await withBrowsePresentation(remote.games||[]),
+      totals:{installed:local.installed.length,owned:local.owned.length,catalog:remote.total||0},offset,limit,browseAvailable:access.browse}
+  })
+  // Approve only an observed, currently accessible profile URL; renderer cannot supply or guess the destination.
+  ipcMain.handle('change-creator-link',async(_,payload)=>{
+    try{
+      const result=await changeCreatorLink(dbModule.db,payload,creatorAccess())
+      BrowserWindow.getAllWindows().forEach(win=>{if(!win.isDestroyed())win.webContents.send('creator-identities-changed')})
+      return result
+    }catch(error){return {success:false,error:error.message}}
+  })
+  // Return only personal, confirmed identity mappings; provider discovery is a separate gated query.
+  ipcMain.handle('get-creator-manager',async()=>readCreatorState(dbModule.db))
+  // Bounded local source selection; never fetch provider pages or expose gated catalog records.
+  ipcMain.handle('search-creator-credits',async(_,payload)=>{
+    const access=creatorAccess(),rows=await searchCreatorCredits(dbModule.db,payload,access),now=creatorAccess()
+    return access.browse===now.browse&&access.plus===now.plus?rows:[]
+  })
+  // Recheck revision and source access at commit, then invalidate ranking and refresh other windows.
+  ipcMain.handle('save-creator-change',async(_,payload)=>{
+    try{
+      const state=await applyCreatorChange(dbModule.db,payload?.revision,payload?.change,entry=>authorizeCreatorCredit(dbModule.db,entry,creatorAccess()))
+      require('../db/catalogRecommendations').invalidateAffinityProfile(dbModule.db)
+      BrowserWindow.getAllWindows().forEach(win=>{if(!win.isDestroyed())win.webContents.send('creator-identities-changed')})
+      return {success:true,state}
+    }catch(error){return {success:false,error:error.message}}
+  })
+
+  // Canonical mapping edits are previewed, then committed as a single local revision.
   ipcMain.handle('get-tag-manager',async()=>readTagManager(dbModule.db))
   // One sparse label lookup per window, not repeated alias arrays in every game.
   ipcMain.handle('get-tag-query-labels',async()=>(await readCanonicalTagSnapshot(dbModule.db)).resolver.queryMap())

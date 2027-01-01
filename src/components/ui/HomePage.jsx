@@ -46,7 +46,7 @@ function IncomingCard({game,arrived,onOpen}) {
     <SafeImage src={src} alt="" className="w-full aspect-video object-cover" fallbackLabel="No artwork" />
     <span className="absolute bottom-0 inset-x-0 p-2 min-w-0 bg-black/80 text-white">
       <span className="block font-medium text-sm truncate" title={game.title}>{game.title}</span>
-      <span className="block truncate text-xs text-white/80">{game.creator}</span>
+      <span className="block truncate text-xs text-white/80">{game.creatorDisplay || game.creator}</span>
       {arrived&&<span className="block text-xs text-white/80">Arrived {new Date(arrived*1000).toLocaleDateString()}</span>}
     </span>
   </button>

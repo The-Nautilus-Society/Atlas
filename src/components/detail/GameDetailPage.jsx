@@ -158,7 +158,7 @@ const isTextInputTarget = (target) => {
 }
 
 const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRatingFor = null,
-  onRatingOpened, onOpenRelated = null,
+  onRatingOpened, onOpenRelated = null,onOpenCreator=null,
   // Called after a successful blacklist so App can close this page; the title
   // it shows is about to disappear from Browse.
   onBlacklisted = null,
@@ -1456,6 +1456,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         bannerMask={bannerMask}
         onLoad={recomputeFeather}
         onBack={onBack}
+        onOpenCreator={developer?onOpenCreator:null}
         showBack={!barStuck}
         navigation={navigation}
         externalLinks={<ExternalLinksBar key={game.record_id ?? game.catalogKey} groups={bannerLinks} onOpenChange={setAdvancedOpen} onEditLinks={canManageLocalTitle ? ()=>setExternalLinksModalOpen(true) : undefined}/>}
@@ -1866,7 +1867,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                 )}
               </section>
             ),
-            details: <DetailMetadataPanel metadataRows={metadataRows} steam={steam} categories={categories} defaultSearchMode={defaultSearchMode} onSearchDetail={onSearchDetail} fields={detailFields} hideHeading={hideHeading('details')}/>,
+            details: <DetailMetadataPanel metadataRows={metadataRows} steam={steam} categories={categories} defaultSearchMode={defaultSearchMode} onSearchDetail={onSearchDetail} onOpenCreator={developer?onOpenCreator:null} fields={detailFields} hideHeading={hideHeading('details')}/>,
             // Editable here as well as in the properties window. When an
             // override exists the editor is the source of truth; otherwise it
             // seeds from the catalog list, which is also what detailTags shows

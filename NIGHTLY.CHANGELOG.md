@@ -13,6 +13,12 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 - Add a Wishlist Download Queue under Queues to review uninstalled wishlisted titles with the existing floating mirror chooser, skipping installed, already queued or inaccessible titles. Wishlist flags remain until successful installation, including matched provider aliases.
 - Place recommendation weight controls first (left on wide windows, above on narrow windows) and the live preview second (#632).
 
+- Collect recognized creator-account links from explicitly labeled developer fields during existing authenticated F95/LC thread refreshes. Review source/thread provenance and confirm links before displaying them as creator links; title/product/download/forum links are excluded. No additional provider requests.
+
+- Add a dedicated creator page from the title developer name, separating physically installed games from owned-but-uninstalled and other accessible catalog titles. Use exact source credits or confirmed identities rather than name guesses.
+
+- Add a Creators settings page for explicit same-source or cross-provider aliases, stable identity leaders, title-specific homonym exceptions, manual merge and undo. Creator display, search, Same Creator and recommendations use confirmed identities while raw provider and local credits stay unchanged. Publisher credits stay separate.
+
 - Add a dedicated Tags settings page with searchable canonical tag identities, source-scoped aliases, crown-selected personal leader spelling, reusable tag descriptions and ratings/favorites. Reviewed exact defaults and separate size categories use a local read-only baseline; preview semantic changes, choose conflicting preferences explicitly and undo without rewriting provider tags or discarding personal notes. Catalog, library filters/search and recommendations share normalized identities; a display-only leader change does not rebuild the tag index (#636).
 
 - Add ten clarified provider tag definitions and improve nine existing factual glossary explanations without merging tag identities or changing personal descriptions (#601 follow-up).

@@ -54,6 +54,7 @@ export const normalizeGameForRenderer = (game) => {
     isInstalled: game.isInstalled === true || game.is_installed === 1 || game.is_installed === true || hasInstalledVersion,
     title,
     creator: safeText(game.creator || game.developer || 'Unknown'),
+    creatorDisplay: safeText(game.creatorDisplay || game.creator || game.developer || 'Unknown'),
     engine: game.engine == null ? null : safeText(game.engine),
     status: game.status == null ? null : safeText(game.status),
     category: game.category == null ? null : safeText(game.category),

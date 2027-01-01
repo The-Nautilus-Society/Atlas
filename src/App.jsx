@@ -2,6 +2,7 @@ import { builtInRecommendationPresets, readRecommendationPresets, availableRecom
 import { Component, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import ContextMenu from './components/ui/ContextMenu.jsx'
 import HomePage from './components/ui/HomePage.jsx'
+import CreatorPage from './components/detail/CreatorPage.jsx'
 import { buildGameContextMenu } from './components/library/gameContextMenu.js'
 import { AutoSizer, Grid } from 'react-virtualized'
 import Sidebar from './components/ui/Sidebar.jsx'
@@ -151,6 +152,9 @@ export class AppErrorBoundary extends Component {
 
 const App = () => {
   const [selectedGame, setSelectedGame] = useState(null)
+  const [creatorPageFor,setCreatorPageFor]=useState(null)
+  const creatorPageOpen=creatorPageFor!=null&&creatorPageFor===detailGalleryKey(selectedGame)
+  useEffect(()=>{if(!creatorPageOpen&&creatorPageFor!=null)setCreatorPageFor(null)},[creatorPageOpen,creatorPageFor])
   const [detailGallery, setDetailGalleryState] = useState(null)
   const detailGalleryRef = useRef(null)
   const cleanupDeleteRef = useRef(null)
@@ -924,11 +928,12 @@ const App = () => {
   // first. Closing without a history entry would leave Forward with nothing
   // to return to.
   const handleDetailBack = useCallback(() => {
+    if(creatorPageOpen){setCreatorPageFor(null);if(detailScrollRef.current)detailScrollRef.current.scrollTop=0;return}
     if(updateQueueOriginRef.current){closeUpdateQueue();return}
     setDetailGallery(null)
     if (stepBackTo(backFromDetail(viewHistory))) return
     goBackToLibrary()
-  }, [stepBackTo, viewHistory, goBackToLibrary, setDetailGallery,closeUpdateQueue])
+  }, [stepBackTo, viewHistory, goBackToLibrary, setDetailGallery,closeUpdateQueue,creatorPageOpen])
 
   const goHome = useCallback(() => {
     recordNavigation('library', null, { savedFilterId: '', collectionId: null })
@@ -2519,6 +2524,7 @@ const App = () => {
     })
     const removeMetadataListener = window.electronAPI.onMetadataChanged?.(handleMetadataChanged)
     const removeCanonicalTagsListener=window.electronAPI.onCanonicalTagsChanged?.(handleMetadataChanged)
+    const removeCreatorsListener=window.electronAPI.onCreatorIdentitiesChanged?.(handleMetadataChanged)
     const removeClickModeListener = window.electronAPI.onDetailClickSearchModeChanged?.((data) => {
       setDetailClickSearchMode(data?.mode === 'library' ? 'library' : 'browse')
     })
@@ -2573,6 +2579,7 @@ const App = () => {
       window.electronAPI.removeUpdateStatusListener?.()
       if (typeof removeMetadataListener === 'function') removeMetadataListener()
       removeCanonicalTagsListener?.()
+      removeCreatorsListener?.()
       if (typeof removeClickModeListener === 'function') removeClickModeListener()
       if (typeof removeNsfwListener === 'function') removeNsfwListener()
       if (typeof removeImportFailedListener === 'function') removeImportFailedListener()
@@ -3204,7 +3211,9 @@ const App = () => {
             className={`flex-1 min-h-0 ${selectedGame ? 'overflow-y-auto library-scroll-pane' : 'overflow-hidden'}`}
             style={selectedGame&&updateAllOpen?{paddingBottom:'var(--update-queue-space, 0px)'}:undefined}
           >
-          {selectedGame ? (
+          {selectedGame && creatorPageOpen ? (
+            <CreatorPage game={selectedGame} browseAvailable={browseAvailable} onBack={handleDetailBack} onOpenGame={game=>{setCreatorPageFor(null);selectGame(game,false,false,true)}}/>
+          ) : selectedGame ? (
             <GameDetailPage
               key={selectedGame.record_id}
               game={selectedGame}
@@ -3237,6 +3246,7 @@ const App = () => {
               } : detailGallery && detailGallery.kind !== 'discovery' ? { index: detailGallery.index, total: detailGallery.total, busy: detailGallery.busy, onMove: moveDetail } : null}
               navigationBlocked={Boolean(updateModalGame) || updateAllOpen || refreshLibraryModalOpen || libraryUpdateModalOpen || Boolean(changelogView) || releaseNotesOpen}
               onOpenUpdate={openUpdateModal}
+              onOpenCreator={!updateAllOpen&&detailGallery?.kind!=='discovery'?()=>{setCreatorPageFor(detailGalleryKey(selectedGame));if(detailScrollRef.current)detailScrollRef.current.scrollTop=0}:null}
               onOpenRelated={browseAvailable && !updateAllOpen && detailGallery?.kind !== 'discovery' ? game => selectGame(game, false, false, true) : null}
               onBack={handleDetailBack}
               onRefresh={refreshDetailGame}
