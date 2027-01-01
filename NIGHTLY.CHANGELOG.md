@@ -9,6 +9,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 ## Unreleased
 
 - Add opt-in metadata tag rules in Tags settings: combine exact metadata conditions with AND/OR, review affected unique Library and Browse titles before saving, and display generated tags separately from manual/source tags. Rules are reversible and inferred storefront content ratings do not count as verified censorship (#637).
+- Keep the metadata rule save confirmation visible when the same revision completes its index refresh.
 
 - Add a Wishlist Download Queue under Queues to review uninstalled wishlisted titles with the existing floating mirror chooser, skipping installed, already queued or inaccessible titles. Wishlist flags remain until successful installation, including matched provider aliases.
 - Place recommendation weight controls first (left on wide windows, above on narrow windows) and the live preview second (#632).

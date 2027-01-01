@@ -23,7 +23,7 @@ const setup=()=>{
     previewMetadataTagRules:preview,saveMetadataTagRules:save,
     onCanonicalTagsChanged:cb=>{onChanged.push(cb);return()=>{onChanged=onChanged.filter(value=>value!==cb)}},
   }
-  return {preview,save,externalChange:()=>{saved={...saved,revision:saved.revision+1};for(const cb of onChanged)cb()}}
+  return {preview,save,refresh:()=>{for(const cb of onChanged)cb()},externalChange:()=>{saved={...saved,revision:saved.revision+1};for(const cb of onChanged)cb()}}
 }
 
 const openRules=async()=>{
@@ -68,6 +68,20 @@ test('Rules tab creates a disabled draft, previews exact AND/OR conditions, and 
   await screen.findByText('Library: 2 matching · 1 additions · 0 removals')
   fireEvent.click(screen.getByRole('button',{name:'Save reviewed rules'}))
   await waitFor(()=>expect(save).toHaveBeenCalledWith({revision:2,rules:[]}))
+})
+
+test('same-revision index rebuild completion preserves the visible save confirmation',async()=>{
+  const {refresh,externalChange}=setup()
+  await openRules()
+  makeRule()
+  await screen.findByText('Library: 2 matching · 1 additions · 0 removals')
+  fireEvent.click(screen.getByRole('button',{name:'Save reviewed rules'}))
+  await screen.findByText('Metadata tag rules saved.')
+  await act(async()=>refresh())
+  expect(screen.getByText('Metadata tag rules saved.')).toBeTruthy()
+  expect(screen.getByRole('button',{name:'Save reviewed rules'}).disabled).toBe(true)
+  await act(async()=>externalChange())
+  await waitFor(()=>expect(screen.queryByText('Metadata tag rules saved.')).toBeNull())
 })
 
 test('superseded IPC previews cannot enable save and a changed revision preserves unsaved draft',async()=>{
