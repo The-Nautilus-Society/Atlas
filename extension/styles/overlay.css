@@ -80,5 +80,13 @@
   background: #dc2626;
 }
 /* Separate from the site's own library action; hiding it is reversible. */
-.atlas-open-thread { margin-left: 6px !important; white-space: nowrap; }
+#atlas-open-thread {
+  margin-left: 6px !important;
+  white-space: nowrap;
+  background: #0e7490 !important;
+  border-color: #155e75 !important;
+  color: #fff !important;
+}
+#atlas-open-thread:hover { background: #155e75 !important; }
+#atlas-open-thread:focus-visible { outline: 2px solid #0e7490; outline-offset: 2px; }
 .atlas-hidden-official-library { display: none !important; }
