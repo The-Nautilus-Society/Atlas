@@ -251,3 +251,32 @@ test('global Settings catalog create/edit reuses ID and never changes title link
   await expect(saveCatalogMod(dbIndex.db,{operation:'edit',modId,name:'Bad',url:'javascript:alert(1)'})).rejects.toThrow(/HTTP/)
   await expect(saveCatalogMod(dbIndex.db,{operation:'delete',modId})).rejects.toThrow(/Unsupported/)
 })
+
+test('blank title URL on a discovered-only global edit does not silently attach a manual mod',async()=>{
+  const listing={name:'Blank-link discovered guide',type:'Walkthrough',url:'https://f95zone.to/posts/9460/',version:'1.0'}
+  await saveDiscoveredMods(dbIndex.db,'1001',[listing],2000)
+  await saveDiscoveredMods(dbIndex.db,'1002',[listing],2000)
+  const modId=(await readTitleMods(dbIndex.db,1)).mods.find(mod=>mod.name===listing.name).id
+  const find=async id=>(await readTitleMods(dbIndex.db,id)).mods.find(mod=>mod.id===modId)
+  const fields={modId,name:'Renamed discovered guide',type:'Accessibility',url:'https://example.test/global'}
+  expect(await find(1)).toMatchObject({manual:0,titleUrl:null})
+  expect(await find(2)).toMatchObject({manual:0,titleUrl:null})
+  // The detail form sends an empty string even when only global fields change.
+  await saveTitleMod(dbIndex.db,{recordId:1,operation:'edit',...fields,titleUrl:''})
+  expect(await find(1)).toMatchObject({manual:0,titleUrl:null,name:fields.name,url:fields.url})
+  expect(await find(2)).toMatchObject({manual:0,titleUrl:null,name:fields.name,url:fields.url})
+  expect(await run('SELECT * FROM title_mods WHERE mod_id=?',[modId])).toEqual([])
+  // Explicit nonblank per-title instructions intentionally create the link.
+  await saveTitleMod(dbIndex.db,{recordId:1,operation:'edit',...fields,titleUrl:'https://example.test/title'})
+  expect(await find(1)).toMatchObject({manual:1,titleUrl:'https://example.test/title'})
+  await saveTitleMod(dbIndex.db,{recordId:1,operation:'edit',...fields,titleUrl:''})
+  expect(await find(1)).toMatchObject({manual:1,titleUrl:null})
+  expect(await find(2)).toMatchObject({manual:0,titleUrl:null})
+  await saveTitleMod(dbIndex.db,{recordId:2,operation:'attach',modId,titleUrl:''})
+  expect(await find(2)).toMatchObject({manual:1,titleUrl:null})
+  await saveTitleMod(dbIndex.db,{recordId:2,operation:'detach',modId})
+  expect(await find(2)).toMatchObject({manual:0,titleUrl:null})
+  const version=await versionId(2,'1.0'),{installation}=await readTitleMods(dbIndex.db,2,version)
+  await setVersionMod(dbIndex.db,{recordId:2,versionId:version,installationKey:installation.key,modId,installed:true})
+  expect(await find(2)).toMatchObject({manual:1,titleUrl:null})
+})

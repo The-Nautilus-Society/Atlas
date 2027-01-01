@@ -163,6 +163,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   cancelLibraryRestoreRequest: () => ipcRenderer.invoke("library-restore-cancel-request"),
   processF95Artwork: (repair) => ipcRenderer.invoke("process-f95-artwork", { repair: repair === true }),
   getF95ArtworkState: () => ipcRenderer.invoke("get-f95-artwork-state"),
+  cancelF95Artwork: () => ipcRenderer.invoke("cancel-f95-artwork"),
   onF95ArtworkProgress: (callback) => {
     const handler = (event, data) => callback(data);
     ipcRenderer.on("f95-artwork-progress", handler);

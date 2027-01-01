@@ -123,6 +123,7 @@ function hasMultiplePages(metadata) {
 // these AND already within our target width, we copy the bytes straight to disk
 // instead of decoding + re-encoding through sharp (which wastes CPU and, for
 // webp->webp, drops a second generation of lossy quality).
+const { gifToSmallerWebp } = require('./utils/animatedArtwork');
 const ALREADY_COMPRESSED_FORMATS = new Set(["webp", "avif"]);
 const ORIGINAL_STILL_EXTENSIONS = new Map([
   ["avif", "avif"], ["webp", "webp"], ["jpeg", "jpg"], ["png", "png"], ["gif", "gif"],
@@ -236,6 +237,10 @@ async function writeStillImages(imageBytes, targets, preserveSource = false) {
     const meta = await getImageMetadata(imageBytes);
     format = compressedFormatOf(meta);
     width = Number(meta?.width) || null;
+    if(preserveSource && format === "gif" && hasMultiplePages(meta) && targets.some(target=>!target.existingPath)) {
+      const converted = await gifToSmallerWebp(imageBytes);
+      if(converted){ imageBytes=converted.bytes; format="webp"; }
+    }
   } catch {
     /* fall through to a normal encode if metadata can't be read */
   }
@@ -264,23 +269,32 @@ async function writeStillImages(imageBytes, targets, preserveSource = false) {
 }
 
 
-// Reuse older WebP downloads. Chromium can play GIF frames directly, so
-// copying them avoids holding a media refresh open for a full animation encode.
+// Reuse existing downloads; preserve native animated WebP bytes. GIFs are
+// converted only when lossless animated WebP is smaller and validated.
 async function saveAnimatedImage(imagePath, loadImageBytes) {
   const base = `${imagePath}_animated`;
-  for (const ext of [".gif", ".webp"]) {
+  for (const ext of [".webp", ".gif"]) {
     if (fs.existsSync(base + ext)) return { path: base + ext, existing: true };
   }
   const bytes = await loadImageBytes();
   const metadata = await getImageMetadata(bytes, { animated: true });
   if (!hasMultiplePages(metadata)) return null;
-  if (metadata.format === "gif") {
-    await fs.promises.writeFile(base + ".gif", bytes);
-    return { path: base + ".gif", existing: false };
+  if (metadata.format === "gif" || metadata.format === "webp") {
+    const converted = metadata.format === "gif" ? await gifToSmallerWebp(bytes) : null;
+    const file = base + (converted || metadata.format === "webp" ? ".webp" : ".gif");
+    const staged = file + "." + crypto.randomUUID() + ".tmp";
+    try {
+      await fs.promises.writeFile(staged, converted?.bytes || bytes, {flag:"wx"});
+      await fs.promises.link(staged,file);
+      return { path: file, existing: false };
+    } catch(error) {
+      if(error.code==="EEXIST")return {path:file,existing:true};
+      throw error;
+    } finally { await fs.promises.unlink(staged).catch(()=>{}); }
   }
   await sharp(bytes, { animated: true })
     .resize({ width: 1260, withoutEnlargement: true })
-    .webp({ quality: 90, effort: 4, loop: 0 })
+    .webp({ quality: 90, effort: 4, loop: metadata.loop ?? 0, delay: metadata.delay })
     .toFile(base + ".webp");
   return { path: base + ".webp", existing: false };
 }
@@ -506,7 +520,7 @@ async function downloadImages(
         reportProgress();
       }
 
-      if (!preserveSource && isPotentialAnimatedImage(ext)) {
+      if (!preserveSource && (isPotentialAnimatedImage(ext) || (!bannerDerivativesPresent && ![".mp4",".webm",".m4v",".mpd"].includes(ext)))) {
         try {
           const animation = await saveAnimatedImage(imagePath, loadImageBytes);
           if (animation) {
@@ -684,7 +698,7 @@ async function downloadImages(
 
       let animatedPreviewSaved = false;
 
-      if (!preserveSource && isPotentialAnimatedImage(ext)) {
+      if (!preserveSource && (isPotentialAnimatedImage(ext) || (!existingPreview && ![".mp4",".webm",".m4v",".mpd"].includes(ext)))) {
         try {
           const animation = await saveAnimatedImage(imagePath, loadImageBytes);
           if (animation) {

@@ -20,7 +20,11 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 - Add a Creators settings page for explicit same-source or cross-provider aliases, stable identity leaders, title-specific homonym exceptions, manual merge and undo. Creator display, search, Same Creator and recommendations use confirmed identities while raw provider and local credits stay unchanged. Publisher credits stay separate.
 
+- Improve F95 artwork processing: correct legacy AVIF filename extensions using validated local bytes, preserve native animated WebP and convert animated GIFs only when smaller and verified lossless. Stop safely during scan or refresh; retain original files on interrupted or failed replacement.
+
 - Add a dedicated Tags settings page with searchable canonical tag identities, source-scoped aliases, crown-selected personal leader spelling, reusable tag descriptions and ratings/favorites. Reviewed exact defaults and separate size categories use a local read-only baseline; preview semantic changes, choose conflicting preferences explicitly and undo without rewriting provider tags or discarding personal notes. Catalog, library filters/search and recommendations share normalized identities; a display-only leader change does not rebuild the tag index (#636).
+
+- Preserve source-discovered-only mod associations when editing global metadata with an empty title-specific link; attaching, marking installed, adding a title-specific URL and clearing an existing link retain their independent behavior (#614).
 
 - Add ten clarified provider tag definitions and improve nine existing factual glossary explanations without merging tag identities or changing personal descriptions (#601 follow-up).
 

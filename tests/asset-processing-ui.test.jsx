@@ -109,3 +109,17 @@ it('reports why old artwork copies were retained', async () => {
   await act(() => ipc.finish({ ...repaired, cleanup: 3, cleanupReasons: { EPERM: 2, referenced: 1 } }))
   expect(screen.getByText(/3 old copies left on disk.*2 EPERM.*1 still referenced/)).toBeTruthy()
 })
+
+it('stops processing without losing recorded results and clearly reports cancellation',async()=>{
+  const ipc=artworkIPC()
+  window.electronAPI.cancelF95Artwork=vi.fn(async()=>{ipc.publish({stopping:true});return {success:true}})
+  render(<AssetProcessing/>)
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Refresh links and repair images'})))
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Stop asset processing'})))
+  expect(window.electronAPI.cancelF95Artwork).toHaveBeenCalledOnce()
+  expect(screen.getByText('Stopping safely…')).toBeTruthy()
+  expect(screen.getByRole('button',{name:'Stop asset processing'}).disabled).toBe(true)
+  await act(()=>ipc.finish({...repaired,cancelled:true,limited:false,convertedGif:1,bytesSaved:2688}))
+  expect(screen.getByText(/Stopped safely/)).toBeTruthy()
+  expect(screen.getByText(/1 animated GIFs converted/)).toBeTruthy()
+})

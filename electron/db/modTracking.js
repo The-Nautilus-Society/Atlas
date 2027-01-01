@@ -143,9 +143,12 @@ async function saveTitleMod(db,input={}) {
       await run(db,'DELETE FROM title_mods WHERE record_id=? AND mod_id=?',[recordId,modId])
     } else throw new Error('Unsupported mod action')
     if(operation!=='detach' && input.titleUrl!==undefined) {
-      await run(db,'INSERT OR IGNORE INTO title_mods(record_id,mod_id) VALUES(?,?)',[recordId,modId])
-      if(titleUrl)await run(db,'INSERT INTO title_mod_urls(record_id,mod_id,url) VALUES(?,?,?) ON CONFLICT(record_id,mod_id) DO UPDATE SET url=excluded.url',[recordId,modId,titleUrl])
-      else await run(db,'DELETE FROM title_mod_urls WHERE record_id=? AND mod_id=?',[recordId,modId])
+      // A nonblank title link implies a manual association. A blank edit only
+      // clears that URL; it must not attach a source-discovered-only mod.
+      if(titleUrl) {
+        await run(db,'INSERT OR IGNORE INTO title_mods(record_id,mod_id) VALUES(?,?)',[recordId,modId])
+        await run(db,'INSERT INTO title_mod_urls(record_id,mod_id,url) VALUES(?,?,?) ON CONFLICT(record_id,mod_id) DO UPDATE SET url=excluded.url',[recordId,modId,titleUrl])
+      } else await run(db,'DELETE FROM title_mod_urls WHERE record_id=? AND mod_id=?',[recordId,modId])
     }
     return {success:true,modId}
   },{immediate:true})
