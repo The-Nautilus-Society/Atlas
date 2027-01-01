@@ -32,6 +32,16 @@ afterAll(async()=>{
   if(dbIndex.db)await new Promise(resolve=>dbIndex.db.close(resolve))
   if(dir)fs.rmSync(dir,{recursive:true,force:true})
 })
+test('Wishlist add declines an already tracked title while existing stale wishlist entries remain filtered',async()=>{
+  const {addWishlistEntry}=require_('../electron/db/wishlist')
+  const entries=await getWishlistEntries()
+  const result=await addWishlistEntry({atlas_id:2,title:'Sample 2',source:'atlas'})
+  expect(result).toMatchObject({success:false,inLibrary:true,recordId:2})
+  expect(await getWishlistEntries()).toEqual(entries)
+  const queue=await readWishlistQueue(dbIndex.db,{entries,blacklist:[],downloads:[],config:{BrowseBlacklist:{rules:'[]'}},canUseLc:async()=>false})
+  expect(queue.map(row=>row.atlas_id)).not.toContain(2)
+})
+
 test('global saved order deduplicates external Steam alias, excludes physical installs, queued and blocked titles, and does not mutate wishlist',async()=>{
   const entries=await getWishlistEntries()
   const opts={entries,blacklist:[{atlas_id:4,identity_key:'atlas:4'}],downloads:[{catalogRef:'catalog:3'}],

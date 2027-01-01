@@ -224,10 +224,11 @@ test('the walkthrough preserves the backend preset order without resorting it by
   render(<UpdateAllSession open preset="update-favorites" loadQueue={loadQueue} onCurrent={onCurrent}/>)
   await screen.findByText('Update Beta')
   expect(loadQueue).toHaveBeenCalledExactlyOnceWith('update-favorites')
-  expect(onCurrent.mock.lastCall[0]).toMatchObject({record_id:2})
+  // The detail observer runs in an effect, after the visible heading renders.
+  await waitFor(()=>expect(onCurrent).toHaveBeenLastCalledWith(expect.objectContaining({record_id:2})))
   fireEvent.click(screen.getByText('Skip'))
   await screen.findByText('Update Alpha')
-  expect(onCurrent.mock.lastCall[0]).toMatchObject({record_id:1})
+  await waitFor(()=>expect(onCurrent).toHaveBeenLastCalledWith(expect.objectContaining({record_id:1})))
 })
 
 test('authoritative startup membership excludes missing records and includes overlooked older installs',async()=>{

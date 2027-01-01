@@ -1610,10 +1610,26 @@ async function recommendationPreview(){
     await check('Actual visual Update Queue',visualUpdateQueue)
     await check('Actual Wishlist Download Queue shows eligible wishlist titles without downloads',async()=>{
       const existing=await api(main,'getWishlistEntries')
+      const hidden=await api(main,'getBlacklistEntries')
       const created=[]
       const before=await api(main,'downloadsList',{})
+      // Discovery intentionally leaves exactly one wish and one hide. The
+      // existing Wishlist API refuses adding a title already in the library.
+      // Temporarily reveal the other fixture to exercise both queue directions.
+      assert.equal(hidden.length,1)
+      assert([4,6].includes(hidden[0].atlas_id))
+      assert.equal(existing.filter(g=>[4,6].includes(g.atlas_id)).length,1)
+      const refused=await api(main,'addWishlistEntry',{atlas_id:1,title:'QA Installed Update',source:'atlas'})
+      assert.equal(refused.success,false)
+      assert.equal(refused.inLibrary,true)
+      assert.equal(refused.recordId,101)
+      let revealed=false
       try{
-        for(const [id,title] of [[1,'QA Installed Update'],[4,'QA Discovery Shared'],[6,'QA Discovery Other']]){
+        const initial=await api(main,'getWishlistDownloadQueue')
+        assert.deepEqual(initial.map(row=>row.record_id),existing.filter(row=>[4,6].includes(row.atlas_id)&&row.atlas_id!==hidden[0].atlas_id).map(row=>row.record_id))
+        assert((await api(main,'removeBlacklistEntry',hidden[0].identity_key)).removed)
+        revealed=true
+        for(const [id,title] of [[4,'QA Discovery Shared'],[6,'QA Discovery Other']]){
           if(!existing.some(g=>g.atlas_id===id)){
             const added=await api(main,'addWishlistEntry',{atlas_id:id,title,source:'atlas'})
             assert(added.success)
@@ -1622,9 +1638,10 @@ async function recommendationPreview(){
         }
         const entries=await api(main,'getWishlistDownloadQueue')
         const targetIds=(await api(main,'getWishlistEntries')).filter(g=>[4,6].includes(g.atlas_id)).map(g=>g.record_id)
+        assert.equal(targetIds.length,2)
+        assert.equal(entries.length,2)
         assert(targetIds.every(id=>entries.some(g=>g.record_id===id)))
-        const installed=(await api(main,'getWishlistEntries')).find(g=>g.atlas_id===1)
-        assert(!entries.some(g=>g.record_id===installed.record_id))
+        assert(!(await api(main,'getWishlistEntries')).some(g=>g.atlas_id===1))
         await nav('Library').click()
         await nav('Queues').click()
         await main.getByRole('menuitem',{name:/Wishlist Download Queue/}).click()
@@ -1644,6 +1661,9 @@ async function recommendationPreview(){
         assert(targetIds.every(id=>stillWishlisted.some(g=>g.record_id===id)))
       }finally{
         for(const identity_key of created)await api(main,'removeWishlistEntry',{identity_key})
+        if(revealed)assert((await api(main,'addBlacklistEntry',hidden[0])).success)
+        assert.deepEqual((await api(main,'getWishlistEntries')).map(row=>row.identity_key),existing.map(row=>row.identity_key))
+        assert.deepEqual((await api(main,'getBlacklistEntries')).map(row=>row.identity_key),hidden.map(row=>row.identity_key))
       }
     })
     await check('Actual draft preview',recommendationPreview,()=>settings)
