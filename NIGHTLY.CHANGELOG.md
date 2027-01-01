@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Browser extension 1.2.6: select a supported mirror directly from a game thread using Download in Atlas, with confirmation only after the real queue row exists; compact AtlasDB refresh icon, consistent action sizing on both forums, and separate active-theme sync for the floating panel (#662).
+
 - Browser extension 1.2.5: safely reload outdated unpacked extensions after a paired Atlas version check, and style Open in Atlas and the optional maintainer Refresh as one coordinated toolbar group at the left of the thread actions on both F95Zone and LewdCorner (#660). Optional theme-colored fixed bottom-right thread actions panel. Reload 1.2.5 once to enable future automatic reloads; existing forum tabs are not force-refreshed.
 
 - Install an exact signed update from the changelog with a single explicit Install & restart click; close the changelog while the main updater shows progress, preserving validation, cold backup and restart safeguards (#630).

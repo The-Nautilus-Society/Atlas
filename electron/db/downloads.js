@@ -292,6 +292,14 @@ const listDownloads = async ({ includeFinished = true } = {}) => {
 
 const getDownload = async (id) => mapRow(await get(withArt(`WHERE downloads.id = ?`), [id]));
 
+// Lightweight identity lookup follows the same active-state predicate as
+// the atomic enqueue guard; no gallery artwork hydration for an RPC receipt.
+const findActiveDownloadByUrl = async (url) => get(
+  `SELECT id,record_id AS recordId,catalog_ref AS catalogRef,state FROM downloads
+    WHERE TRIM(url)=? AND state NOT IN (${TERMINAL_STATES.map(()=>"?").join(", ")})
+    ORDER BY id LIMIT 1`, [String(url).trim(),...TERMINAL_STATES]);
+
+
 const enqueueDownload = async ({
   recordId = null,
   title,
@@ -457,6 +465,7 @@ module.exports = {
   listDownloads,
   listAwaitingFile,
   getDownload,
+  findActiveDownloadByUrl,
   enqueueDownload,
   updateDownload,
   removeDownload,

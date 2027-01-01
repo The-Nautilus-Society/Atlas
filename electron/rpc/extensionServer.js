@@ -75,6 +75,7 @@ let activePort = 57096
 let getConfigFn = null
 let themeTemplatesDir = null
 let syncedExtensionVersion = null
+const pickedDownloadJobs = new Map()
 
 const THREAD_ID_PATTERNS = {
   f95: /(?:^|\/\/|\.)f95zone\.to\/threads\/(?:([^/?#]*)[.-])?(\d+)/i,
@@ -312,6 +313,65 @@ async function resolveThreadTarget(rawUrl, lookup = queryDbGet) {
   return { error: 'No matching title in Atlas.' }
 }
 
+// A download selection may involve a visible provider gate or folder probe.
+// The short RPC immediately returns a receipt id; polling never retries the
+// queue mutation, and only a committed queue row can produce the green check.
+async function queuePickedDownload(threadUrl,target,mirror,stillPaired,deps={}) {
+  const { directMirror }=require('../downloads/extensionPickedLink')
+  const find=deps.find||require('../db/downloads').findActiveDownloadByUrl
+  const currentTarget=deps.resolveTarget||resolveThreadTarget
+  const titleFor=deps.titleFor|| (async target=>target.recordId
+    ? queryDbGet('SELECT title,creator FROM games WHERE record_id=?',[target.recordId])
+    : require('../db/catalogEntry').getCatalogEntryByRef(target.catalogRef))
+  const enqueue=deps.enqueue|| (payload=>require('../downloads/downloadManager').enqueue(payload))
+  const resolveMask=deps.resolveMask|| ((url,title)=>require('../ipc/downloads').resolveExtensionMask(url,title))
+  const probe=deps.probe|| (url=>require('../downloads/hosts').pluginFor(url).probe(url))
+  const sameTarget=(a,b)=>a?.recordId===b?.recordId&&a?.catalogRef===b?.catalogRef
+  const duplicate=async url=>{
+    const row=await find(url)
+    if(!row)return null
+    const same=target.recordId?Number(row.recordId)===Number(target.recordId):!row.recordId&&row.catalogRef===target.catalogRef
+    if(!same)return {state:'error',message:'This link is already queued for another title.'}
+    if(row.state==='failed')return {state:'error',message:'This link is in the queue but failed. Check Downloads in Atlas.'}
+    return {state:'already_queued',id:row.id,message:'Already in Atlas queue.'}
+  }
+  let selected=mirror
+  const title=await titleFor(target)
+  if(!title?.title)return {state:'error',message:'No matching title in Atlas.'}
+  const choice=()=>({state:'needs_choice',message:'This link needs a file choice. Open the normal download chooser in Atlas.'})
+  if(!stillPaired())return {state:'error',message:'Atlas pairing changed.'}
+  if(selected.kind==='masked'){
+    const result=await resolveMask(selected.url,title.title)
+    if(!result?.ok)return {state:'needs_input',message:result?.canceled?'Mirror selection canceled.':'Mirror could not be resolved. Check authentication in Atlas.'}
+    selected=directMirror(result.url)
+    // Arbitrary redirects must never escape the supported public mirror set.
+    if(!selected)return {state:'error',message:'The resolved destination is not a supported download mirror.'}
+  }
+  if(selected.kind==='choice')return choice()
+  let existing=await duplicate(selected.url)
+  if(existing)return existing
+  if(selected.kind==='gofile'){
+    const result=await probe(selected.url)
+    if(!result?.ok)return {state:result?.kind==='auth'||result?.kind==='challenge'?'needs_input':'error',message:'Could not read the Gofile share. Check Downloads or account settings in Atlas.'}
+    if(result.choices?.length)return choice()
+    selected=directMirror(result.directUrl)
+    if(!selected||selected.kind!=='file'||!selected.host.endsWith('.gofile.io'))return {state:'error',message:'Gofile did not return a supported single-file link.'}
+    existing=await duplicate(selected.url)
+    if(existing)return existing
+  }
+  const current=await currentTarget(threadUrl)
+  if(!stillPaired()||!sameTarget(target,current))return {state:'error',message:'Atlas pairing or title mapping changed.'}
+  const result=await enqueue({
+    recordId:target.recordId??null,catalogRef:target.catalogRef??null,title:title.title,creator:title.creator||'',
+    version:'',url:selected.url,host:selected.host,source:mirror.source,onComplete:'add',
+  })
+  if(result?.success&&Number.isSafeInteger(result.item?.id)&&result.item.id>0){
+    return {state:'queued',id:result.item.id,message:'Queued in Atlas.'}
+  }
+  // The DB's atomic active-URL guard also handles a concurrent normal enqueue.
+  return await duplicate(selected.url)||{state:'error',message:'Atlas did not queue the link. Check Downloads and try again.'}
+}
+
 async function addGameUrl(rawUrl) {
   const info = extractThreadInfo(rawUrl)
   if (!info) return { success: false, reason: 'Invalid or unsupported forum thread URL' }
@@ -423,6 +483,12 @@ function handleRequest(req, res) {
   }
 
   if (req.method === 'GET') {
+    if(pathname==='/api/downloads/picked'){
+      const job=pickedDownloadJobs.get(reqUrl.searchParams.get('id'))
+      if(!job||job.tokenHash!==crypto.createHash('sha256').update(currentToken()||'').digest('hex')){sendJson(res,404,{state:'error',message:'Queue confirmation expired. Check Atlas Downloads.'});return}
+      sendJson(res,200,job.result)
+      return
+    }
     if (pathname === '/games' || pathname === '/api/games') {
       getGamesList().then((games) => sendJson(res, 200, games))
       return
@@ -437,10 +503,10 @@ function handleRequest(req, res) {
         background_add: extConfig.backgroundAdd ?? true,
         rpc_port: activePort,
       }
-      // Only the opted-in overlay gets six validated solid colors, not the
+      // Only the opted-in overlay gets five validated solid colors, not the
       // theme file, fonts, gradients, names or paths.
       if(reqUrl.searchParams.get('appearance')==='1'){
-        maintenanceTheme(config,themeTemplatesDir,['primary','secondary','border','text','accent','muted'])
+        maintenanceTheme(config,themeTemplatesDir,['primary','secondary','border','text','accent'])
           .then(theme=>sendJson(res,200,{...settings,thread_palette:theme.colors}))
           .catch(()=>sendJson(res,200,settings))
       }else sendJson(res,200,settings)
@@ -457,10 +523,40 @@ function handleRequest(req, res) {
   if (req.method === 'POST') {
     let body = ''
     req.on('data', (chunk) => {
+      // The picked-link route accepts only two short URLs.
+      if(pathname==='/api/downloads/picked'&&body.length>12288)return
       body += chunk
     })
     req.on('end', async () => {
       try {
+        if(pathname==='/api/downloads/picked'){
+          if(body.length>12288){sendJson(res,413,{state:'error',message:'Selected link is too long.'});return}
+          let payload
+          try{payload=JSON.parse(body)}catch{sendJson(res,400,{state:'error',message:'Invalid download selection.'});return}
+          if(!getDb()){sendJson(res,503,{state:'error',message:'Atlas is starting.'});return}
+          const threadUrl=payload?.thread
+          if(typeof threadUrl!=='string'){sendJson(res,400,{state:'error',message:'Invalid title thread.'});return}
+          const target=await resolveThreadTarget(threadUrl)
+          const mirror=require('../downloads/extensionPickedLink').preparePickedMirror(threadUrl,payload?.mirror)
+          if(target.error||!mirror){sendJson(res,400,{state:'error',message:target.error||'Select a supported download mirror.'});return}
+          // Permit one interactive resolution at a time. Keep a few recent
+          // result receipts for another tab's in-flight polling, not URLs.
+          for(const [id,job] of pickedDownloadJobs)if(job.result.state!=='pending'&&(Date.now()-job.created>600000||pickedDownloadJobs.size>=16))pickedDownloadJobs.delete(id)
+          if([...pickedDownloadJobs.values()].some(job=>job.result.state==='pending')){sendJson(res,409,{state:'error',message:'Another link is being resolved in Atlas.'});return}
+          const id=crypto.randomUUID(),token=currentToken()
+          const job={created:Date.now(),tokenHash:crypto.createHash('sha256').update(token).digest('hex'),result:{state:'pending',message:mirror.kind==='masked'?'Continue in the Atlas resolver window.':'Preparing mirror in Atlas.'}}
+          pickedDownloadJobs.set(id,job)
+          sendJson(res,202,{id,...job.result})
+          Promise.resolve().then(()=>{
+            if(mirror.kind==='masked')openThreadWindow?.(target)
+            return queuePickedDownload(threadUrl,target,mirror,()=>currentToken()===token)
+          }).then(result=>{
+            job.result=result
+            if(result.state==='needs_choice')try{openThreadWindow?.(target)}catch{}
+          })
+            .catch(()=>{job.result={state:'error',message:'Atlas could not queue the mirror. Check Downloads.'}})
+          return
+        }
         if (pathname === '/window/show' || pathname === '/api/window/show') {
           let target = null
           if (body) {
@@ -583,6 +679,7 @@ module.exports = {
   isExtensionServerRunning,
   extractThreadInfo,
   resolveThreadTarget,
+  queuePickedDownload,
   // Keep the main window callback across Settings-triggered RPC restarts.
   setOpenThreadWindow(callback) { openThreadWindow = callback },
   // Only the successful local copy-out may advertise a reload target.

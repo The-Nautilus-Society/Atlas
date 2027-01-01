@@ -291,6 +291,19 @@ async function recommendationPreview(){
         })
         req.once('error',reject);req.setTimeout(5000,()=>req.destroy(new Error('Extension loopback timeout')));req.end(body)
       })
+      const rpc=(route,method='GET',payload,paired=true)=>new Promise((resolve,reject)=>{
+        const body=payload===undefined?'':JSON.stringify(payload)
+        const headers={'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)}
+        if(paired)headers['X-Atlas-Token']=token
+        const req=require('node:http').request({hostname:'127.0.0.1',port,path:route,method,headers},res=>{
+          let raw='';res.on('data',chunk=>{raw+=chunk});res.on('end',()=>{try{resolve({status:res.statusCode,body:JSON.parse(raw)})}catch(err){reject(err)}})
+        })
+        req.once('error',reject);req.setTimeout(5000,()=>req.destroy(new Error('Extension loopback timeout')));req.end(body)
+      })
+      const previousAppearance=(await api(main,'getConfig')).Appearance
+      const themeFile=path.join(data,'templates','theme','QA Extension Palette.json')
+      const selectedUrl='https://pixeldrain.com/u/QAExtensionPickerFixture'
+      let pausedId
       const heading=title=>main.getByRole('heading',{name:title,exact:true})
       try{
         assert((await api(main,'saveExtensionSettings',{rpcEnabled:true,rpcPort:port,rpcToken:token})).success)
@@ -302,7 +315,39 @@ async function recommendationPreview(){
         assert.equal(await open(999999999),404)
         assert(await heading('QA Discovery Shared').isVisible(),'Unknown thread changed the detail selection')
         await shot(main,'extension-open-catalog-detail')
+        // Actual packaged resolver must read a named saved theme, not silently
+        // fall back when the library JSON is not requested.
+        fs.mkdirSync(path.dirname(themeFile),{recursive:true})
+        fs.writeFileSync(themeFile,JSON.stringify({name:'QA Extension Palette',colors:{primary:'#132414',accent:'#a6bc37',secondary:'#234522',text:'#edffee'}}))
+        await api(main,'saveSettings',{Appearance:{...previousAppearance,themeId:'qa-extension-palette',customTheme:''}})
+        const palette=await rpc('/api/settings?appearance=1')
+        assert.equal(palette.status,200)
+        assert.equal(palette.body.thread_palette.primary,'#132414')
+        assert.equal(palette.body.thread_palette.accent,'#a6bc37')
+        assert.equal(palette.body.thread_palette.secondary,'#234522')
+        // A paused, exact duplicate fixture guarantees no host traffic. The
+        // native endpoint must report its real ID, not enqueue another file.
+        const seed=spawnSync('python',['-c',`import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); cur=db.execute("INSERT INTO downloads(record_id,title,creator,version,url,host,source,state,on_complete,queue_order) VALUES(?,?,?,?,?,?,?,?,?,?)",(101,"QA Installed Update","QA Team","",sys.argv[2],"pixeldrain.com","f95","paused","add",0)); db.commit(); print(cur.lastrowid)`,path.join(data,'data.db'),selectedUrl],{encoding:'utf8'})
+        assert.equal(seed.status,0,seed.stderr);pausedId=Number(seed.stdout.trim());assert(pausedId>0)
+        const pick={thread:'https://f95zone.to/threads/900005/',mirror:selectedUrl}
+        assert.equal((await rpc('/api/downloads/picked','POST',pick,false)).status,401)
+        assert.equal((await rpc('/api/downloads/picked','POST',{...pick,mirror:'https://127.0.0.1/file'})).status,400)
+        const receipt=await rpc('/api/downloads/picked','POST',pick)
+        assert.equal(receipt.status,202)
+        const result=await eventually(async()=>{
+          const r=await rpc('/api/downloads/picked?id='+encodeURIComponent(receipt.body.id))
+          return r.body.state!=='pending'&&r.body
+        },'Selected duplicate did not resolve')
+        assert.equal(result.state,'already_queued')
+        assert.equal(result.id,pausedId)
+        const listed=await api(main,'downloadsList',{})
+        assert.equal(listed.success,true)
+        assert.equal(listed.items.filter(row=>row.url===selectedUrl).length,1)
+        console.log('PASS paired named theme palette and exact paused mirror receipt; no host requests')
       }finally{
+        if(pausedId)await api(main,'downloadsRemove',{id:pausedId,deleteFile:false})
+        await api(main,'saveSettings',{Appearance:previousAppearance})
+        fs.rmSync(themeFile,{force:true})
         await api(main,'saveExtensionSettings',{rpcEnabled:false,rpcToken:''})
         await nav('Library').click()
       }

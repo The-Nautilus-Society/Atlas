@@ -66,6 +66,26 @@ describe('download queue order', () => {
     expect((await downloadsDb.enqueueDownload(payload)).success).toBe(true)
   })
 
+  it('extension picker reports a real committed queue row and its existing duplicate without starting a host transfer',async()=>{
+    const {preparePickedMirror}=require('../electron/downloads/extensionPickedLink')
+    const {queuePickedDownload}=require('../electron/rpc/extensionServer')
+    const thread='https://f95zone.to/threads/34/',url='https://pixeldrain.com/u/FixtureQueue',target={catalogRef:'catalog:81'}
+    const deps={
+      find:downloadsDb.findActiveDownloadByUrl,enqueue:downloadsDb.enqueueDownload,
+      titleFor:async()=>({title:'QA picked archive',creator:'QA'}),
+      resolveTarget:async()=>target,
+    }
+    const first=await queuePickedDownload(thread,target,preparePickedMirror(thread,url),()=>true,deps)
+    expect(first.state).toBe('queued')
+    const row=await downloadsDb.getDownload(first.id)
+    expect(row).toMatchObject({id:first.id,catalogRef:target.catalogRef,recordId:null,title:'QA picked archive',url,state:'queued',onComplete:'add'})
+    expect(await queuePickedDownload(thread,target,preparePickedMirror(thread,url),()=>true,deps)).toMatchObject({state:'already_queued',id:first.id})
+    expect(await downloadsDb.listDownloads()).toHaveLength(1)
+    expect(await downloadsDb.findActiveDownloadByUrl(url)).toMatchObject({id:first.id,catalogRef:target.catalogRef})
+    await downloadsDb.updateDownload(first.id,{state:'canceled'})
+    expect(await downloadsDb.findActiveDownloadByUrl(url)).toBeNull()
+  })
+
   it('puts a new download ahead of the front and skips a row that cannot run', async () => {
     const a = await downloadsDb.enqueueDownload({ title: 'A', state: 'queued' })
     const b = await downloadsDb.enqueueDownload({ title: 'B', state: 'queued' })
