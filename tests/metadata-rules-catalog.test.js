@@ -129,3 +129,42 @@ test('Library row and detail hydration verify explicit override/Atlas censorship
     fs.rmSync(dir,{recursive:true,force:true})
   }
 })
+
+
+test('rule preview includes an accessible blacklisted title while ordinary Browse still excludes it',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'atlas-rules-blacklist-'))
+  dbIndex.initializeDatabase(dir)
+  try{
+    await run("INSERT INTO atlas_data(atlas_id,title,language,censored) VALUES(2,'Rule local','Japanese','Yes'),(4,'Rule hidden','Japanese','Yes'),(5,'Restricted','Japanese','Yes')")
+    await run("INSERT INTO f95_zone_data(f95_id,atlas_id) VALUES(42,2),(44,4)")
+    await run("INSERT INTO lewdcorner_data(lc_id,atlas_id,tier) VALUES(55,5,'VIP')")
+    const {addBlacklistEntry,removeBlacklistEntry,getBlacklistEntries}=require('../electron/db/blacklist')
+    const {getMetadataTagRules,previewMetadataTagRules,saveMetadataTagRules}=require('../electron/db/metadataTagRulePreview')
+    const hidden=await addBlacklistEntry({atlas_id:4,title:'Rule hidden',source:'atlas'})
+    expect((await getBlacklistEntries()).map(row=>row.atlas_id)).toEqual([4])
+    const {revision}=await getMetadataTagRules(dbIndex.db)
+    const rule={...heuristic,tag:'qa metadata rule'}
+    const browse=()=>getCatalogGames(dir,false,{filters:{tags:[rule.tag]},includeTotal:true,limit:20})
+    const keys=result=>result.games.map(row=>row.catalogKey).sort()
+    const preview=await previewMetadataTagRules(dbIndex.db,revision,[rule],{includeCatalog:true})
+    expect(preview.counts.catalog).toEqual({available:true,matched:2,added:2,removed:0})
+    expect((await browse()).total).toBe(0)
+    const saved=await saveMetadataTagRules(dbIndex.db,revision,[rule])
+    expect(keys(await browse())).toEqual(['atlas:2']) // stale-index fallback respects blacklist
+    expect((await browse()).total).toBe(1)
+    await rebuildCatalogIndex()
+    expect(keys(await browse())).toEqual(['atlas:2'])
+    expect((await browse()).total).toBe(1)
+    expect((await getBlacklistEntries()).map(row=>row.atlas_id)).toEqual([4])
+    expect((await removeBlacklistEntry(hidden.identityKey)).removed).toBe(true)
+    expect(keys(await browse())).toEqual(['atlas:2','atlas:4'])
+    expect((await browse()).total).toBe(2)
+    await addBlacklistEntry({atlas_id:4,title:'Rule hidden',source:'atlas'})
+    expect(keys(await browse())).toEqual(['atlas:2'])
+    expect((await browse()).total).toBe(1)
+    expect((await previewMetadataTagRules(dbIndex.db,saved.revision,[],{includeCatalog:true})).counts.catalog.removed).toBe(2)
+  }finally{
+    await new Promise(resolve=>dbIndex.db.close(resolve))
+    fs.rmSync(dir,{recursive:true,force:true})
+  }
+})
