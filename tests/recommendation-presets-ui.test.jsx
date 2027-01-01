@@ -41,3 +41,27 @@ test('Settings edits and saves named weight profiles; Browse can select saved pr
   fireEvent.change(dropdown,{target:{value:presets.at(-1).id}})
   expect(sort).toHaveBeenCalledWith({browseSort:'recommended',recommendationPreset:presets.at(-1).id})
 })
+
+test('draft preview debounces and rejects stale responses without saving (#632)',async()=>{
+  const pending=[]
+  const preview=vi.fn(payload=>new Promise(resolve=>pending.push({payload,resolve}))),save=vi.fn()
+  window.electronAPI={...originalApi,getConfig:async()=>({Recommendations:{presets:JSON.stringify(builtInRecommendationPresets)}}),getRecommendationPreview:preview,saveRecommendationPresets:save}
+  render(<Recommendations/>)
+  await waitFor(()=>expect(preview).toHaveBeenCalledTimes(1))
+  fireEvent.change(screen.getByRole('spinbutton',{name:'Favorites'}),{target:{value:'2'}})
+  fireEvent.change(screen.getByRole('spinbutton',{name:'Favorites'}),{target:{value:'3'}})
+  await waitFor(()=>expect(preview).toHaveBeenCalledTimes(2))
+  expect(pending[1].payload).toMatchObject({mode:'discovery',weights:{favoriteWeight:3}})
+  pending[1].resolve({games:[{record_id:2,title:'New draft',creator:'QA'}]})
+  await screen.findByText('New draft')
+  pending[0].resolve({games:[{record_id:1,title:'Old draft',creator:'QA'}]})
+  await waitFor(()=>expect(screen.queryByText('Old draft')).toBeNull())
+  expect(screen.getByText('New draft')).toBeTruthy()
+  fireEvent.change(screen.getByRole('combobox',{name:'Weight preset'}),{target:{value:'cleanup-balanced'}})
+  expect(screen.getByRole('spinbutton',{name:'On Hold releases'}).value).toBe('0.75')
+  await waitFor(()=>expect(preview).toHaveBeenCalledTimes(3))
+  expect(pending[2].payload.mode).toBe('cleanup')
+  pending[2].resolve({games:[]})
+  await screen.findByText('No eligible titles.')
+  expect(save).not.toHaveBeenCalled()
+})

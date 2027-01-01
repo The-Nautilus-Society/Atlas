@@ -102,7 +102,7 @@ async function absent(title){await eventually(async()=>!(await card(title).count
 const scopeSelector=()=>main.locator('select').filter({has:main.locator('option[value="discovery"]')}).first()
 const sourceSelector=()=>main.locator('select').filter({has:main.locator('option[value="lewdcorner"]')}).first()
 const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
-// Real entry points, sharp dock geometry and cached changelog.
+// Real entry points, sharp dock geometry, cached changelog and draft setting.
 async function visualUpdateQueue(){
   await close()
   assert.equal(spawnSync('python',['qa/seed_browse_fixture.py',root,'--update-queue'],{stdio:'inherit'}).status,0)
@@ -118,15 +118,34 @@ async function visualUpdateQueue(){
   assert.equal(optimistic.find(g=>g.record_id===103).isUpdateAvailable,true)
   assert.equal((await api(main,'getGame',103)).isUpdateAvailable,false)
   assert.deepEqual(await api(main,'getUpdateQueueCandidates',optimistic.map(g=>g.record_id)),[101,102])
+  assert.deepEqual(await api(main,'getUpdateQueueCandidates'),[101,102])
+  assert.deepEqual((await api(main,'getUpdateQueue','update-personal')).map(g=>g.record_id),[101,102])
   const before=await api(main,'downloadsList',{})
   const dock=main.getByRole('region',{name:'Update Queue',exact:true})
   await nav('Queues').click()
   await main.getByRole('menuitem',{name:/Personal Priority/}).click()
   await title('QA Installed Update').waitFor()
   await dock.getByText(/Game 1 of 2/).waitFor()
-  assert(await dock.evaluate(el=>!['fixed','absolute'].includes(getComputedStyle(el).position)&&getComputedStyle(el).backdropFilter==='none'))
-  const d=await main.locator('.library-scroll-pane').boundingBox(),q=await dock.boundingBox()
-  assert(d&&q&&d.y+d.height<=q.y+2)
+  async function assertCompactDock(){
+    // The actual painted card (not an enclosing full-width row) is the region.
+    await dock.getByRole('button',{name:'Skip',exact:true}).waitFor()
+    const geometry=await eventually(async()=>await dock.evaluate(card=>{
+      const overlay=card.closest('[data-testid="update-queue-overlay"]')
+      const detail=document.querySelector('.library-scroll-pane'),body=card.querySelector('.overflow-y-auto')
+      if(!overlay||!detail||!body)return false
+      const q=card.getBoundingClientRect(),d=detail.getBoundingClientRect(),o=overlay.getBoundingClientRect()
+      const c=getComputedStyle(card),s=getComputedStyle(overlay),t=getComputedStyle(detail),b=getComputedStyle(body)
+      // The side is still real detail, not a transparent-but-clickblocking pane.
+      const side=document.elementFromPoint(d.left+Math.min(12,(q.left-d.left)/2),q.top+q.height/2)
+      return Math.abs(q.width-Math.min(576,o.width-24))<=2&&q.bottom<=d.bottom+1&&d.bottom>q.top&&
+        s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.backdropFilter==='none'&&s.pointerEvents==='none'&&
+        c.pointerEvents==='auto'&&c.backdropFilter==='none'&&detail.contains(side)&&
+        b.overflowY==='auto'&&t.overflowY==='auto'&&Math.abs(parseFloat(t.paddingBottom)-o.height)<=2&&
+        {width:q.width,detailWidth:d.width,clearance:o.height,cardHeight:q.height}
+    }),'Compact Update Queue must overlay visible, independently scrollable detail with transparent clickable sides')
+    assert(geometry.width<=576.1&&geometry.width<geometry.detailWidth)
+  }
+  await assertCompactDock()
   await main.getByTitle('Title changelog').click()
   await main.getByRole('dialog',{name:'QA Installed Update · Changelog'}).waitFor()
   await main.getByRole('button',{name:'Close changelog'}).click()
@@ -141,6 +160,19 @@ async function visualUpdateQueue(){
   await title('QA Installed Current').waitFor()
   await main.getByRole('button',{name:'Back',exact:true}).first().click()
   await visible('QA Installed Current')
+  // A real Last Seen filter excludes the older title from the renderer list;
+  // both global entry points must still review all physically eligible titles.
+  const lastSeen=main.locator('select').filter({has:main.locator('option[value="tracked"]')})
+  const showLastSeen=async()=>{
+    if(!await lastSeen.count())await main.getByRole('button',{name:'Quick Filters',exact:true}).click()
+    await lastSeen.waitFor()
+  }
+  await showLastSeen()
+  await lastSeen.selectOption('tracked')
+  await absent('QA Installed Update')
+  await visible('QA Installed Current')
+  const narrowed=await api(main,'getGames',{includeUninstalled:true,options:{lastSeen:'tracked'}})
+  assert(!narrowed.some(game=>game.record_id===101)&&narrowed.some(game=>game.record_id===102))
   await nav('Updates').click()
   await main.getByText(/Walk through the 2 games with a newer version/).waitFor()
   const updateAll=main.getByRole('button',{name:/^Update all games/})
@@ -152,6 +184,10 @@ async function visualUpdateQueue(){
   await dock.getByRole('button',{name:'Stop checking'}).click()
   await main.getByRole('button',{name:'Done',exact:true}).click()
   await visible('QA Installed Current')
+  await showLastSeen()
+  assert.equal(await lastSeen.inputValue(),'tracked')
+  await absent('QA Installed Update')
+  // Keep the filter enabled for the standalone Queues route too.
   // At the legal minimum, the long queue list must remain above the fixed
   // footer and be scrollable/focusable all the way to its final preset.
   await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('index.html'));w.setSize(...w.getMinimumSize())})
@@ -168,9 +204,36 @@ async function visualUpdateQueue(){
   await original.click()
   await title('QA Installed Current').waitFor()
   await dock.getByText(/Game 1 of 2/).waitFor()
+  await assertCompactDock()
   await dock.getByRole('button',{name:'Stop checking'}).click()
   await main.getByRole('button',{name:'Done',exact:true}).click()
   assert.deepEqual(await api(main,'downloadsList',{}),before)
+  await showLastSeen()
+  assert.equal(await lastSeen.inputValue(),'tracked')
+  await absent('QA Installed Update')
+  await lastSeen.selectOption('any')
+  await visible('QA Installed Update')
+}
+async function recommendationPreview(){
+  await appear()
+  await settings.locator('[data-tour="settings-Recommendations"]').click()
+  const region=settings.getByRole('region',{name:'Live recommendation preview'}),preset=settings.getByRole('combobox',{name:'Weight preset'})
+  const first=()=>region.locator('div.rounded.border').first().innerText()
+  await preset.selectOption('update-personal')
+  await eventually(async()=> (await first()).includes('QA Installed Update'),'Personal preview did not prioritize finished title')
+  const saved=JSON.parse((await api(settings,'getConfig')).Recommendations.presets)
+  const updatePreset=saved.find(p=>p.id==='update-personal')
+  const preview=await api(settings,'getRecommendationPreview',{mode:'update',weights:updatePreset.weights})
+  assert.deepEqual(preview.games.map(game=>Number(game.record_id)),[101,102],'Draft preview membership differs from physical Update Queue')
+  assert(preview.games.every(game=>game.isUpdateAvailable))
+  const field=settings.getByRole('spinbutton',{name:'Finished playstate'})
+  await field.fill('0')
+  await eventually(async()=> (await first()).includes('QA Installed Current'),'Draft did not change candidate order')
+  assert.deepEqual(JSON.parse((await api(settings,'getConfig')).Recommendations.presets),saved)
+  if((await settings.evaluate(()=>innerWidth))>=768)assert((await region.boundingBox()).x<(await field.boundingBox()).x)
+  await preset.selectOption('cleanup-balanced')
+  assert.equal(await settings.getByRole('spinbutton',{name:'On Hold releases'}).inputValue(),'0.75')
+  await shot(settings,'recommendations-live-preview')
 }
 ;(async()=>{
   try{
@@ -185,7 +248,7 @@ async function visualUpdateQueue(){
       await eventually(async()=>(await api(main,'getCatalogIndexStatus')).ready,'Index not ready',60000)
     })
     assert(main,'First launch or fixture setup failed')
-    if(process.env.ATLAS_QA_UPDATE_QUEUE_ONLY==='1'){await check('Actual visual Update Queue',visualUpdateQueue);return}
+    if(process.env.ATLAS_QA_UPDATE_QUEUE_ONLY==='1'){await check('Actual visual Update Queue',visualUpdateQueue);await check('Actual draft preview',recommendationPreview,()=>settings);return}
     await check('Real catalog IPC: installed, updates, discovery, provider membership and LC eligibility',async()=>{
       const installed=await expectedKeys({installState:'installed'},['atlas:1','atlas:2'])
       const update=installed.find(g=>g.catalogKey==='atlas:1')
@@ -1144,6 +1207,8 @@ async function visualUpdateQueue(){
       await visible('QA Cleanup Only')
       const library=path.join(root,'qa-cleanup-library'), fixture=path.join(library,'qa-cleanup-only')
       const protectedSibling=path.join(library,'untouched','sentinel.txt'), shared=path.join(root,'synthetic-install','fixture.exe')
+      const secondary=path.join(library,'qa-cleanup-second'), artwork=path.join(data,'images','104','custom.txt')
+      assert(fs.existsSync(path.join(secondary,'fixture.exe')) && fs.existsSync(artwork))
       assert(fs.existsSync(path.join(fixture,'fixture.exe')) && fs.existsSync(shared) && fs.existsSync(protectedSibling))
       // Exercise the genuine containment refusal first; the earlier fixture
       // deliberately had no authorized root and could never reach success.
@@ -1157,19 +1222,27 @@ async function visualUpdateQueue(){
       const review=main.locator('[aria-label="Cleanup Review actions"]')
       const heading=main.getByRole('heading',{name:'QA Cleanup Only',exact:true})
       await heading.waitFor()
+      await review.getByText(/Installed storage: 1[.,]5 TiB/).waitFor()
+      const storage=(await api(main,'getLocalQueue',{mode:'cleanup',preset:'cleanup-low-rated',hydrateKeys:['104']})).games[0].cleanupStorage
+      assert.equal(storage.knownBytes,1536*1024**3)
+      assert.equal(storage.unknownPaths,0)
       const button=review.getByRole('button',{name:'Delete Title and Game Files'})
       const before=await api(main,'getHomeActivity','session')
       await button.click()
       const modal=main.getByRole('heading',{name:'Delete title and files',exact:true})
       await modal.waitFor()
       assert((await modal.locator('xpath=../..').innerText()).includes(fixture),'Unexpected deletion confirmation path')
-      await main.getByRole('button',{name:'Cancel',exact:true}).last().click()
+      const option=main.getByRole('checkbox',{name:/Also delete the remaining artwork folder/})
+      assert.equal(await option.isChecked(),false)
+      await option.check()
+      await main.keyboard.press('Escape')
       await heading.waitFor()
-      assert(fs.existsSync(path.join(fixture,'fixture.exe')))
+      assert(fs.existsSync(path.join(fixture,'fixture.exe')) && fs.existsSync(artwork))
       assert.equal((await api(main,'getHomeActivity','session')).queues.cleanup?.deleted||0,before.queues.cleanup?.deleted||0)
       await button.click()
       await modal.waitFor()
-      await main.getByRole('button',{name:'Delete Everything',exact:true}).click()
+      assert.equal(await option.isChecked(),true)
+      await main.keyboard.press('Enter')
       const refused=main.getByRole('heading',{name:'Delete failed',exact:true})
       await refused.waitFor()
       assert((await refused.locator('xpath=../..').innerText()).includes('outside every allowed root'))
@@ -1183,20 +1256,33 @@ async function visualUpdateQueue(){
       assert.equal((await api(main,'getConfig')).Library.gameFolder,library)
       await button.click()
       await modal.waitFor()
-      await main.getByRole('button',{name:'Delete Everything',exact:true}).click()
+      assert.equal(await option.isChecked(),true)
+      await main.keyboard.press('Enter')
       // The existing game-deleted broadcast occurs before IPC resolves. A
       // real successful next title proves the active queue survived it.
       await eventually(async()=>{
         if(await refused.isVisible().catch(()=>false))throw Error(await refused.locator('xpath=../..').innerText())
         return await review.getByText(/Cleanup 2 \/ /).count()>0 && !await heading.isVisible()
       },'Cleanup queue did not advance after confirmed deletion')
-      assert(!fs.existsSync(fixture),'Dedicated fixture folder was not deleted')
+      assert(!fs.existsSync(fixture)&&!fs.existsSync(secondary),'Dedicated fixture folders were not deleted')
+      assert(!fs.existsSync(artwork),'Explicitly confirmed optional artwork was not deleted')
       assert(fs.existsSync(shared) && fs.existsSync(protectedSibling),'Unrelated installed game folder or sibling was affected')
       await eventually(async()=>{
         const after=await api(main,'getHomeActivity','session')
         return (after.queues.cleanup?.deleted||0)===(before.queues.cleanup?.deleted||0)+1 && (after.activity.library_removed?.count||0)===(before.activity.library_removed?.count||0)+1
       },'Confirmed removal and queue outcome must each appear exactly once')
       await shot(main,'cleanup-deletion-advanced')
+      // Remember across titles, then change/cancel without deleting the next.
+      await review.getByRole('button',{name:'Delete Title and Game Files'}).click()
+      await modal.waitFor()
+      assert.equal(await option.isChecked(),true)
+      await option.uncheck()
+      await main.keyboard.press('Escape')
+      await review.getByRole('button',{name:'Delete Title and Game Files'}).click()
+      await modal.waitFor()
+      assert.equal(await option.isChecked(),false)
+      await main.keyboard.press('Escape')
+      assert(fs.existsSync(shared)&&fs.existsSync(protectedSibling))
       await review.getByRole('button',{name:'Exit Queue'}).click()
       await absent('QA Cleanup Only')
       await visible('QA Installed Current')
@@ -1318,6 +1404,7 @@ async function visualUpdateQueue(){
       assert(!(await api(main,'getTagPreferences')).some(row=>row.tag==='qa tag 14'))
     })
     await check('Actual visual Update Queue',visualUpdateQueue)
+    await check('Actual draft preview',recommendationPreview,()=>settings)
   }catch(error){
     results.push({name:'Harness',status:'FAIL',error:error.stack});console.error(error.stack)
   }finally{

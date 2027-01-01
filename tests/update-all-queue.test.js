@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import {
   advanceQueue,
-  buildUpdateQueue,
   createSession,
   prefetchTarget,
   queueProgress,
 } from '../src/components/downloads/updateAllQueue.js'
+import {rankUpdateQueue} from '../electron/utils/updateRanking.mjs'
 
 // ── Update-all queue ─────────────────────────────────────────────────────────
 //
@@ -21,45 +21,11 @@ const game = (id, extra = {}) => ({
   ...extra,
 })
 
-describe('buildUpdateQueue', () => {
-  it('takes only records the library says have an update', () => {
-    const queue = buildUpdateQueue([
-      game(1),
-      { record_id: 2, title: 'No update', isUpdateAvailable: false },
-      { record_id: 3, title: 'Unknown' },
-    ])
-    expect(queue.map((entry) => entry.record_id)).toEqual([1])
-  })
-
-  it('keeps a record with no F95 thread instead of filtering it out', () => {
-    // The regression this guards: filtering on f95_id here would silently drop
-    // LewdCorner titles from a count the user is watching, and the filter would
-    // then have to be found and widened when LC downloads land. The modal has
-    // its own empty state for a record with no thread, which is a better answer
-    // than the game never appearing.
-    const queue = buildUpdateQueue([game(1, { f95_id: null, lc_id: 99 })])
-    expect(queue).toHaveLength(1)
-  })
-
-  it('de-duplicates on record id rather than on title', () => {
-    // Two different games can legitimately share a name; the same record cannot
-    // appear twice in one run.
-    const queue = buildUpdateQueue([
-      game(1, { title: 'Same Name' }),
-      game(2, { title: 'Same Name' }),
-      game(1, { title: 'Same Name' }),
-    ])
-    expect(queue).toHaveLength(2)
-  })
-
-  it('drops a row with no id at all rather than queueing something unidentifiable', () => {
-    expect(buildUpdateQueue([{ title: 'Orphan', isUpdateAvailable: true }])).toHaveLength(0)
-  })
-
-  it('orders by title so a restarted run meets the same games first', () => {
-    const queue = buildUpdateQueue([game(1, { title: 'Zebra' }), game(2, { title: 'apple' })])
-    expect(queue.map((entry) => entry.title)).toEqual(['apple', 'Zebra'])
-  })
+// Actual missing/duplicate/threadless membership is covered against SQLite
+// in local-queues.test.js. The shared scorer alone determines the rank.
+it('orders by title and record identity so a restarted run is deterministic',()=>{
+  const rows=[game(1,{title:'Zebra'}),game(3,{title:'apple'}),game(2,{title:'apple'})]
+  expect(rankUpdateQueue(rows).map(g=>g.record_id)).toEqual([2,3,1])
 })
 
 describe('queueProgress', () => {
@@ -130,8 +96,8 @@ describe('createSession', () => {
 
 test('ordinal Update weights prioritize personal Finished over any popularity, then playtime',()=>{
   const rows=[game(1,{status:'Completed',totalPlaytime:1e8,isFavorite:true,likes:1e9}),game(2,{effectivePlaystate:'finished'}),game(3,{totalPlaytime:1e8,isFavorite:false})]
-  expect(buildUpdateQueue(rows,{updateFinished:6,updatePlaytime:5,updateFavorite:4,updateLikes:2}).map(g=>g.record_id)).toEqual([2,1,3])
-  expect(buildUpdateQueue(rows,{updateFavorite:6,updateFinished:5}).map(g=>g.record_id)).toEqual([1,2,3])
+  expect(rankUpdateQueue(rows,{updateFinished:6,updatePlaytime:5,updateFavorite:4,updateLikes:2}).map(g=>g.record_id)).toEqual([2,1,3])
+  expect(rankUpdateQueue(rows,{updateFavorite:6,updateFinished:5}).map(g=>g.record_id)).toEqual([1,2,3])
   const first=advanceQueue(createSession(rows),'queued')
   expect(queueProgress(advanceQueue({...first,index:0},'skipped'))).toMatchObject({queued:1,skipped:0,remaining:2})
 })
@@ -141,6 +107,6 @@ test('positive/negative explicit tags break equal update criteria; descriptions 
   const scores=tagPreferenceScores([{tag:'favorite',favorite:1,rating:0},{tag:'note',favorite:0,rating:0,description:'note'},{tag:'dislike',favorite:0,rating:-5}])
   expect(explicitTagSignal(['note'],scores)).toBe(0)
   const rows=[game(1,{updateTagScore:0,views:5}),game(2,{updateTagScore:explicitTagSignal(['favorite'],scores),views:5}),game(3,{updateTagScore:explicitTagSignal(['dislike'],scores),views:6})]
-  expect(buildUpdateQueue(rows,{updateViews:1,updateTags:.5}).map(g=>g.record_id)).toEqual([3,2,1])
-  expect(buildUpdateQueue(rows,{updateViews:1,updateTags:2}).map(g=>g.record_id)).toEqual([2,1,3])
+  expect(rankUpdateQueue(rows,{updateViews:1,updateTags:.5}).map(g=>g.record_id)).toEqual([3,2,1])
+  expect(rankUpdateQueue(rows,{updateViews:1,updateTags:2}).map(g=>g.record_id)).toEqual([2,1,3])
 })

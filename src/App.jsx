@@ -215,8 +215,9 @@ const App = () => {
   // The "update all games" walkthrough. Separate from the chooser because the
   // chooser closes the moment a choice is made and the run outlives it.
   const [updateAllOpen, setUpdateAllOpen] = useState(false)
-  const [updateQueueWeights,setUpdateQueueWeights]=useState({})
+  const [updateQueuePreset,setUpdateQueuePreset]=useState('update-personal')
   const updateQueueOriginRef=useRef(null)
+  const updateQueueDockRef=useRef(null)
   // Temporary queue review changes only the detail pane, not saved history.
   const closeUpdateQueue=useCallback(()=>{
     const origin=updateQueueOriginRef.current
@@ -237,13 +238,27 @@ const App = () => {
     if(detailScrollRef.current)detailScrollRef.current.scrollTop=0
   },[])
   const loadUpdateQueueGame=useCallback(async id=>normalizeGameForRenderer(await window.electronAPI.getGame(id)),[])
-  const loadUpdateQueueCandidates=useCallback(rows=>window.electronAPI.getUpdateQueueCandidates(rows.map(game=>game.record_id??game.recordId??game.localRecordId)),[])
+  const loadUpdateQueueCandidates=useCallback(rows=>window.electronAPI.getUpdateQueueCandidates(rows?.map(game=>game.record_id??game.recordId??game.localRecordId)),[])
+  const loadUpdateQueue=useCallback(preset=>window.electronAPI.getUpdateQueue(preset),[])
   useEffect(()=>{
     const origin=updateQueueOriginRef.current
     if(origin?.currentRecordId!=null&&String(selectedGame?.record_id)!==String(origin.currentRecordId)){
       updateQueueOriginRef.current=null;setUpdateAllOpen(false)
     }
   },[selectedGame])
+  // The compact floating card must not reserve a full-width strip. Keep the
+  // exact measured clearance at the end of the detail scroller instead, so
+  // even its last panel can still scroll above the card.
+  useEffect(()=>{
+    if(!updateAllOpen)return
+    const dock=updateQueueDockRef.current,grid=gameGridRef.current
+    if(!dock||!grid)return
+    const measure=()=>grid.style.setProperty('--update-queue-space',`${dock.offsetHeight}px`)
+    measure()
+    const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null
+    observer?.observe(dock)
+    return()=>{observer?.disconnect();grid.style.removeProperty('--update-queue-space')}
+  },[updateAllOpen])
   const installFlowRef = useRef(null)
   // NSFW / adult-content ("Browse mode") opt-in — see electron/ipc/settings.js
   // get-nsfw-status / set-nsfw-enabled. nsfwPromptOpen drives the first-run
@@ -1324,7 +1339,7 @@ const App = () => {
       const choices=presetsForMode(recommendationPresets,'update')
       updateQueueOriginRef.current={game:selectedGame,gallery:detailGalleryRef.current,scroll:detailScrollRef.current?.scrollTop||0,libraryScroll:libraryScrollTopRef.current||0}
       setDetailGallery(null)
-      setUpdateQueueWeights((choices.find(choice=>choice.id===preset)||choices[0])?.weights||{})
+      setUpdateQueuePreset((choices.find(choice=>choice.id===preset)||choices[0])?.id||'update-personal')
       setUpdateAllOpen(true)
       return
     }
@@ -1923,11 +1938,11 @@ const App = () => {
     if(!libraryUpdateModalOpen)return
     let active=true
     setUpdateQueueCount(null)
-    if(!gamesLoading)loadUpdateQueueCandidates(games).then(ids=>{
+    loadUpdateQueueCandidates().then(ids=>{
       if(active)setUpdateQueueCount(ids.length)
     }).catch(()=>{if(active)setUpdateQueueCount(-1)})
     return()=>{active=false}
-  },[libraryUpdateModalOpen,games,gamesLoading,loadUpdateQueueCandidates])
+  },[libraryUpdateModalOpen,loadUpdateQueueCandidates])
 
   const handleLibraryUpdateChoice = useCallback((choice) => {
     setLibraryUpdateModalOpen(false)
@@ -3056,7 +3071,7 @@ const App = () => {
 
         <div
           id="gameGrid"
-          className={`flex-1 min-h-0 flex flex-col bg-library ${
+          className={`relative flex-1 min-h-0 flex flex-col bg-library ${
             isTopNav
               ? (showLibrarySidebarInView && !(showSearchSidebarInView && filterSidebarMode === 'inline' && filterSidebarSide === 'left' && !selectedGame) ? 'ml-[300px]' : '')
               // When the inline-left filter sidebar is showing, IT already
@@ -3175,6 +3190,7 @@ const App = () => {
           <div
             ref={detailScrollRef}
             className={`flex-1 min-h-0 ${selectedGame ? 'overflow-y-auto library-scroll-pane' : 'overflow-hidden'}`}
+            style={selectedGame&&updateAllOpen?{paddingBottom:'var(--update-queue-space, 0px)'}:undefined}
           >
           {selectedGame ? (
             <GameDetailPage
@@ -3183,6 +3199,13 @@ const App = () => {
               navigation={detailGallery?.kind === 'discovery' && detailGallery.game ? {
                 discovery: detailGallery.mode === 'discovery', queueMode: detailGallery.mode, sessionId: detailGallery.query, index: detailGallery.index, total: detailGallery.total, busy: detailGallery.busy,
                 advancePending: detailGallery.advancePending,
+                cleanupStorage: detailGallery.game.cleanupStorage,
+                cleanupDeleteArtwork: detailGallery.cleanupDeleteArtwork === true,
+                onCleanupArtworkChange: checked => {
+                  const current=detailGalleryRef.current
+                  if(current?.mode==='cleanup'&&current.eventSession===detailGallery.eventSession&&current.game?.record_id===detailGallery.game.record_id&&!current.busy)
+                    setDetailGallery({...current,cleanupDeleteArtwork:checked===true})
+                },
                 onSkip: () => advanceDiscovery(detailGallery.game, detailGallery.query, 'skip'),
                 onKeep: () => advanceDiscovery(detailGallery.game, detailGallery.query, 'keep'),
                 onDeletePending: deleting => {
@@ -3389,7 +3412,9 @@ const App = () => {
             </AutoSizer>
           )}
           </div>
-          {updateAllOpen&&<UpdateAllSession open games={games} weights={updateQueueWeights} loadGame={loadUpdateQueueGame} loadCandidates={loadUpdateQueueCandidates} onCurrent={showUpdateQueueGame} onClose={closeUpdateQueue}/>}
+          {updateAllOpen&&<div ref={updateQueueDockRef} data-testid="update-queue-overlay" className="absolute inset-x-0 bottom-0 z-40 pointer-events-none px-3 py-2">
+            <UpdateAllSession open preset={updateQueuePreset} loadQueue={loadUpdateQueue} loadGame={loadUpdateQueueGame} loadCandidates={loadUpdateQueueCandidates} onCurrent={showUpdateQueueGame} onClose={closeUpdateQueue}/>
+          </div>}
           {/* Page-fetch indicator. This has to render as a SIBLING of the grid,
               not inside the empty-state branch: once the first page resolves,
               catalogGames becomes Array(total).fill(null), so filteredGames is

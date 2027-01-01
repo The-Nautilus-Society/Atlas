@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 
 // Shared confirmation/alert modal, replacing
@@ -20,10 +20,27 @@ export default function ConfirmModal({
   busy = false,
   alert = false,
   checkboxLabel = null,
+  checkboxDefaultChecked = false,
+  onCheckboxChange,
+  confirmOnEnter = false,
   onConfirm,
   onCancel,
 }) {
   const checkboxRef = useRef(null)
+  const dialogRef = useRef(null)
+  const confirmingRef = useRef(false)
+  // Only the opt-in Cleanup dialog owns Enter; moving focus here also prevents
+  // a continued Enter press on the button that opened it from confirming it.
+  useEffect(()=>{
+    if(open&&confirmOnEnter){confirmingRef.current=false;dialogRef.current?.focus()}
+  },[open,confirmOnEnter,title])
+  const confirm=async()=>{
+    if(busy||confirmOnEnter&&confirmingRef.current)return
+    if(alert){onCancel?.();return}
+    if(confirmOnEnter)confirmingRef.current=true
+    try { await (checkboxLabel?onConfirm?.(checkboxRef.current?.checked===true):onConfirm?.()) }
+    finally { confirmingRef.current=false }
+  }
   useEscapeKey(() => { if (!busy) onCancel?.() }, open)
 
   if (!open) return null
@@ -40,6 +57,14 @@ export default function ConfirmModal({
     >
       <div
         className="bg-secondary border border-border rounded-md max-w-lg w-full shadow-2xl"
+        ref={dialogRef} tabIndex={confirmOnEnter?-1:undefined}
+        onKeyDown={confirmOnEnter?event=>{
+          if(event.key!=='Enter'||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return
+          if(event.repeat||busy||confirmingRef.current){event.preventDefault();return}
+          // Focused Cancel/Confirm buttons retain their native activation.
+          if(event.target.closest?.('button'))return
+          event.preventDefault();event.stopPropagation();confirm()
+        }:undefined}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Same header/footer divider treatment as UpdateModal: the title sits
@@ -53,7 +78,7 @@ export default function ConfirmModal({
         <div className="px-4 py-4 text-sm whitespace-pre-line">{body}</div>
         {!alert && checkboxLabel && (
           <label className="px-4 pb-4 flex items-start gap-2 text-sm">
-            <input key={title} ref={checkboxRef} type="checkbox" defaultChecked={false} disabled={busy} className="mt-0.5" />
+            <input key={title} ref={checkboxRef} type="checkbox" defaultChecked={checkboxDefaultChecked} onChange={event=>onCheckboxChange?.(event.target.checked)} disabled={busy} className="mt-0.5" />
             <span>{checkboxLabel}</span>
           </label>
         )}
@@ -68,7 +93,7 @@ export default function ConfirmModal({
             </button>
           )}
           <button
-            onClick={() => (alert ? onCancel?.() : checkboxLabel ? onConfirm?.(checkboxRef.current?.checked === true) : onConfirm?.())}
+            onClick={confirm}
             disabled={busy}
             className={`px-4 py-1.5 rounded disabled:opacity-50 ${alert ? 'bg-button hover:bg-buttonHover' : confirmClass}`}
           >

@@ -8,6 +8,7 @@ const dbIndex = require('../electron/db/index')
 const { getCatalogGames } = require('../electron/db/versions')
 const { rebuildCatalogIndex } = require('../electron/db/catalogIndex')
 const { requestRecommendationCache, readRecommendationGeneration } = require('../electron/db/catalogRecommendationCache')
+const {getDraftRecommendationKeys}=require('../electron/db/catalogRecommendations')
 const { addBlacklistEntry } = require('../electron/db/blacklist')
 const {saveTagPreference,readTagPreferenceSnapshot} = require('../electron/db/tagPreferences')
 const {getAffinityProfile} = require('../electron/db/catalogRecommendations')
@@ -84,6 +85,16 @@ test('#603 publishes a compact generation in the background; identical gallery a
   expect(scores['atlas:7']).toBeUndefined() // update isn't a new release
   expect(scores['atlas:9']).toBeUndefined() // planned future release isn't new today
   expect(keys(warm).indexOf('atlas:2')).toBe(0)
+  const previewFilters={installState:'discovery',browseSort:'recommended'}
+  const beforePreview=await all("SELECT value FROM catalog_index_meta WHERE key='recommendation_cache_v1'")
+  expect(await getDraftRecommendationKeys(dbIndex.db,previewFilters,{})).toEqual(keys(warm).slice(0,12))
+  const popular=await getDraftRecommendationKeys(dbIndex.db,previewFilters,{favoriteWeight:0,ratingWeight:0,installedWeight:0,exampleWeight:0,tagAffinity:0,creatorAffinity:0,engineAffinity:0,recencyWeight:0,likesWeight:2})
+  expect(popular[0]).not.toBe('atlas:2')
+  expect(popular).not.toContain('atlas:1')
+  expect(await readRecommendationGeneration(dbIndex.db)).toBe(generation)
+  expect(await all("SELECT value FROM catalog_index_meta WHERE key='recommendation_cache_v1'")).toEqual(beforePreview)
+  const aborted=new AbortController();aborted.abort()
+  await expect(getDraftRecommendationKeys(dbIndex.db,previewFilters,{},aborted.signal)).rejects.toThrow('superseded')
   // The updates-available comparator deliberately falls through to the live
   // union; recommendation order must still apply after version validation.
   await all("UPDATE atlas_data SET version='2' WHERE atlas_id IN (1,3)")

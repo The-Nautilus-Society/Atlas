@@ -76,13 +76,18 @@ const readBlacklistedFeatures = async db => {
 // A local title votes once, even when it is installed through multiple stores
 // or also in the wishlist. Prefer the canonical Atlas tile when linked aliases
 // exist; imported local titles may supply their own tags and creator.
-const readAffinity = async (db, preferences, explicitTags) => {
-  const scope = await readCatalogLibraryScope(db, {
-    validate: true, indexedAliases: true, excludeWishlist: true, includeUnmapped: true,
-  })
+// Snapshot raw inputs separately so draft changes do not repeatedly query
+// the full catalog or replace the saved profile.
+const readAffinityInputs=async db=>{
+  const scope=await readCatalogLibraryScope(db,{validate:true,indexedAliases:true,excludeWishlist:true,includeUnmapped:true})
+  const [localRows,rows,blacklisted]=await Promise.all([localFeatures(db),projectedFeatures(db,new Set([...scope.recordsByKey.keys(),...scope.wishlistKeys])),readBlacklistedFeatures(db)])
+  return {scope,localRows,rows,blacklisted}
+}
+const readAffinity=async(db,preferences,explicitTags,inputs,signal)=>{
+  const {scope,localRows,rows,blacklisted}=inputs||await readAffinityInputs(db)
   // Emphasize specified categories only when actually rated, preserving the
   // original average when both multipliers are 1 and never treating 0 as a vote.
-  const local = new Map((await localFeatures(db)).map(row => {
+  const local = new Map(localRows.map(row => {
     let sum = 0, total = 0
     for (const column of PERSONAL_RATING_COLUMNS) {
       const value = Number(row[column])
@@ -93,7 +98,6 @@ const readAffinity = async (db, preferences, explicitTags) => {
     }
     return [row.record_id, {...row, personal_rating: total ? sum / total : null}]
   }))
-  const rows = await projectedFeatures(db, new Set([...scope.recordsByKey.keys(), ...scope.wishlistKeys]))
   const seen = new Set()
   const weights = { tags: new Map(), creators: new Map(), engines: new Map(), negativeTags: new Map(), examples: [] }
   const add = (item, weight, local) => {
@@ -137,7 +141,7 @@ const readAffinity = async (db, preferences, explicitTags) => {
       add(features(null, row), affinityWeight(row.is_favorite, row.personal_rating, preferences, scope.installedRecordIds.has(id)), row)
     }
   }
-  for (const row of await readBlacklistedFeatures(db)) {
+  for (const row of blacklisted) {
     const tags = splitTagSources(row.tags_filter)
     // A gentle tap per title, divided among its tags. Repeated dislikes
     // accumulate, but a large tag list never counts as many separate votes.
@@ -145,13 +149,13 @@ const readAffinity = async (db, preferences, explicitTags) => {
       weights.negativeTags.set(tag, (weights.negativeTags.get(tag) || 0) + 0.15 / tags.length)
     }
   }
-  return weightProfile(db, weights, preferences, explicitTags)
+  return weightProfile(db, weights, preferences,explicitTags,inputs,signal)
 }
 
 // Intersect normalized catalog tags with sparse example postings in memory.
 // A SQL join grouped by (candidate,example) took many seconds on dense
 // catalogs. Compute one bounded score per key in the shared profile instead.
-const readRecommendationScores = async (db, patterns, rarity, tagWeights, creatorWeights, engines, preferences, explicitTags) => {
+const readRecommendationScores = async (db, patterns, rarity, tagWeights, creatorWeights, engines, preferences,explicitTags,inputs,signal) => {
   const postings = new Map()
   patterns.forEach(({tags, strength, sum}, i) => {
     for (const tag of tags) {
@@ -159,7 +163,7 @@ const readRecommendationScores = async (db, patterns, rarity, tagWeights, creato
       postings.get(tag).push([i, strength * rarity.get(tag) / sum])
     }
   })
-  const candidates = await all(db, `SELECT catalog_key,tags_filter,creator,engine,likes_best,
+  const candidates = inputs?.candidates||await all(db, `SELECT catalog_key,tags_filter,creator,engine,likes_best,
     release_date_ms,thread_publish_ms FROM catalog_index`)
   const scores = Object.create(null)
   const overlap = new Float64Array(patterns.length)
@@ -203,16 +207,20 @@ const readRecommendationScores = async (db, patterns, rarity, tagWeights, creato
       + preferences.explicitTagWeight * explicitTagSignal(tokens,explicitTags)
     if (score !== 0) scores[row.catalog_key] = score
     // Keep the main process responsive on large catalogs during a cold start.
-    if (i % 512 === 511) await new Promise(resolve => setImmediate(resolve))
+    if (i % 512 === 511) {
+      if(signal?.aborted)throw new Error('Preview superseded')
+      await new Promise(resolve => setImmediate(resolve))
+    }
   }
   return scores
 }
 
 // Rarity is derived from the existing inverted index. The logarithm dampens
 // generic tags and prolific creators without a learned model.
-const weightProfile = async (db, {tags, creators, engines = new Map(), negativeTags = new Map(), examples = null}, preferences = defaults, explicitTags = new Map()) => {
-  const [{total}] = await all(db, 'SELECT COUNT(*) AS total FROM catalog_index')
-  const counts = await all(db, `SELECT cit.tag, COUNT(*) AS frequency FROM json_each(?) w
+const weightProfile = async (db, {tags, creators, engines = new Map(), negativeTags = new Map(), examples = null}, preferences = defaults,explicitTags=new Map(),inputs,signal) => {
+  const total=inputs?.total??(await all(db,'SELECT COUNT(*) AS total FROM catalog_index'))[0].total
+  const relevantTags=new Set([...tags.keys(),...negativeTags.keys()])
+  const counts = inputs?.counts?inputs.counts.filter(row=>relevantTags.has(row.tag)):await all(db, `SELECT cit.tag, COUNT(*) AS frequency FROM json_each(?) w
     JOIN catalog_index_tags cit ON cit.tag=w.value GROUP BY cit.tag`, [JSON.stringify([...new Set([...tags.keys(), ...negativeTags.keys()])])])
   const tagWeights = Object.fromEntries(counts.map(({tag, frequency}) => [
     // Less than the positive vote of even one ordinary acquisition.
@@ -245,17 +253,47 @@ const weightProfile = async (db, {tags, creators, engines = new Map(), negativeT
   const patterns = [...distinct.values()]
     .sort((a, b) => b.strength - a.strength || b.sum / b.tags.length - a.sum / a.tags.length)
     .slice(0, 512)
-  const scores = await readRecommendationScores(db, patterns, rarity, tagWeights, creatorWeights, engines, preferences, explicitTags)
+  const scores = await readRecommendationScores(db, patterns, rarity, tagWeights, creatorWeights, engines, preferences,explicitTags,inputs,signal)
   return {tagWeights, creatorWeights, scores}
 }
 
 // Keep the transient compact profile and derived scores for a short lease.
 // The persistent generation is shared by Recommended Browse and Discovery.
 const profiles = new WeakMap()
+const previewInputs=new WeakMap()
+// Cache raw eligible catalog rows and the real tie-break order for a short
+// lease. Recompute scores from actual draft weights without persistent writes.
+async function getDraftRecommendationKeys(db,filters,inputWeights,signal){
+  const key=JSON.stringify(filters)
+  let entry=previewInputs.get(db)
+  if(!entry||entry.key!==key||Date.now()>=entry.expires){
+    entry={key,expires:Infinity,promise:(async()=>{
+      const inputs=await readAffinityInputs(db)
+      const {queryCatalogIndex}=require('./catalogIndex')
+      const {keys}=await queryCatalogIndex({filters,scope:inputs.scope,limit:2147483647})
+      const eligible=new Set(keys)
+      const [rows,counts,[{total}]]=await Promise.all([
+        all(db,`SELECT catalog_key,tags_filter,creator,engine,likes_best,release_date_ms,thread_publish_ms FROM catalog_index`),
+        all(db,'SELECT tag,COUNT(*) AS frequency FROM catalog_index_tags GROUP BY tag'),
+        all(db,'SELECT COUNT(*) AS total FROM catalog_index'),
+      ])
+      return {...inputs,keys,counts,total,candidates:rows.filter(row=>eligible.has(row.catalog_key))}
+    })()}
+    previewInputs.set(db,entry)
+    entry.promise.then(()=>{entry.expires=Date.now()+30_000},()=>{if(previewInputs.get(db)===entry)previewInputs.delete(db)})
+  }
+  const inputs=await entry.promise
+  if(signal?.aborted)throw new Error('Preview superseded')
+  const snapshot=await readTagPreferenceSnapshot(db)
+  const profile=await readAffinity(db,normalizeWeights(inputWeights),snapshot.scores,inputs,signal)
+  if(signal?.aborted)throw new Error('Preview superseded')
+  // Stable sort retains the exact SQL order on equal scores.
+  return [...inputs.keys].sort((a,b)=>(profile.scores[b]||0)-(profile.scores[a]||0)).slice(0,12)
+}
 // A newly blacklisted/unblacklisted title should influence the next ranked
 // window even if the ordinary affinity lease has not expired.
-const invalidateAffinityProfile = db => profiles.delete(db)
-const getAffinityProfile = async (db, refresh = false, inputWeights = defaults, tagSnapshot = null) => {
+const invalidateAffinityProfile = db => {profiles.delete(db);previewInputs.delete(db)}
+const getAffinityProfile = async (db, refresh = false, inputWeights = defaults, tagSnapshot=null) => {
   const weights = normalizeWeights(inputWeights)
   const snapshot = tagSnapshot || await readTagPreferenceSnapshot(db)
   const key = JSON.stringify([weights,snapshot.key])
@@ -350,4 +388,4 @@ const rankingSql = ranking => {
   }
 }
 
-module.exports = {normalizeCreator, affinityWeight, getAffinityProfile, invalidateAffinityProfile, readRelatedProfile, rankingSql}
+module.exports = {getDraftRecommendationKeys,normalizeCreator, affinityWeight, getAffinityProfile, invalidateAffinityProfile, readRelatedProfile, rankingSql}

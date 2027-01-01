@@ -8,6 +8,13 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Keep the visual Update Queue chooser compact, with title details still visible and clickable alongside the floating panel; the ordinary single-title download dialog is unchanged (#628).
+- Cleanup Review remembers the optional artwork-deletion checkbox for the active queue, with Enter to confirm the focused dialog and Escape to cancel, still requiring explicit confirmation per title. Show combined installed storage from physically present, deduplicated version folders, clearly marking unknown or partial cached sizes (#623 follow-up).
+
+- Update Queue and Update all games now prepare an authoritative full-library snapshot independently of gallery filters or library startup loading; the settings preview uses the same rank and eligibility (#628, #632).
+
+- Preview the top eligible titles while editing draft recommendation weights, without changing saved preferences, Browse rankings or queue history. Add a separate Cleanup priority for On Hold releases (distinct from personal playstate) (#632).
+
 - Validate physical installed versions before counting or ordering the Update Queue, including an older real installation when a newer saved path is missing (#628).
 
 - Add global favorite tags, signed personal ratings and optional descriptions in Recommendations or from a detail tag’s right-click menu; explicit tag preferences are a bounded editable Discovery/Browse weight, never a blacklist, and Related Titles retains objective similarity (#601).
