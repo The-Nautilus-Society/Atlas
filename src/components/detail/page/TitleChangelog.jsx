@@ -14,11 +14,28 @@ function episodicVersion(value) {
 // Some games label releases by a named milestone, cumulative episode range,
 // date, or holiday rather than a semantic version. Match only whole lines.
 function episodeRange(value) {
-  return /^episode\s+(\d+)(?:\s*[-–]\s*(\d+))?(?:\s+(remaster))?\s*:?$/i.exec(String(value || '').trim())
+  return /^episode\s+(\d+(?:\.\d+)*)(?:\s*[-–]\s*(\d+(?:\.\d+)*))?(?:\s+(remaster))?\s*:?$/i.exec(String(value || '').trim())
+}
+
+// Release channels, milestones and named side stories may share an episode
+// number without being the same build. Recognise short title-like suffixes,
+// not arbitrary sentences. Group these at paragraph boundaries only, and
+// leave them incomparable so a plain numeric filter never discards them.
+function namedEpisodeHeading(value) {
+  const match = /^episode\s+\d+(?:\.\d+)*(?:(\s*[-–—]\s*)|\s+)([^:\n]{1,80})\s*:?$/i.exec(String(value || '').trim())
+  if (!match) return false
+  const name = match[2].trim()
+  if (/^(?:steam|full|early access|season final(?: part \d+)?)$/i.test(name)) return true
+  const words = name.replace(/!$/, '').split(/\s+/)
+  // Without a dash, allow a single named title, not prose after the number.
+  if ((!match[1] && words.length !== 1) || words.length > 8) return false
+  return /^\p{Lu}/u.test(words[0]) && words.every((word, index) =>
+    /^\p{Lu}[\p{L}\p{N}'’\-]*$/u.test(word) ||
+    (index > 0 && /^(?:\d+|a|an|and|of|the|to|in|for|on|with)$/i.test(word)))
 }
 
 function namedReleaseHeading(value) {
-  return episodeRange(value) ||
+  return episodeRange(value) || namedEpisodeHeading(value) ||
     /^(?:final|epilogue|prologue|\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|v?\d{4}\s+(?:christmas|xmas)\s+special|(?:christmas|xmas)\s+special\s*:?\s*\d{4})\s*:?$/i.test(value)
 }
 

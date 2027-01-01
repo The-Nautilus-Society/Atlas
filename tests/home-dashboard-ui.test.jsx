@@ -93,3 +93,30 @@ test('Home graph starts with no fabricated samples and measures only queue progr
     expect(Object.keys(handlers)).toHaveLength(0)
   } finally {vi.useRealTimers()}
 })
+
+
+test('Home releases the startup event-tracking Set when the initial downloads list fails',async()=>{
+  vi.useFakeTimers()
+  const handlers={}
+  const subscribe=key=>fn=>{handlers[key]=fn;return ()=>delete handlers[key]}
+  window.electronAPI={downloadsList:async()=>({success:false}),onDownloadAdded:subscribe('add'),
+    onDownloadUpdated:subscribe('update'),onDownloadRemoved:subscribe('remove'),onDownloadsSummary:subscribe('summary')}
+  try {
+    const {unmount}=render(<HomeDownloads/>)
+    await act(async()=>{})
+    // This unique ID must not enter the temporary startup Set after the
+    // snapshot failure; real progress deltas still work from live events.
+    const id=987654321,add=vi.spyOn(Set.prototype,'add')
+    try{
+      act(()=>handlers.add({id,state:'downloading',receivedBytes:100}))
+      act(()=>handlers.update({id,state:'downloading',receivedBytes:2148}))
+      expect(add.mock.calls.some(([value])=>value===id)).toBe(false)
+    }finally{add.mockRestore()}
+    act(()=>handlers.summary({active:1,running:1}))
+    act(()=>vi.advanceTimersByTime(1000))
+    expect(screen.getByRole('img',{name:/Download speed, currently 2/})).toBeTruthy()
+    act(()=>handlers.remove({id}))
+    unmount()
+    expect(Object.keys(handlers)).toHaveLength(0)
+  }finally{vi.useRealTimers()}
+})

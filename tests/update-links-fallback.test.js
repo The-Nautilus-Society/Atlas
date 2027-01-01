@@ -65,7 +65,7 @@ const installStubs = ({ windowHtml = null, withPartition = false, cookieHeader =
     ensureFreshCookies: vi.fn(async () => true),
     getCookieHeaderForUrl: vi.fn(() => cookieHeader),
   }
-  const electronStub = { ipcMain: { handle: () => {} } }
+  const electronStub = { ipcMain: { handle: vi.fn() } }
   if (withPartition) electronStub.session = { fromPartition: () => fakeSes }
   const originalLoad = Module._load
   Module._load = function patched(request, parent, isMain) {
@@ -78,7 +78,7 @@ const installStubs = ({ windowHtml = null, withPartition = false, cookieHeader =
   restoreLoad = () => {
     Module._load = originalLoad
   }
-  return { windowStub, partitionSeeds, fakeSes }
+  return { windowStub, partitionSeeds, fakeSes, handle: electronStub.ipcMain.handle }
 }
 
 afterEach(() => {
@@ -291,4 +291,22 @@ describe('local mod listing snapshots',()=>{
       expect(await sql('SELECT f95_id,advertised_version FROM f95_mod_listings')).toEqual([{f95_id:'308445',advertised_version:'v2'}])
     } finally {await new Promise(resolve=>db.close(resolve))}
   })
+})
+
+
+it('bulk cache presence IPC reports authenticated checked-empty rows and returns only IDs without a fetch', async()=>{
+  const sqlite3=require('sqlite3')
+  const db=new sqlite3.Database(':memory:')
+  const sql=(statement,params=[])=>new Promise((resolve,reject)=>db.run(statement,params,err=>err?reject(err):resolve()))
+  try {
+    await sql('CREATE TABLE f95_changelog_cache(f95_id TEXT PRIMARY KEY,changelog TEXT,version TEXT,fetched_at INTEGER)')
+    await sql('INSERT INTO f95_changelog_cache VALUES (?, ?, ?, ?), (?, ?, ?, ?)', ['1','History','v1',100,'2','','',200])
+    const {handle}=installStubs({db})
+    fresh('../electron/ipc/updateLinks.js')()
+    const handler=handle.mock.calls.find(([channel])=>channel==='f95-changelog-cache-ids')[1]
+    const request=vi.fn()
+    vi.stubGlobal('fetch',request)
+    expect((await handler()).sort()).toEqual(['1','2'])
+    expect(request).not.toHaveBeenCalled()
+  } finally { await new Promise(resolve=>db.close(resolve)) }
 })

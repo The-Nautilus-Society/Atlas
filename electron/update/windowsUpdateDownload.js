@@ -10,6 +10,7 @@ const { pipeline } = require('node:stream/promises')
 const semver = require('semver')
 const unzipper = require('unzipper')
 const { OFFICIAL_VERSION, runtimeVersion, runtimeChannel: releaseChannel, signedManifest, verifySignedArchive, prepareStagedUpdate, runtimeFs: fs } = require('./stagedWindowsUpdate')
+const { NAME, directory, regular } = require('./windowsUpdateRequest')
 const fsp = fs.promises
 
 const MAX_ARCHIVE = 4 * 1024 ** 3
@@ -159,6 +160,66 @@ async function extractVerifiedZip(archivePath, destination, entries, signal) {
   }
 }
 
+// Only this invocation may discard its fresh, unscheduled stage. Record the
+// known inventory identities, and retain anything changed or pending.
+function disposableStage(workspace, entries) {
+  const install = directory(path.dirname(workspace))
+  const root = directory(workspace)
+  const expected = new Set(['payload', 'rollback', 'current.json', 'current.sig', 'next.json', 'next.sig'])
+  for (const entry of entries.values()) {
+    let name = path.join('payload', ...entry.path.split('/'))
+    while (name !== 'payload') { expected.add(name); name = path.dirname(name) }
+  }
+  const assertRoot = () => {
+    if (directory(install.path).id !== install.id || directory(root.path).id !== root.id) throw Error('Stage directory changed')
+  }
+  const identity = file => {
+    if (fs.lstatSync(file).isDirectory()) return [directory(file).id]
+    const stat = regular(file)
+    return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]
+  }
+  const snapshot = () => {
+    assertRoot()
+    const seen = []
+    const walk = (dir, relative = '') => {
+      for (const name of fs.readdirSync(dir).sort()) {
+        const file = path.join(dir, name), key = path.join(relative, name)
+        if (!expected.has(key)) throw Error('Unexpected staged file')
+        const id = identity(file)
+        seen.push([key, id])
+        if (id.length === 1) walk(file, key)
+      }
+    }
+    walk(root.path)
+    if (seen.length !== expected.size) throw Error('Stage inventory changed')
+    return seen
+  }
+  const before = snapshot(), ids = new Map(before)
+  const pending = () => {
+    try { fs.lstatSync(path.join(install.path, NAME)); return true }
+    catch (error) { if (error.code === 'ENOENT') return false; throw error }
+  }
+  return () => {
+    try {
+      if (pending() || JSON.stringify(snapshot()) !== JSON.stringify(before) || pending()) return false
+      // Never recursively delete. Recheck each known path and parent before
+      // unlink/rmdir; any new file prevents removing its containing directory.
+      for (const [key, id] of [...before].reverse()) {
+        assertRoot()
+        const file = path.join(root.path, key), parent = path.dirname(key)
+        if (pending() || directory(path.dirname(file)).id !== (parent === '.' ? root.id : ids.get(parent)?.[0]) ||
+            JSON.stringify(identity(file)) !== JSON.stringify(id)) return false
+        if (id.length === 1) fs.rmdirSync(file)
+        else fs.unlinkSync(file)
+      }
+      assertRoot()
+      if (pending()) return false
+      fs.rmdirSync(root.path)
+      return true
+    } catch { return false } // Unknown or interrupted transactions stay intact.
+  }
+}
+
 // Existing staging engine checks the running installation's entire signed
 // inventory and refuses untracked collisions. Keep the signed metadata with
 // the staged payload for the future cold activation helper.
@@ -210,7 +271,9 @@ async function stageWindowsRelease({ installExe, currentVersion, nextVersion, ne
     }
     persistManifest(cacheDir, currentVersion, current.manifest)
     persistManifest(cacheDir, nextVersion, next.manifest)
-    return { workspace, version: nextVersion, channel: nextChannel }
+    let discard
+    try { discard = disposableStage(workspace, next.entries) } catch { /* Preserve any unrecognized stage. */ }
+    return { workspace, version: nextVersion, channel: nextChannel, discard }
   } catch (error) {
     // Only the freshly prepared workspace, never a previous rollback directory.
     if (workspace) await fsp.rm(workspace, { recursive: true, force: true })

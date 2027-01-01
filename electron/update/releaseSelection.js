@@ -54,18 +54,24 @@ async function verifyOfficialRelease({repoUrl,version,branch,fetch=globalThis.fe
 
 // Keep the exact target captured through native confirmation, staging and
 // activation; ordinary latest checks may continue without replacing it.
-async function installSelectedRelease({context,version,verify,confirm,stage,activate,isCurrent}) {
+async function installSelectedRelease({context,version,verify,confirm,stage,activate,isCurrent,preflight}) {
   const reason=selectedReleaseReason(context,version)
   if(reason)return {success:false,error:reason}
+  let staged, activated=false
   try {
+    preflight?.()
     await verify(version,context.branch)
     if(!isCurrent())throw Error('Update channel or installation state changed.')
     if(!await confirm(version,context))return {success:false,cancelled:true}
     if(!isCurrent())throw Error('Update channel or installation state changed.')
-    const staged=await stage(version,context.branch,context.baseline)
+    preflight?.()
+    staged=await stage(version,context.branch,context.baseline)
     if(staged?.version!==version||staged?.channel!==context.branch||!isCurrent())throw Error('Selected release changed during verification.')
-    return await activate(staged,context.baseline,isCurrent)
+    const result=await activate(staged,context.baseline,isCurrent)
+    activated=result?.success===true
+    return result
   } catch(error) { return {success:false,error:error.message} }
+  finally { if(!activated)staged?.discard?.() }
 }
 
 module.exports={selectedReleaseReason,hasStagedWindowsAssets,verifyOfficialRelease,installSelectedRelease}

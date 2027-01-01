@@ -212,3 +212,34 @@ test('Cleanup card reports actual installed deduplicated cached bytes and unknow
   expect(next.cleanupDeleteArtwork).toBe(true)
   expect(next.game.cleanupStorage).toEqual(result.cleanupStorage)
 })
+
+
+test('Update tag priorities include all mapped provider threads, deduplicate tags and respect an explicit override',async()=>{
+  const fixtureIds=[200,202,203,204,205]
+  for(const [id,title] of [[200,'Alpha neutral'],[202,'Zulu F95'],[203,'Zulu LC'],[204,'Beta duplicate'],[205,'Gamma override']]){
+    await run('INSERT INTO games(record_id,title,creator) VALUES(?,?,?)',[id,title,'QA'])
+    await run('INSERT INTO atlas_data(atlas_id,title,version) VALUES(?,?,?)',[id,title,'2'])
+    await run('INSERT INTO atlas_mappings(record_id,atlas_id) VALUES(?,?)',[id,id])
+    await run('INSERT INTO versions(record_id,version,game_path,source) VALUES(?,?,?,?)',[id,'1',dir,'local'])
+  }
+  // Two explicit mappings per provider; plus one Atlas-linked thread. CSV
+  // duplicates and case variants must cast only a single vote per tag.
+  for(const [id,record,tags] of [[9201,202,'qa-union-fav'],[9202,202,'zz-neutral'],[9203,204,'qa-union-fav,QA_UNION_FAV'],[9204,204,'qa-union-fav,zz-neutral'],[9205,205,'qa-union-fav']]){
+    await run('INSERT INTO f95_zone_data(f95_id,tags) VALUES(?,?)',[id,tags])
+    await run('INSERT INTO f95_zone_mappings(record_id,f95_id) VALUES(?,?)',[record,id])
+  }
+  for(const [id,record,tags] of [[9301,203,'qa-union-fav'],[9302,203,'zz-neutral'],[9303,204,'qa-union-neg,qa-union-fav']]){
+    await run('INSERT INTO lewdcorner_data(lc_id,tags) VALUES(?,?)',[id,tags])
+    await run('INSERT INTO lewdcorner_mappings(record_id,lc_id) VALUES(?,?)',[record,id])
+  }
+  await run("INSERT INTO f95_zone_data(f95_id,atlas_id,tags) VALUES(9206,204,'qa-union-fav')")
+  await run("INSERT INTO game_metadata_overrides(record_id,tags) VALUES(205,'qa-union-neutral')")
+  const {saveTagPreference}=require_('../electron/db/tagPreferences')
+  await saveTagPreference(dbIndex.db,{tag:'qa union fav',rating:5})
+  await saveTagPreference(dbIndex.db,{tag:'qa union neg',rating:-5})
+  const excludedKeys=(await run('SELECT record_id FROM games')).map(row=>row.record_id).filter(id=>!fixtureIds.includes(id))
+  const args={mode:'update',weights:{updateTags:1},excludedKeys}
+  const expected=['202','203','200','204','205']
+  expect((await getLocalQueue(dbIndex.db,args)).candidateKeys).toEqual(expected)
+  expect((await getLocalQueue(dbIndex.db,{...args,updateSnapshot:true})).entries.map(row=>String(row.record_id))).toEqual(expected)
+})

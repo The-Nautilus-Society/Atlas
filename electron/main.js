@@ -996,6 +996,7 @@ async function installSelectedWindowsRelease(ctx,version) {
     getInstalledVersionForBranch(context.branch)===context.baseline&&!hasPendingAppUpdate(path.dirname(process.execPath))
   try {
     return await installSelectedRelease({context,version,isCurrent,
+      preflight:()=>{if(updateMaintenanceBusy(ctx))throw Error('Finish active imports, inspections or database maintenance before restarting.')},
       verify:(target,branch)=>verifyOfficialRelease({repoUrl:appRepo.repoUrl,version:target,branch,
         signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])}),
       confirm:async(target,selected)=>{
@@ -1026,13 +1027,17 @@ async function installWindowsUpdate(ctx) {
 
 // Both explicit actions use the identical cold backup/activation boundary.
 // The target-specific validity check protects against concurrent latest checks.
+function updateMaintenanceBusy(ctx) {
+  return activeImportSession || activeScanSession || activeLibraryValidation || ctx.isInstallInProgress?.() ||
+    hasPendingBackup(dataDir) || getRestoreRequest(dataDir) || getRestoreJournal(dataDir)
+}
+
 async function activateWindowsUpdate(ctx,staged,baseline,valid) {
-  const busy = () => activeImportSession || activeScanSession || activeLibraryValidation || ctx.isInstallInProgress?.()
-  if (busy() || hasPendingBackup(dataDir) || getRestoreRequest(dataDir) || getRestoreJournal(dataDir)) return { success: false, error: 'Finish active imports, inspections or database maintenance before restarting.' }
+  if (updateMaintenanceBusy(ctx)) return { success: false, error: 'Finish active imports, inspections or database maintenance before restarting.' }
   // Only explicit latest-install actions or a natively confirmed exact
   // selection reach here. The download-only action never activates.
   const manager = require('./downloads/downloadManager')
-  if (busy() || hasPendingBackup(dataDir) || getRestoreRequest(dataDir) || getRestoreJournal(dataDir) || !valid() || !manager.beginUpdateMaintenance()) return { success: false, error: 'Atlas has active work or the selected update changed. Wait for it to finish and try again.' }
+  if (updateMaintenanceBusy(ctx) || !valid() || !manager.beginUpdateMaintenance()) return { success: false, error: 'Atlas has active work or the selected update changed. Wait for it to finish and try again.' }
   try {
     scheduleWindowsUpdate({ install: path.dirname(process.execPath), workspace: staged.workspace, currentVersion: app.getVersion(), nextVersion: staged.version,
       baseline, key: loadWindowsUpdatePin() })
