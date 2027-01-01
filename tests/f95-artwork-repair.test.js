@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import sqlite3 from 'sqlite3'
+import {gifFixture} from './fixtures/animated-artwork.js'
 
 const { processF95Artwork, withWishlistArtwork, readLocalMetadata } = require('../electron/db/f95ArtworkRepair')
 const cdn = 'https://attachments.f95zone.to/2023/02/'
@@ -322,4 +323,84 @@ it('retains an old WebP on a persistent Windows lock and reports the reason afte
     expect(await fs.readFile(absolute)).toEqual(webp)
     expect(await fs.readFile(path.join(base, 'data/images/1/old.avif'))).toEqual(avif)
   } finally { mock.mockRestore() }
+})
+
+it('corrects valid AVIF bytes with misleading suffix offline and does not fetch them again',async()=>{
+  const wrong=await put('old-avif',avif,'data/images/1/old-avif.webp')
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)',[wrong,files.banner])
+  const download=vi.fn(async()=>{throw Error('No network expected')})
+  const listArtwork=async id=>new Set(id==='101'?[files.banner]:[])
+  expect(await run({repair:false,download,listArtwork})).toMatchObject({avif:1,candidates:1,replaced:0})
+  expect(await fs.readFile(path.join(base,wrong))).toEqual(avif)
+  expect(await run({repair:true,download,listArtwork})).toMatchObject({renamedAvif:1,replaced:1})
+  expect(await query('SELECT path FROM previews')).toEqual([{path:'data/images/1/old-avif.avif'}])
+  expect(await fs.readFile(path.join(base,'data/images/1/old-avif.avif'))).toEqual(avif)
+  expect(download).not.toHaveBeenCalled()
+  expect(await run({repair:true,download,listArtwork})).toMatchObject({replaced:0,candidates:0})
+})
+
+it('stop before or during download retains the old image and reference',async()=>{
+  const old=await put('cancel',webp)
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)',[old,files.banner])
+  const listArtwork=async id=>new Set(id==='101'?[files.banner]:[])
+  const first=new AbortController(), download=vi.fn(async()=>avif)
+  expect(await run({repair:true,signal:first.signal,download,listArtwork,onProgress:p=>{if(p.phase==='scan')first.abort()}})).toMatchObject({cancelled:true,replaced:0})
+  expect(download).not.toHaveBeenCalled()
+  const second=new AbortController()
+  expect(await run({repair:true,signal:second.signal,download:async()=>{second.abort();return avif},listArtwork})).toMatchObject({cancelled:true,replaced:0})
+  expect(await query('SELECT path FROM previews')).toEqual([{path:old}])
+  expect(await fs.readFile(path.join(base,old))).toEqual(webp)
+  expect(await fs.readdir(path.dirname(path.join(base,old)))).toEqual([path.basename(old)])
+})
+
+
+it('converts saved animated GIF offline only when smaller and keeps existing native animated WebP byte-exact',async()=>{
+  const gif=await gifFixture()
+  const good=await require('../electron/utils/animatedArtwork').gifToSmallerWebp(gif)
+  const original=await put('gif',gif,'data/images/1/banner_f95_animated.gif')
+  const existing=await put('webp',good.bytes,'data/images/1/preview_f95_003_animated.webp')
+  await query('INSERT INTO banners VALUES (1, ?, ?, ?)',[original,files.banner,'animated'])
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)',[existing,files.ready])
+  const download=vi.fn(async()=>{throw Error('No network expected')})
+  const listArtwork=async id=>new Set(id==='101'?[files.banner,files.ready]:[])
+  const first=await run({repair:true,listArtwork,download})
+  expect(first).toMatchObject({convertedGif:1,animatedWebp:1,replaced:1,bytesSaved:gif.length-good.bytes.length})
+  expect(await query('SELECT path,type FROM banners')).toEqual([{path:'data/images/1/banner_f95_animated.webp',type:'animated'}])
+  await expect(fs.stat(path.join(base,original))).rejects.toMatchObject({code:'ENOENT'})
+  expect(await fs.readFile(path.join(base,'data/images/1/banner_f95_animated.webp'))).toEqual(good.bytes)
+  expect(await fs.readFile(path.join(base,existing))).toEqual(good.bytes)
+  expect(await run({repair:true,listArtwork,download})).toMatchObject({convertedGif:0,animatedWebp:2,replaced:0})
+  expect(download).not.toHaveBeenCalled()
+})
+
+it('does not restore a missing animated path with a still AVIF',async()=>{
+  await fs.mkdir(path.join(base,'data/images/1'),{recursive:true})
+  const original='data/images/1/banner_f95_animated.webp'
+  await query('INSERT INTO banners VALUES (1, ?, ?, ?)',[original,files.banner,'animated'])
+  expect(await run({repair:true,listArtwork:async id=>new Set(id==='101'?[files.banner]:[]),download:async()=>avif})).toMatchObject({restored:0,replaced:0})
+  expect(await query('SELECT path FROM banners')).toEqual([{path:original}])
+  expect(await fs.readdir(path.join(base,'data/images/1'))).toEqual([])
+})
+
+
+it('cancellation after a staged reference write rolls back the transaction and retains original',async()=>{
+  const old=await put('cancel-transaction',webp)
+  await query('INSERT INTO previews VALUES (1, ?, ?, 0)',[old,files.banner])
+  const controller=new AbortController()
+  const originalRun=db.run
+  db.run=function(sql,params,callback){
+    if(sql.startsWith('UPDATE previews SET path'))return originalRun.call(this,sql,params,function(err){
+      controller.abort()
+      callback.call(this,err)
+    })
+    return originalRun.apply(this,arguments)
+  }
+  try{
+    expect(await run({repair:true,signal:controller.signal,
+      listArtwork:async id=>new Set(id==='101'?[files.banner]:[]),download:async()=>avif}))
+      .toMatchObject({cancelled:true,replaced:0})
+    expect(await query('SELECT path FROM previews')).toEqual([{path:old}])
+    expect(await fs.readFile(path.join(base,old))).toEqual(webp)
+    expect(await fs.readdir(path.dirname(path.join(base,old)))).toEqual([path.basename(old)])
+  }finally{db.run=originalRun}
 })

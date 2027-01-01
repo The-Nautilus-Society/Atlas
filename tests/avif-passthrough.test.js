@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
+import {gifFixture} from './fixtures/animated-artwork.js'
 
 // #244: F95zone serves AVIF bytes even behind .png/.jpg URLs. AVIF is meant to
 // be on the "already compressed, store verbatim" path, but sharp reports AVIF
@@ -129,4 +130,34 @@ it('stores animated GIFs verbatim and reuses both downloaded animations (#229)',
   } finally {
     get.mockRestore()
   }
+})
+
+
+it('F95 GIF download preserves full animation via smaller WebP and never re-encodes native WebP',async()=>{
+  const gif=await gifFixture(), converted=await require('../electron/utils/animatedArtwork').gifToSmallerWebp(gif)
+  const [one,two]=await __testables.writeStillImages(gif,[
+    {basePath:path.join(dir,'gif_sc'),targetWidth:100},
+    {basePath:path.join(dir,'gif_mc'),targetWidth:240}
+  ],true)
+  expect(path.extname(one)).toBe('.webp')
+  expect(fs.readFileSync(one)).toEqual(converted.bytes)
+  expect(fs.readFileSync(two)).toEqual(converted.bytes)
+  const [native]=await __testables.writeStillImages(converted.bytes,[{basePath:path.join(dir,'native_animated'),targetWidth:100}],true)
+  expect(fs.readFileSync(native)).toEqual(converted.bytes)
+})
+
+
+it('sniffs a newly fetched animated WebP behind a JPG URL, saves source animation verbatim without a second fetch',async()=>{
+  const bytes=(await require('../electron/utils/animatedArtwork').gifToSmallerWebp(await gifFixture())).bytes
+  const get=vi.spyOn(axios,'get').mockResolvedValue({status:200,data:bytes,headers:{}})
+  const preview=vi.fn()
+  try{
+    const result=await downloadImages(230,230,()=>{},false,true,'Unlimited',false,dir,async()=>null,
+      async()=>['https://example.invalid/animation.jpg'],vi.fn(),preview)
+    expect(result.errors).toEqual([])
+    const relative=preview.mock.calls[0][1]
+    expect(relative).toMatch(/_animated\.webp$/)
+    expect(fs.readFileSync(path.join(dir,'images','230',path.basename(relative)))).toEqual(bytes)
+    expect(get).toHaveBeenCalledTimes(1)
+  }finally{get.mockRestore()}
 })

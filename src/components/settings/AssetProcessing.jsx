@@ -41,6 +41,7 @@ export default function AssetProcessing() {
     }
   }
 
+  const stop=async()=>{try{await window.electronAPI.cancelF95Artwork()}catch(err){setRequestError(err.message||'Could not stop asset processing.')}}
   const { progress, result } = job
   const running = job.running || starting
   const error = job.error || requestError
@@ -50,7 +51,7 @@ export default function AssetProcessing() {
   const progressLabel = refreshing ? 'Titles processed' : 'Image records scanned'
   const status = counted
     ? refreshing
-      ? `Checking catalog artwork: ${progress.processed.toLocaleString()} of ${progress.total.toLocaleString()} finished${progress.imagesTotal > 0 ? ` · Image ${progress.image.toLocaleString()} of ${progress.imagesTotal.toLocaleString()} for the current title` : ''}`
+      ? `${progress.localRepair?'Repairing saved artwork':'Checking catalog artwork'}: ${progress.processed.toLocaleString()} of ${progress.total.toLocaleString()} finished${progress.imagesTotal > 0 ? ` · Image ${progress.image.toLocaleString()} of ${progress.imagesTotal.toLocaleString()} for the current title` : ''}`
       : progress.reusing
         ? `Reusing recent scan for unchanged files: ${progress.processed.toLocaleString()} of ${progress.total.toLocaleString()} records checked`
         : `Scanning image records: ${progress.processed.toLocaleString()} of ${progress.total.toLocaleString()}`
@@ -75,18 +76,25 @@ export default function AssetProcessing() {
             aria-describedby="f95-image-repair-help" disabled={!!running} onClick={() => run(true)}>
             Refresh links and repair images
           </button>
-          <p id="f95-image-repair-help" className="text-xs text-muted">Uses your synced AtlasDB artwork list. New screenshots follow your source priority; existing F95 artwork is replaced only after saving a verified AVIF.</p>
+          <p id="f95-image-repair-help" className="text-xs text-muted">Uses your synced AtlasDB artwork list. New screenshots follow your source priority; Existing F95 artwork is replaced only after saving a verified AVIF or a smaller, lossless animated WebP. Native AVIF bytes with legacy extensions are corrected locally.</p>
         </div>
       </div>
       <div className="text-sm" aria-live="polite">
-        {running && <p>{status}</p>}
+        {running && <p>{job.stopping?'Stopping safely…':status}</p>}
+        {running&&<button type="button" disabled={job.stopping||!job.running} onClick={stop} className="px-3 py-1 bg-button rounded disabled:opacity-50">Stop asset processing</button>}
         {error && <p className="text-danger">{error}</p>}
         {!running && result && (
           <>
-            {!result.repair && <p>Scan complete. No artwork files changed.</p>}
-            <p>{result.checked.toLocaleString()} images checked · {result.avif.toLocaleString()} already AVIF · {result.candidates.toLocaleString()} repair candidates</p>
+            {!result.repair && <p>{result.cancelled?'Scan stopped. No artwork files changed.':'Scan complete. No artwork files changed.'}</p>}
+            {result.cancelled&&result.repair&&<p>Stopped safely. Finished replacements are kept; unfinished artwork was not changed.</p>}
+            <p>{result.checked.toLocaleString()} images checked · {result.avif.toLocaleString()} already AVIF · {result.candidates.toLocaleString()} repair candidates
+              {result.animatedWebp>0&&` · ${result.animatedWebp.toLocaleString()} animated WebP kept`}
+              {result.gifCandidates>0&&` · ${result.gifCandidates.toLocaleString()} animated GIF candidates`}</p>
             {result.repair && <p>
               {result.refreshed.toLocaleString()} of {result.titles.toLocaleString()} titles with catalog artwork · {result.replaced.toLocaleString()} replaced · {result.kept.toLocaleString()} kept · {result.added.toLocaleString()} new images added
+              {result.renamedAvif>0 && ` · ${result.renamedAvif.toLocaleString()} AVIF extensions corrected locally`}
+              {result.convertedGif>0 && ` · ${result.convertedGif.toLocaleString()} animated GIFs converted`}
+              {result.bytesSaved>0 && ` · ${result.bytesSaved.toLocaleString()} bytes saved by local conversion`}
               {result.restored > 0 && ` · ${result.restored.toLocaleString()} missing files restored`}
               {result.noCatalogArtwork > 0 && ` · ${result.noCatalogArtwork.toLocaleString()} titles had no F95 artwork listed`}
               {result.reused > 0 && ` · Reused formats for ${result.reused.toLocaleString()} unchanged images`}

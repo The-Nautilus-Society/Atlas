@@ -819,6 +819,7 @@ module.exports = function registerMediaHandlers(ctx) {
   })
 
   let artworkJob = { revision: 0, running: false, progress: null, result: null, error: '' }
+  let artworkAbort=null
 
   // Keep progress in the main process so closing or changing Settings views
   // does not discard the running job or its last result.
@@ -834,15 +835,23 @@ module.exports = function registerMediaHandlers(ctx) {
   // Hydrate a newly mounted Settings view without starting another scan.
   ipcMain.handle('get-f95-artwork-state', () => artworkJob)
 
+  // Stop admitting work or committing unfinished replacements without interrupting a committed transaction.
+  ipcMain.handle('cancel-f95-artwork',()=>{
+    if(!artworkAbort)return {success:false}
+    artworkAbort.abort();publishArtworkJob({stopping:true});return {success:true}
+  })
+
   // Asset processing is opt-in and never uses the catalog-wide Browse list.
   ipcMain.handle('process-f95-artwork', async (_event, { repair = false } = {}) => {
     if (artworkJob.running) return { success: false, error: 'Asset processing is already running.' }
-    publishArtworkJob({ running: true, progress: null, result: null, error: '' })
+    const controller=new AbortController()
+    artworkAbort=controller
+    publishArtworkJob({ running: true, stopping:false, progress: null, result: null, error: '' })
     try {
       let wishlistChanged = false
       let wishlistArtworkEntries
       const result = await processF95Artwork({
-        db: liveMediaDb(), base: getAssetBasePath(), repair: repair === true,
+        db: liveMediaDb(), base: getAssetBasePath(), repair: repair === true, signal:controller.signal,
         canDownloadArtwork: async ({ recordId, threadId, kind }) => {
           const sourceOrder = getMetadataSourceOrder()
           const wishlistId = /^wishlist:(\d+)$/.exec(String(recordId))?.[1]
@@ -885,12 +894,12 @@ module.exports = function registerMediaHandlers(ctx) {
           if (!win.isDestroyed()) win.webContents.send('wishlist-updated', { source: 'asset-processing' })
         }
       }
-      publishArtworkJob({ running: false, result: { ...result, repair: repair === true } })
+      publishArtworkJob({ running: false, stopping:false, result: { ...result, repair: repair === true } })
       return { success: true, ...result }
     } catch (err) {
-      publishArtworkJob({ running: false, error: err.message })
+      publishArtworkJob({ running: false, stopping:false, error: err.message })
       return { success: false, error: err.message }
-    }
+    } finally { if(artworkAbort===controller)artworkAbort=null }
   })
 
   ipcMain.handle('delete-banner', async (event, recordId) => {
