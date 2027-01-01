@@ -1941,7 +1941,7 @@ async function recommendationPreview(){
       await card('QA Installed Current').first().click()
       await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
       await main.getByRole('button',{name:'QA Unified Studio',exact:true}).first().click()
-      const page=main.getByRole('region',{name:'Creator page'})
+      const page=main.getByRole('region',{name:'Creator page',exact:true})
       await page.getByRole('heading',{name:'QA Unified Studio',exact:true}).waitFor()
       await page.getByText('Review source candidates (1)',{exact:true}).click()
       await page.getByText(/f95 thread #900006/).waitFor()
@@ -1966,7 +1966,7 @@ async function recommendationPreview(){
       await card('QA Installed Current').first().click()
       await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
       await main.getByRole('button',{name:'QA Team',exact:true}).first().click()
-      const page=main.getByRole('region',{name:'Creator page'})
+      const page=main.getByRole('region',{name:'Creator page',exact:true})
       await page.getByRole('heading',{name:'QA Team',exact:true}).waitFor()
       await page.getByRole('region',{name:'Installed titles'}).getByRole('button',{name:'Open QA Installed Current'}).waitFor()
       await page.getByRole('region',{name:'Not installed titles'}).waitFor()
@@ -1974,32 +1974,34 @@ async function recommendationPreview(){
       await page.getByRole('button',{name:/Back to title/}).click()
       await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
     })
-    await check('Actual creator cards and bounded previews respond to wide and narrow windows',async()=>{
+    await check('Actual creator highlights settings resize, fit, hide and survive a restart',async()=>{
       await close()
       assert.equal(spawnSync('python',['qa/seed_browse_fixture.py',root,'--creator-refine'],{stdio:'inherit'}).status,0)
       await launch()
-      await nav('Library').click()
-      await card('QA Installed Current').first().click()
-      await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
-      await main.getByRole('button',{name:'QA Team',exact:true}).first().click()
-      const page=main.getByRole('region',{name:'Creator page'})
+      // The user enters the creator page from a real title, not a settings page.
+      const openCreator=async()=>{
+        await nav('Library').click()
+        await card('QA Installed Current').first().click()
+        await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
+        await main.getByRole('button',{name:'QA Team',exact:true}).first().click()
+        const page=main.getByRole('region',{name:'Creator page',exact:true})
+        await page.getByRole('heading',{name:'QA Team',exact:true}).waitFor()
+        return page
+      }
+      const page=await openCreator()
       const installed=page.getByRole('region',{name:'Installed titles'})
-      const missing=page.getByRole('region',{name:'Not installed titles'})
       const highlights=page.getByRole('region',{name:'Creator highlights'})
-      await installed.getByRole('button',{name:'Open QA Installed Current'}).waitFor()
-      await missing.getByRole('button',{name:'Open QA Owned Missing'}).waitFor()
-      await highlights.waitFor()
       const cards=page.getByRole('button',{name:/^Open QA /})
       const previewTiles=highlights.getByRole('button',{name:/^Open preview from /})
-      await eventually(async()=>await cards.count()===7&&await previewTiles.count()===12,'Creator page did not show all seven title cards and twelve bounded previews')
-      const labels=await previewTiles.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')))
-      assert.equal(new Set(labels).size,6,'Expected six source titles rather than repeated images from one title')
-      assert(labels.slice(0,6).every((label,index)=>labels[index+6]===label),'Highlights must round-robin between titles')
-      // Every thumbnail comes from the neutral downloaded fixture, not an
-      // external provider or the title's existing custom preview uploads.
-      await previewTiles.first().scrollIntoViewIfNeeded()
-      await eventually(async()=>await previewTiles.first().locator('img').evaluate(img=>img.complete&&img.naturalWidth>0),'Cached creator art did not decode')
-      assert(await previewTiles.locator('img').evaluateAll(images=>images.length===12&&images.every(img=>img.loading==='lazy'&&img.src.startsWith('atlas-media:'))))
+      await installed.getByRole('button',{name:'Open QA Installed Current'}).waitFor()
+      await page.getByRole('region',{name:'Not installed titles'}).getByRole('button',{name:'Open QA Owned Missing'}).waitFor()
+      await eventually(async()=>await cards.count()===13&&await previewTiles.count()>=12,'Creator page did not show all thirteen title cards and bounded previews')
+      const gear=page.getByRole('button',{name:'Creator page settings'})
+      await gear.click()
+      const enabled=page.getByRole('checkbox',{name:'Show creator highlights'})
+      const columns=page.getByRole('combobox',{name:'Highlight columns'})
+      const fit=page.getByRole('checkbox',{name:'Fill available creator space'})
+      await eventually(async()=>await enabled.isEnabled()&&await enabled.isChecked()&&await columns.inputValue()==='auto'&&await fit.isChecked(),'Creator preferences did not load their defaults')
       const original=await app.evaluate(({BrowserWindow})=>{
         const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('index.html'))
         return {size:w.getSize(),minimum:w.getMinimumSize()}
@@ -2009,33 +2011,81 @@ async function recommendationPreview(){
         if(minimum)w.setMinimumSize(...minimum)
         w.setSize(width,height)
       },{width,height,minimum})
-      const measure=()=>page.evaluate(el=>{
+      const measure=target=>target.evaluate(el=>{
         const title=el.querySelector('[aria-label="Installed titles"]'),preview=el.querySelector('[aria-label="Creator highlights"]')
         const notInstalled=el.querySelector('[aria-label="Not installed titles"]')
-        const cards=[...title.querySelectorAll('button')],first=cards[0].getBoundingClientRect()
-        const left=title.getBoundingClientRect(),right=preview.getBoundingClientRect(),bottom=notInstalled.getBoundingClientRect().bottom
-        return {windowWidth:innerWidth,cardWidth:first.width,cardHeight:first.height,left:left.right,right:right.left,
-          highlightTop:right.top,titlesBottom:bottom,previewColumns:getComputedStyle(preview.querySelector('.grid')).gridTemplateColumns.split(' ').length}
+        const first=title.querySelector('button').getBoundingClientRect(),left=title.getBoundingClientRect()
+        const right=preview?.getBoundingClientRect(),grid=preview?.querySelector('[data-testid="creator-highlights-grid"]')
+        const tile=grid?.querySelector('button')?.getBoundingClientRect()
+        const previewColumns=grid?getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length:0
+        const available=grid?title.parentElement.getBoundingClientRect().bottom-grid.getBoundingClientRect().top:0
+        const expectedFit=available>0&&tile?.height?Math.max(12,Math.min(24,previewColumns*Math.floor((available+8)/(tile.height+8)))):12
+        return {windowWidth:innerWidth,cardWidth:first.width,cardHeight:first.height,left:left.right,right:right?.left,
+          titleWidth:left.width,highlightTop:right?.top,titlesBottom:notInstalled.getBoundingClientRect().bottom,
+          previewWidth:tile?.width||0,previewColumns,expectedFit}
       })
       try{
         await resize({width:1600,height:1000})
-        const wide=await eventually(async()=>{const g=await measure();return g.windowWidth>=1280&&g.right>=g.left&&g.cardWidth>=299&&g.cardWidth<=481&&g.previewColumns>=2&&g.previewColumns<=3&&g},'Wide creator layout did not put 2–3 preview columns alongside large title cards')
+        const wide=await eventually(async()=>{const g=await measure(page);return g.windowWidth>=1280&&g.right>=g.left&&g.cardWidth>=299&&g.cardWidth<=481&&g.previewColumns===2&&g.previewWidth>=215&&g},'Auto highlights did not use two larger preview columns beside title cards')
         assert(wide.cardHeight>170)
+        // More titles create a tall neighboring column. Auto-fit must expand
+        // highlights beyond the standard twelve without an unbounded gallery.
+        // At unusually wide title grids there can be fewer rows; use a
+        // narrower but still side-by-side window if necessary.
+        if(wide.expectedFit<=12)await resize({width:1400,height:1000})
+        await eventually(async()=>{const g=await measure(page),n=await previewTiles.count();return g.expectedFit>12&&n===g.expectedFit},'Fit to available creator space did not match the larger bounded preview count')
+        await resize({width:1600,height:1000})
+        const labels=await previewTiles.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')))
+        assert.equal(new Set(labels).size,6,'Expected six source titles rather than repeated images from one title')
+        assert(labels.slice(0,6).every((label,index)=>labels[index+6]===label),'Highlights must round-robin between titles')
+        await previewTiles.first().scrollIntoViewIfNeeded()
+        await eventually(async()=>await previewTiles.first().locator('img').evaluate(img=>img.complete&&img.naturalWidth>0),'Cached creator art did not decode')
+        assert(await previewTiles.locator('img').evaluateAll(images=>images.length<=24&&images.every(img=>img.loading==='lazy'&&img.src.startsWith('atlas-media:'))))
         await page.getByRole('heading',{name:'QA Team',exact:true}).scrollIntoViewIfNeeded()
-        await shot(main,'creator-page-wide-highlights')
-        // The production minimum is wider than the XL media-query breakpoint.
-        // Relax only this disposable test window to exercise the smaller layout;
-        // no production minimum-size behavior or saved setting is changed.
+        await shot(main,'creator-page-wide-fit-highlights')
+        await fit.uncheck()
+        await eventually(async()=>await previewTiles.count()===12,'Disabling fit did not restore the standard preview count')
+        await columns.selectOption('1')
+        const single=await eventually(async()=>{const g=await measure(page);return g.previewColumns===1&&g.previewWidth>wide.previewWidth&&g},'Explicit single-column mode did not enlarge previews')
+        assert(single.previewWidth>wide.previewWidth)
+        await shot(main,'creator-page-single-column-highlights')
+        // The production minimum may be wider than the XL breakpoint. Relax
+        // only the disposable QA window, then restore the real minimum.
+        await columns.selectOption('auto')
         await resize({width:1050,height:900,minimum:[900,700]})
-        const narrow=await eventually(async()=>{const g=await measure();return g.windowWidth<1280&&g.highlightTop>=g.titlesBottom&&g.cardWidth>=299&&g.cardWidth<=481&&g},'Narrow creator layout did not move highlights beneath titles')
+        const narrow=await eventually(async()=>{const g=await measure(page);return g.windowWidth<1280&&g.highlightTop>=g.titlesBottom&&g.cardWidth>=299&&g.cardWidth<=481&&g.previewColumns<=2&&g},'Narrow auto layout did not move larger previews beneath the titles')
         assert(narrow.cardHeight>170)
-        assert.deepEqual(await previewTiles.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),labels)
         await highlights.scrollIntoViewIfNeeded()
         await shot(main,'creator-page-narrow-highlights')
+        await resize({width:1600,height:1000})
+        await columns.selectOption('1')
+        await enabled.uncheck()
+        await highlights.waitFor({state:'hidden'})
+        const hidden=await eventually(async()=>{const g=await measure(page);return g.titleWidth>wide.titleWidth&&g},'Turning highlights off did not return space to title cards')
+        assert.equal(hidden.previewColumns,0)
+        await gear.waitFor()
+        await eventually(async()=>{const cfg=await api(main,'getConfig');return String(cfg.Appearance.creatorHighlightsEnabled)==='false'&&String(cfg.Appearance.creatorHighlightsColumns)==='1'&&String(cfg.Appearance.creatorHighlightsFit)==='false'},'Creator-page preferences were not saved')
       }finally{
         await resize({width:original.size[0],height:original.size[1],minimum:original.minimum})
       }
-      await page.getByRole('button',{name:/Back to title/}).click()
+      // Restart confirms these preferences are global config, not per-page state.
+      await close()
+      await launch()
+      const reopened=await openCreator()
+      assert.equal(await reopened.getByRole('region',{name:'Creator highlights'}).count(),0)
+      await reopened.getByRole('button',{name:'Creator page settings'}).click()
+      const reopenedEnabled=reopened.getByRole('checkbox',{name:'Show creator highlights'})
+      const reopenedColumns=reopened.getByRole('combobox',{name:'Highlight columns'})
+      const reopenedFit=reopened.getByRole('checkbox',{name:'Fill available creator space'})
+      await eventually(async()=>await reopenedEnabled.isEnabled()&&!await reopenedEnabled.isChecked()&&await reopenedColumns.inputValue()==='1'&&!await reopenedFit.isChecked(),'Creator highlight settings did not survive restart')
+      await reopenedEnabled.check()
+      const reopenedHighlights=reopened.getByRole('region',{name:'Creator highlights'})
+      await reopenedHighlights.waitFor()
+      await eventually(async()=>await reopenedHighlights.getByRole('button',{name:/^Open preview from /}).count()===12&&(await measure(reopened)).previewColumns===1,'Re-enabling highlights after restart did not restore one-column previews')
+      await reopenedColumns.selectOption('auto')
+      await reopenedFit.check()
+      await eventually(async()=>{const cfg=await api(main,'getConfig');return String(cfg.Appearance.creatorHighlightsEnabled)==='true'&&cfg.Appearance.creatorHighlightsColumns==='auto'&&String(cfg.Appearance.creatorHighlightsFit)==='true'},'Default creator highlight preferences were not restored')
+      await reopened.getByRole('button',{name:/Back to title/}).click()
       await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
     })
     await check('Actual creator settings full list filters, sorts, virtualizes and reviews exact credits without edits',async()=>{
@@ -2054,7 +2104,7 @@ async function recommendationPreview(){
       await overview.getByLabel('Filter source').selectOption('local')
       await overview.getByLabel('Sort creator list').selectOption('count')
       await eventually(async()=>await rows.first().getAttribute('aria-label')==='Review QA Team · local','Most titles did not sort local creator count first')
-      assert.match(await rows.first().innerText(),/7$/)
+      assert.match(await rows.first().innerText(),/13$/)
       await overview.getByLabel('Filter source').selectOption('atlas')
       await overview.getByLabel('Sort creator list').selectOption('name')
       await overview.getByLabel('Filter creator list').fill('QA Overview Studio')

@@ -231,6 +231,10 @@ const buildDefaultConfig = (dataDir = '') => ({
     layout: 'sidebar',
     detailLayout: '{"rows":[{"type":"columns","columns":[{"mode":"flex"},{"mode":"fixed","px":220},{"mode":"fixed","px":320}],"cells":[["description","videos","previews"],["cover","tags"],["details","versions"]]},{"type":"full","panels":["related"]}]}',
     detailPanelPrefs: '{}',
+    // Creator highlights are a global appearance preference, not per-title metadata.
+    creatorHighlightsEnabled: true,
+    creatorHighlightsColumns: 'auto',
+    creatorHighlightsFit: true,
     detailMetadataFields: '["Total Playtime","Developer","Release Date","Engine","Language","OS"]',
     detailRelatedSplit: false,
     detailRelatedBannerSize: 'normal',

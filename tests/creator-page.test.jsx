@@ -72,12 +72,13 @@ test('creator highlights sample a bounded mix of titles without delaying title c
   render(<CreatorPage game={{record_id:1}} browseAvailable onBack={()=>{}} onOpenGame={open}/>)
   const card=await screen.findByRole('button',{name:'Open Installed 1'})
   expect(card.querySelector('img').loading||card.querySelector('img').getAttribute('loading')).toBe('lazy')
+  await screen.findByRole('region',{name:'Creator highlights'})
   expect(getPreviewsMeta.mock.calls.map(([id])=>id)).toEqual([1,11,2,12])
   expect(getBrowsePreviewUrls.mock.calls.map(([row])=>row.atlas_id)).toEqual([21,22])
   expect(ensureSteamBrowseMedia).not.toHaveBeenCalled()
   await act(async()=>resolveFirst())
   const highlights=screen.getByRole('region',{name:'Creator highlights'})
-  const tiles=within(highlights).getAllByRole('button')
+  const tiles=within(highlights).getAllByRole('button',{name:/^Open preview from /})
   expect(tiles).toHaveLength(12)
   expect(tiles.slice(0,6).map(tile=>tile.getAttribute('aria-label'))).toEqual([
     'Open preview from Installed 1','Open preview from Owned 1','Open preview from Catalog 1',
@@ -95,9 +96,111 @@ test('creator highlights discard pending preview results after source access cha
   window.electronAPI={getCreatorPage,getBrowsePreviewUrls,onMetadataChanged:callback=>{refresh=callback;return ()=>{}}}
   render(<CreatorPage game={{record_id:1}} browseAvailable onBack={()=>{}} onOpenGame={()=>{}}/>)
   await screen.findByRole('button',{name:'Open Restricted QA'})
+  await screen.findByRole('region',{name:'Creator highlights'})
   expect(getBrowsePreviewUrls).toHaveBeenCalledTimes(1)
   allowed=false
   await act(async()=>refresh())
   await act(async()=>resolvePreview(['https://media.test/old-preview.jpg']))
   expect(screen.queryByRole('button',{name:'Open preview from Restricted QA'})).toBeNull()
+})
+
+
+test('creator settings are accessible while highlights are off and restore global saved columns and fill',async()=>{
+  let resolveConfig
+  let appearance={creatorHighlightsEnabled:false,creatorHighlightsColumns:'1',creatorHighlightsFit:false}
+  const getConfig=vi.fn(()=>new Promise(resolve=>{resolveConfig=()=>resolve({Appearance:appearance})}))
+  const saveSettings=vi.fn(async patch=>{appearance={...appearance,...patch.Appearance};return {success:true}})
+  const getCreatorPage=vi.fn(async()=>({identity:'creator-id:1',name:'Creator',creatorId:1,
+    installed:[{record_id:1,title:'Installed'}],owned:[],catalog:[],totals:{installed:1,owned:0,catalog:0},offset:0,limit:100,browseAvailable:true}))
+  const getPreviewsMeta=vi.fn(async()=>Array.from({length:4},(_,i)=>({type:'image',url:`https://media.test/one/shot-${i}.jpg`})))
+  window.electronAPI={getCreatorPage,getConfig,saveSettings,getPreviewsMeta}
+  const view=render(<CreatorPage game={{record_id:1}} browseAvailable onBack={()=>{}} onOpenGame={()=>{}}/>)
+  await screen.findByRole('button',{name:'Open Installed'})
+  expect(getPreviewsMeta).not.toHaveBeenCalled()
+  await act(async()=>resolveConfig())
+  expect(getPreviewsMeta).not.toHaveBeenCalled()
+  expect(screen.queryByRole('region',{name:'Creator highlights'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'Creator page settings'}))
+  const panel=screen.getByRole('region',{name:'Creator page settings'})
+  const enabled=within(panel).getByRole('checkbox',{name:'Show creator highlights'})
+  const columns=within(panel).getByRole('combobox',{name:'Highlight columns'})
+  const fit=within(panel).getByRole('checkbox',{name:'Fill available creator space'})
+  expect(enabled.checked).toBe(false);expect(columns.value).toBe('1');expect(fit.checked).toBe(false)
+  fireEvent.click(enabled)
+  await screen.findAllByRole('button',{name:'Open preview from Installed'})
+  expect(screen.getByTestId('creator-highlights-grid').style.gridTemplateColumns).toBe('minmax(0, 1fr)')
+  fireEvent.change(columns,{target:{value:'3'}})
+  fireEvent.click(fit)
+  await act(async()=>{})
+  expect(getPreviewsMeta).toHaveBeenCalledTimes(1)
+  expect(appearance).toMatchObject({creatorHighlightsEnabled:true,creatorHighlightsColumns:3,creatorHighlightsFit:true})
+  view.unmount()
+  render(<CreatorPage game={{record_id:2}} browseAvailable onBack={()=>{}} onOpenGame={()=>{}}/>)
+  await screen.findByRole('button',{name:'Open Installed'})
+  await act(async()=>resolveConfig())
+  fireEvent.click(screen.getByRole('button',{name:'Creator page settings'}))
+  expect(screen.getByRole('combobox',{name:'Highlight columns'}).value).toBe('3')
+  expect(screen.getByRole('checkbox',{name:'Fill available creator space'}).checked).toBe(true)
+})
+
+test('turning highlights off drops pending media and reenabling starts only the new read',async()=>{
+  let resolveOld,resolveNew
+  const getConfig=vi.fn(async()=>({Appearance:{creatorHighlightsEnabled:true,creatorHighlightsColumns:'auto',creatorHighlightsFit:true}}))
+  const saveSettings=vi.fn(async()=>({success:true}))
+  const getCreatorPage=vi.fn(async()=>({identity:'creator-id:1',name:'Creator',creatorId:1,installed:[{record_id:1,title:'Installed'}],owned:[],catalog:[],totals:{installed:1,owned:0,catalog:0},offset:0,limit:100,browseAvailable:true}))
+  const getPreviewsMeta=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{resolveOld=resolve})).mockImplementationOnce(()=>new Promise(resolve=>{resolveNew=resolve}))
+  window.electronAPI={getCreatorPage,getConfig,saveSettings,getPreviewsMeta}
+  render(<CreatorPage game={{record_id:1}} browseAvailable onBack={()=>{}} onOpenGame={()=>{}}/>)
+  await screen.findByRole('region',{name:'Creator highlights'})
+  fireEvent.click(screen.getByRole('button',{name:'Creator page settings'}))
+  const enabled=screen.getByRole('checkbox',{name:'Show creator highlights'})
+  fireEvent.click(enabled)
+  expect(screen.queryByRole('region',{name:'Creator highlights'})).toBeNull()
+  await act(async()=>resolveOld([{type:'image',url:'https://media.test/stale.jpg'}]))
+  expect(screen.queryByRole('region',{name:'Creator highlights'})).toBeNull()
+  expect(getPreviewsMeta).toHaveBeenCalledTimes(1)
+  fireEvent.click(enabled)
+  await screen.findByRole('region',{name:'Creator highlights'})
+  await act(async()=>resolveNew([{type:'image',url:'https://media.test/current.jpg'}]))
+  const tile=await screen.findByRole('button',{name:'Open preview from Installed'})
+  expect(tile.querySelector('img').src).toBe('https://media.test/current.jpg')
+  expect(getPreviewsMeta).toHaveBeenCalledTimes(2)
+})
+
+
+test('creator fit height and Show more use the same bounded media sample instead of refetching',async()=>{
+  let titleBottom=2400
+  const originalRect=HTMLElement.prototype.getBoundingClientRect
+  const geometry=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(){
+    if(this.dataset.testid==='creator-title-stack')return {bottom:titleBottom}
+    if(this.dataset.testid==='creator-highlights-grid')return {top:300,width:600}
+    if(this.getAttribute('aria-label')?.startsWith('Open preview from '))return {width:296,height:190}
+    return originalRect.call(this)
+  })
+  const installed=Array.from({length:8},(_,i)=>({record_id:i+1,title:`Title ${i+1}`}))
+  const getCreatorPage=vi.fn(async()=>({identity:'creator-id:2',name:'Creator',creatorId:2,installed,owned:[],catalog:[],
+    totals:{installed:8,owned:0,catalog:0},offset:0,limit:100,browseAvailable:true}))
+  const getPreviewsMeta=vi.fn(async id=>Array.from({length:8},(_,i)=>({type:'image',url:`https://media.test/${id}/shot-${i}.jpg`})))
+  const getConfig=vi.fn(async()=>({Appearance:{creatorHighlightsEnabled:true,creatorHighlightsColumns:'auto',creatorHighlightsFit:true}}))
+  const saveSettings=vi.fn(async()=>({success:true}))
+  window.electronAPI={getCreatorPage,getPreviewsMeta,getConfig,saveSettings}
+  try{
+    render(<CreatorPage game={{record_id:1}} browseAvailable onBack={()=>{}} onOpenGame={()=>{}}/>)
+    const highlights=await screen.findByRole('region',{name:'Creator highlights'})
+    const tiles=()=>within(highlights).queryAllByRole('button',{name:/^Open preview from /})
+    await screen.findByRole('button',{name:'Show more previews'})
+    expect(tiles()).toHaveLength(20)
+    expect(getPreviewsMeta).toHaveBeenCalledTimes(6)
+    titleBottom=420
+    fireEvent(window,new Event('resize'))
+    expect(tiles()).toHaveLength(12)
+    fireEvent.click(screen.getByRole('button',{name:'Creator page settings'}))
+    await act(async()=>fireEvent.click(screen.getByRole('checkbox',{name:'Fill available creator space'})))
+    titleBottom=4000
+    fireEvent(window,new Event('resize'))
+    expect(tiles()).toHaveLength(12)
+    fireEvent.click(screen.getByRole('button',{name:'Show more previews'}))
+    expect(tiles()).toHaveLength(24)
+    expect(getPreviewsMeta).toHaveBeenCalledTimes(6)
+  }finally{geometry.mockRestore()}
 })
