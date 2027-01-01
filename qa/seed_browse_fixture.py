@@ -19,7 +19,7 @@ if "--creator-refine" in sys.argv:
     fake_exe = game_path / "fixture.exe"
     assert fake_exe.is_file()
     with sqlite3.connect(db) as connection:
-        for index in range(4):
+        for index in range(10):
             record_id, atlas_id = 992100 + index, 992200 + index
             title = f"QA Creator Extra {index:02d}"
             connection.execute("INSERT INTO games(record_id,title,creator,engine) VALUES(?,?,?,?)",
@@ -30,10 +30,10 @@ if "--creator-refine" in sys.argv:
             connection.execute("INSERT INTO versions(record_id,version,game_path,exec_path) VALUES(?,?,?,?)",
                                (record_id, "1.0", str(game_path if index % 2 == 0 else root / "missing"),
                                 str(fake_exe) if index % 2 == 0 else ""))
-        for record_id in [101, 102, 103, 992100, 992101, 992102, 992103]:
+        for record_id in [101, 102, 103, *range(992100, 992110)]:
             preview_dir = db.parent / "images" / str(record_id)
             preview_dir.mkdir(parents=True, exist_ok=True)
-            for index in range(3):
+            for index in range(4):
                 preview = preview_dir / f"qa-creator-source-{index}.png"
                 preview.write_bytes(pixel)
                 connection.execute("INSERT INTO previews(record_id,path,is_custom) VALUES(?,?,0)",

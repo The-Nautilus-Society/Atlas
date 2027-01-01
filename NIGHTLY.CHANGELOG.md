@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Creator highlights have a directly accessible settings gear with global remembered visibility, automatic or one-to-three preview columns, and an option to fill available vertical space with a larger bounded preview selection. Auto favors two larger columns, adapts to narrow windows, and hiding highlights releases the full title-grid width without requesting preview metadata (#646).
+
 - Creator pages use larger responsive title cards and a bounded mix of cached preview highlights from the creator's titles, beside the library on wider windows. Creator membership is cached per database revision; only matching game paths are validated. Creator Settings lists accessible source credits with instant filtering, sorting, and a virtualized list. Bundled spelling suggestions require an exact mapped title and explicit review; no identities are merged automatically (#646).
 
 - Browser extension 1.2.6: select a supported mirror directly from a game thread using Download in Atlas, with confirmation only after the real queue row exists; compact AtlasDB refresh icon, consistent action sizing on both forums, and separate active-theme sync for the floating panel (#662).

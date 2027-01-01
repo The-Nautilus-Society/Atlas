@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import SafeImage from '../ui/SafeImage.jsx'
+import useCreatorHighlightsPreferences from '../../hooks/useCreatorHighlightsPreferences.js'
 import {dedupePreviewsForDisplay,filterOutBanner,isVideoUrl} from './page/gameDetailUtils.js'
 import {youtubeTrailerId} from './page/previewMedia.js'
 
@@ -27,7 +28,27 @@ function CreatorCard({game,onOpen,owned}){
 // Keep the same card width across installed and uninstalled groups, including
 // a sparse final row; shrink safely when the window is narrower than 300px.
 const group=children=><div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))]">{children}</div>
-const highlightTitleLimit=6,highlightImageLimit=12
+const highlightTitleLimit=6,highlightImageLimit=24,standardHighlightLimit=12
+
+// Cap auto at two comfortable columns. Explicit three is a preference, not a
+// reason to crush thumbnails below 220px when the panel has less room.
+function highlightGridColumns(preference){
+  const count=preference==='auto'?2:preference
+  if(count===1)return 'minmax(0, 1fr)'
+  return `repeat(auto-fill, minmax(min(100%, max(220px, calc((100% - ${(count-1)*8}px) / ${count}))), 1fr))`
+}
+
+// Fill only spare height alongside the title stack. The bottom layout and a
+// short title stack retain the initial sample; no re-read happens on resize.
+function fittedHighlightLimit(titles,grid){
+  const first=grid.firstElementChild
+  if(!first)return standardHighlightLimit
+  const gridBounds=grid.getBoundingClientRect(),tile=first.getBoundingClientRect()
+  const available=titles.getBoundingClientRect().bottom-gridBounds.top
+  if(available<=0||tile.height<=0||tile.width<=0)return standardHighlightLimit
+  const columns=Math.max(1,Math.round((gridBounds.width+8)/(tile.width+8)))
+  return Math.max(standardHighlightLimit,Math.min(highlightImageLimit,columns*Math.floor((available+8)/(tile.height+8))))
+}
 
 // Use existing cached media reads, never provider metadata refreshes. Sample
 // across acquisition groups instead of letting one large group dominate.
@@ -65,12 +86,16 @@ async function creatorHighlights(page){
 export default function CreatorPage({game,browseAvailable,onBack,onOpenGame}){
   const [page,setPage]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const [highlights,setHighlights]=useState([]),[highlightsLoading,setHighlightsLoading]=useState(false)
+  const [settingsOpen,setSettingsOpen]=useState(false),[fitLimit,setFitLimit]=useState(standardHighlightLimit),[showMore,setShowMore]=useState(false)
+  const {preferences,ready:preferencesReady,savePreferences,error:preferencesError,busy:preferencesBusy}=useCreatorHighlightsPreferences()
+  const highlightsEnabled=preferencesReady&&preferences.enabled
+  const titlesRef=useRef(null),highlightGridRef=useRef(null)
   const target=targetOf(game),identity=JSON.stringify(target)
   const epoch=useRef(0)
   const load=async(offset=0)=>{
     const request=++epoch.current
     setBusy(true);setError('')
-    if(offset===0){setPage(null);setHighlights([]);setHighlightsLoading(false)}
+    if(offset===0){setPage(null);setHighlights([]);setHighlightsLoading(false);setShowMore(false)}
     try{
       const next=await window.electronAPI.getCreatorPage({...target,offset})
       if(epoch.current!==request)return
@@ -90,7 +115,7 @@ export default function CreatorPage({game,browseAvailable,onBack,onOpenGame}){
   // Titles render first: highlights are optional and must never hold up the
   // page. The same epoch also rejects old media after access/identity refreshes.
   useEffect(()=>{
-    if(!page)return undefined
+    if(!page||!highlightsEnabled){setHighlights([]);setHighlightsLoading(false);setShowMore(false);return undefined}
     const request=epoch.current
     let cancelled=false
     setHighlightsLoading(true)
@@ -99,7 +124,21 @@ export default function CreatorPage({game,browseAvailable,onBack,onOpenGame}){
       setHighlights(rows);setHighlightsLoading(false)
     })
     return()=>{cancelled=true}
-  },[page])
+  },[page,highlightsEnabled])
+  useEffect(()=>{
+    const titles=titlesRef.current,grid=highlightGridRef.current
+    if(!preferences.fit||!highlightsEnabled||!titles||!grid){setFitLimit(standardHighlightLimit);return undefined}
+    const measure=()=>setFitLimit(fittedHighlightLimit(titles,grid))
+    measure()
+    // Only observe the two relevant regions, not document-wide scroll or
+    // window content; fill changes stay bounded and don't alter membership.
+    const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null
+    observer?.observe(titles);observer?.observe(grid)
+    window.addEventListener('resize',measure)
+    return()=>{observer?.disconnect();window.removeEventListener('resize',measure)}
+  },[preferences.fit,preferences.columns,highlightsEnabled,highlights.length])
+  const displayLimit=showMore?highlightImageLimit:preferences.fit?fitLimit:standardHighlightLimit
+  const showHighlights=highlightsEnabled&&(highlightsLoading||highlights.length>0)
   const reviewLink=async(action,row)=>{
     setBusy(true);setError('')
     try{const result=await window.electronAPI.changeCreatorLink({action,creatorId:page.creatorId,revision:page.revision,observationId:row.observation_id,linkId:row.link_id});if(!result.success)throw Error(result.error);await load()}
@@ -107,7 +146,23 @@ export default function CreatorPage({game,browseAvailable,onBack,onOpenGame}){
   }
   const more=page&&['installed','owned','catalog'].some(key=>page[key].length<page.totals[key])
   return <section className="p-4 text-text space-y-4" aria-label="Creator page">
-    <button className={button} onClick={onBack}>← Back to title</button>
+    <div className="flex items-center justify-between gap-2">
+      <button className={button} onClick={onBack}>← Back to title</button>
+      <button className={button} aria-label="Creator page settings" aria-expanded={settingsOpen} onClick={()=>setSettingsOpen(open=>!open)}><i className="fas fa-cog mr-1" aria-hidden="true"/> Highlights settings</button>
+    </div>
+    {settingsOpen&&<section aria-label="Creator page settings" className="border border-border rounded p-3 space-y-2">
+      <h2 className="font-semibold">Creator highlights settings</h2>
+      <p className="text-xs text-muted">These preferences apply to every creator page.</p>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={preferences.enabled} disabled={!preferencesReady} onChange={event=>savePreferences({enabled:event.target.checked})}/>Show creator highlights</label>
+        <label className="flex items-center gap-2 text-sm">Highlight columns<select className={button} value={preferences.columns} disabled={!preferencesReady||!preferences.enabled} onChange={event=>savePreferences({columns:event.target.value==='auto'?'auto':Number(event.target.value)})}>
+          <option value="auto">Auto (up to two)</option><option value="1">One column</option><option value="2">Two columns</option><option value="3">Three columns</option>
+        </select></label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={preferences.fit} disabled={!preferencesReady||!preferences.enabled} onChange={event=>{setShowMore(false);savePreferences({fit:event.target.checked})}}/>Fill available creator space</label>
+      </div>
+      {preferencesBusy&&<p role="status" className="text-xs text-muted">Saving preferences…</p>}
+      {preferencesError&&<p role="alert" className="text-sm text-danger">{preferencesError}</p>}
+    </section>}
     {error&&<p role="alert" className="text-danger">{error} <button className={button} onClick={()=>load()}>Retry</button></p>}
     {busy&&!page&&<p role="status">Loading creator…</p>}
     {page&&<>
@@ -131,8 +186,8 @@ export default function CreatorPage({game,browseAvailable,onBack,onOpenGame}){
           </div>)}
         </details>}
       </section>
-      <div className={highlights.length||highlightsLoading?'grid gap-4 items-start xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]':'grid gap-4'}>
-      <div className="min-w-0 space-y-4">
+      <div className={showHighlights?'grid gap-4 items-start xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]':'grid gap-4'}>
+      <div ref={titlesRef} data-testid="creator-title-stack" className="min-w-0 space-y-4">
       <section aria-label="Installed titles"><h2 className="text-lg font-semibold mb-2">Installed titles ({page.totals.installed})</h2>
         {page.installed.length?group(page.installed.map(row=><CreatorCard key={keyOf(row)} game={row} onOpen={onOpenGame}/>)):<p className="text-sm text-muted">No installed titles.</p>}
       </section>
@@ -142,16 +197,17 @@ export default function CreatorPage({game,browseAvailable,onBack,onOpenGame}){
       </section>
       {more&&<button className={button} disabled={busy} onClick={()=>load(page.offset+page.limit)}>{busy?'Loading…':'Load more'}</button>}
       </div>
-      {(highlightsLoading||highlights.length>0)&&<section aria-label="Creator highlights" className="min-w-0 border border-border rounded p-3">
+      {showHighlights&&<section aria-label="Creator highlights" className="min-w-0 border border-border rounded p-3">
         <h2 className="text-lg font-semibold">Creator highlights</h2>
         <p className="text-xs text-muted mb-3">Previews from across this creator’s titles.</p>
         {highlightsLoading&&!highlights.length&&<p className="text-sm text-muted">Loading previews…</p>}
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,160px),1fr))] xl:grid-cols-2 2xl:grid-cols-3 gap-2">
-          {highlights.map(({game,url})=><button key={url} className="rounded border border-border bg-secondary hover:border-accent text-left overflow-hidden min-w-0" onClick={()=>onOpenGame(game)} aria-label={'Open preview from '+game.title}>
+        <div ref={highlightGridRef} data-testid="creator-highlights-grid" className="grid gap-2" style={{gridTemplateColumns:highlightGridColumns(preferences.columns)}}>
+          {highlights.slice(0,displayLimit).map(({game,url})=><button key={url} className="rounded border border-border bg-secondary hover:border-accent text-left overflow-hidden min-w-0" onClick={()=>onOpenGame(game)} aria-label={'Open preview from '+game.title}>
             <SafeImage src={url} alt="" loading="lazy" decoding="async" className="w-full aspect-video object-cover" fallbackLabel="Preview unavailable"/>
             <span className="block px-2 py-1 text-xs truncate" title={game.title}>{game.title}</span>
           </button>)}
         </div>
+        {highlights.length>displayLimit&&<button className={`${button} mt-3`} onClick={()=>setShowMore(true)}>Show more previews</button>}
       </section>}
       </div>
     </>}
