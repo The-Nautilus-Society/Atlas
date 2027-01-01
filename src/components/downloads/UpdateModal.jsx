@@ -322,8 +322,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
 
   return (
     <div
-      className={docked?"shrink-0 flex items-center justify-center px-3 py-2":"fixed inset-0 z-[1500] bg-black/60 flex items-center justify-center p-4"}
-      aria-label={docked?"Update Queue":undefined} role={docked?"region":undefined}
+      className={docked?"flex items-center justify-center pointer-events-none":"fixed inset-0 z-[1500] bg-black/60 flex items-center justify-center p-4"}
       // A backdrop click closes a single-game update, but during a run it would
       // throw away the walkthrough - the same click that costs one dialog
       // normally costs twenty games' worth of progress here. The run is ended
@@ -333,7 +332,8 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
         if (event.target === event.currentTarget) onClose?.()
       }}
     >
-      <div className={`w-full ${docked?"max-w-4xl max-h-[40vh]":"max-w-xl max-h-[85vh] sm:max-h-[80vh] shadow-2xl"} flex flex-col rounded-lg border border-border bg-primary overflow-hidden`}>
+      <div aria-label={docked?"Update Queue":undefined} role={docked?"region":undefined}
+        className={`w-full max-w-xl ${docked?"max-h-[40vh] pointer-events-auto shadow-lg":"max-h-[85vh] sm:max-h-[80vh] shadow-2xl"} flex flex-col rounded-lg border border-border bg-primary overflow-hidden`}>
         <div className="px-4 py-3 border-b border-border flex items-start justify-between gap-3">
           <div className="min-w-0">
             {/* The icon sits on the title's own line rather than in the corner

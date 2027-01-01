@@ -126,9 +126,26 @@ async function visualUpdateQueue(){
   await main.getByRole('menuitem',{name:/Personal Priority/}).click()
   await title('QA Installed Update').waitFor()
   await dock.getByText(/Game 1 of 2/).waitFor()
-  assert(await dock.evaluate(el=>!['fixed','absolute'].includes(getComputedStyle(el).position)&&getComputedStyle(el).backdropFilter==='none'))
-  const d=await main.locator('.library-scroll-pane').boundingBox(),q=await dock.boundingBox()
-  assert(d&&q&&d.y+d.height<=q.y+2)
+  async function assertCompactDock(){
+    // The actual painted card (not an enclosing full-width row) is the region.
+    await dock.getByRole('button',{name:'Skip',exact:true}).waitFor()
+    const geometry=await eventually(async()=>await dock.evaluate(card=>{
+      const overlay=card.closest('[data-testid="update-queue-overlay"]')
+      const detail=document.querySelector('.library-scroll-pane'),body=card.querySelector('.overflow-y-auto')
+      if(!overlay||!detail||!body)return false
+      const q=card.getBoundingClientRect(),d=detail.getBoundingClientRect(),o=overlay.getBoundingClientRect()
+      const c=getComputedStyle(card),s=getComputedStyle(overlay),t=getComputedStyle(detail),b=getComputedStyle(body)
+      // The side is still real detail, not a transparent-but-clickblocking pane.
+      const side=document.elementFromPoint(d.left+Math.min(12,(q.left-d.left)/2),q.top+q.height/2)
+      return Math.abs(q.width-Math.min(576,o.width-24))<=2&&q.bottom<=d.bottom+1&&d.bottom>q.top&&
+        s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.backdropFilter==='none'&&s.pointerEvents==='none'&&
+        c.pointerEvents==='auto'&&c.backdropFilter==='none'&&detail.contains(side)&&
+        b.overflowY==='auto'&&t.overflowY==='auto'&&Math.abs(parseFloat(t.paddingBottom)-o.height)<=2&&
+        {width:q.width,detailWidth:d.width,clearance:o.height,cardHeight:q.height}
+    }),'Compact Update Queue must overlay visible, independently scrollable detail with transparent clickable sides')
+    assert(geometry.width<=576.1&&geometry.width<geometry.detailWidth)
+  }
+  await assertCompactDock()
   await main.getByTitle('Title changelog').click()
   await main.getByRole('dialog',{name:'QA Installed Update · Changelog'}).waitFor()
   await main.getByRole('button',{name:'Close changelog'}).click()
@@ -187,6 +204,7 @@ async function visualUpdateQueue(){
   await original.click()
   await title('QA Installed Current').waitFor()
   await dock.getByText(/Game 1 of 2/).waitFor()
+  await assertCompactDock()
   await dock.getByRole('button',{name:'Stop checking'}).click()
   await main.getByRole('button',{name:'Done',exact:true}).click()
   assert.deepEqual(await api(main,'downloadsList',{}),before)
@@ -1189,6 +1207,8 @@ async function recommendationPreview(){
       await visible('QA Cleanup Only')
       const library=path.join(root,'qa-cleanup-library'), fixture=path.join(library,'qa-cleanup-only')
       const protectedSibling=path.join(library,'untouched','sentinel.txt'), shared=path.join(root,'synthetic-install','fixture.exe')
+      const secondary=path.join(library,'qa-cleanup-second'), artwork=path.join(data,'images','104','custom.txt')
+      assert(fs.existsSync(path.join(secondary,'fixture.exe')) && fs.existsSync(artwork))
       assert(fs.existsSync(path.join(fixture,'fixture.exe')) && fs.existsSync(shared) && fs.existsSync(protectedSibling))
       // Exercise the genuine containment refusal first; the earlier fixture
       // deliberately had no authorized root and could never reach success.
@@ -1202,19 +1222,27 @@ async function recommendationPreview(){
       const review=main.locator('[aria-label="Cleanup Review actions"]')
       const heading=main.getByRole('heading',{name:'QA Cleanup Only',exact:true})
       await heading.waitFor()
+      await review.getByText(/Installed storage: 1[.,]5 TiB/).waitFor()
+      const storage=(await api(main,'getLocalQueue',{mode:'cleanup',preset:'cleanup-low-rated',hydrateKeys:['104']})).games[0].cleanupStorage
+      assert.equal(storage.knownBytes,1536*1024**3)
+      assert.equal(storage.unknownPaths,0)
       const button=review.getByRole('button',{name:'Delete Title and Game Files'})
       const before=await api(main,'getHomeActivity','session')
       await button.click()
       const modal=main.getByRole('heading',{name:'Delete title and files',exact:true})
       await modal.waitFor()
       assert((await modal.locator('xpath=../..').innerText()).includes(fixture),'Unexpected deletion confirmation path')
-      await main.getByRole('button',{name:'Cancel',exact:true}).last().click()
+      const option=main.getByRole('checkbox',{name:/Also delete the remaining artwork folder/})
+      assert.equal(await option.isChecked(),false)
+      await option.check()
+      await main.keyboard.press('Escape')
       await heading.waitFor()
-      assert(fs.existsSync(path.join(fixture,'fixture.exe')))
+      assert(fs.existsSync(path.join(fixture,'fixture.exe')) && fs.existsSync(artwork))
       assert.equal((await api(main,'getHomeActivity','session')).queues.cleanup?.deleted||0,before.queues.cleanup?.deleted||0)
       await button.click()
       await modal.waitFor()
-      await main.getByRole('button',{name:'Delete Everything',exact:true}).click()
+      assert.equal(await option.isChecked(),true)
+      await main.keyboard.press('Enter')
       const refused=main.getByRole('heading',{name:'Delete failed',exact:true})
       await refused.waitFor()
       assert((await refused.locator('xpath=../..').innerText()).includes('outside every allowed root'))
@@ -1228,20 +1256,33 @@ async function recommendationPreview(){
       assert.equal((await api(main,'getConfig')).Library.gameFolder,library)
       await button.click()
       await modal.waitFor()
-      await main.getByRole('button',{name:'Delete Everything',exact:true}).click()
+      assert.equal(await option.isChecked(),true)
+      await main.keyboard.press('Enter')
       // The existing game-deleted broadcast occurs before IPC resolves. A
       // real successful next title proves the active queue survived it.
       await eventually(async()=>{
         if(await refused.isVisible().catch(()=>false))throw Error(await refused.locator('xpath=../..').innerText())
         return await review.getByText(/Cleanup 2 \/ /).count()>0 && !await heading.isVisible()
       },'Cleanup queue did not advance after confirmed deletion')
-      assert(!fs.existsSync(fixture),'Dedicated fixture folder was not deleted')
+      assert(!fs.existsSync(fixture)&&!fs.existsSync(secondary),'Dedicated fixture folders were not deleted')
+      assert(!fs.existsSync(artwork),'Explicitly confirmed optional artwork was not deleted')
       assert(fs.existsSync(shared) && fs.existsSync(protectedSibling),'Unrelated installed game folder or sibling was affected')
       await eventually(async()=>{
         const after=await api(main,'getHomeActivity','session')
         return (after.queues.cleanup?.deleted||0)===(before.queues.cleanup?.deleted||0)+1 && (after.activity.library_removed?.count||0)===(before.activity.library_removed?.count||0)+1
       },'Confirmed removal and queue outcome must each appear exactly once')
       await shot(main,'cleanup-deletion-advanced')
+      // Remember across titles, then change/cancel without deleting the next.
+      await review.getByRole('button',{name:'Delete Title and Game Files'}).click()
+      await modal.waitFor()
+      assert.equal(await option.isChecked(),true)
+      await option.uncheck()
+      await main.keyboard.press('Escape')
+      await review.getByRole('button',{name:'Delete Title and Game Files'}).click()
+      await modal.waitFor()
+      assert.equal(await option.isChecked(),false)
+      await main.keyboard.press('Escape')
+      assert(fs.existsSync(shared)&&fs.existsSync(protectedSibling))
       await review.getByRole('button',{name:'Exit Queue'}).click()
       await absent('QA Cleanup Only')
       await visible('QA Installed Current')

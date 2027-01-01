@@ -56,6 +56,19 @@ if "--related-grid" in sys.argv:
                            (104, "QA Cleanup Only", "QA Cleanup Guest", "Unknown", "dropped"))
         connection.execute("INSERT INTO versions(record_id,version,game_path,exec_path,folder_size) VALUES(?,?,?,?,?)",
                            (104, "1.0", str(cleanup_path), str(cleanup_exe), 1024**4))
+        # Two records for the same physical folder, one separate folder: only
+        # synthetic cached sizes (no huge files are created or recursively read).
+        cleanup_second = cleanup_library / "qa-cleanup-second"
+        cleanup_second.mkdir()
+        second_exe = cleanup_second / "fixture.exe"
+        second_exe.write_text("Disposable second version only.", encoding="utf-8")
+        connection.execute("INSERT INTO versions(record_id,version,game_path,exec_path,folder_size) VALUES(?,?,?,?,?)",
+                           (104, "1.1", str(cleanup_path), str(cleanup_exe), 1024**4))
+        connection.execute("INSERT INTO versions(record_id,version,game_path,exec_path,folder_size) VALUES(?,?,?,?,?)",
+                           (104, "2.0", str(cleanup_second), str(second_exe), 512*1024**3))
+        cleanup_art = db.parent / "images" / "104"
+        cleanup_art.mkdir(parents=True, exist_ok=True)
+        (cleanup_art / "custom.txt").write_text("Disposable optional artwork fixture.", encoding="utf-8")
         connection.execute("INSERT INTO game_personal_ratings(record_id,story) VALUES(?,?)", (104, 1))
         connection.execute("INSERT INTO catalog_index_meta(key,value) VALUES('stale','1') ON CONFLICT(key) DO UPDATE SET value='1'")
     sys.exit(0)

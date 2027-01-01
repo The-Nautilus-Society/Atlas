@@ -192,3 +192,23 @@ test('global Update snapshot is uncapped, compact, and matches count and preview
   expect(snapshot.entries.slice(0,50).map(row=>String(row.record_id))).toEqual(preview.candidateKeys)
   expect(new Set(snapshot.entries.map(row=>row.record_id))).toEqual(new Set(await getUpdateQueueCandidateIds(dbIndex.db)))
 })
+
+
+test('Cleanup card reports actual installed deduplicated cached bytes and unknown folders, not missing Steam ownership',async()=>{
+  const root=path.join(dir,'cleanup-size-fixture'),a=path.join(root,'a'),b=path.join(root,'b'),unknown=path.join(root,'unknown')
+  for(const folder of [a,b,unknown])fs.mkdirSync(folder,{recursive:true})
+  await run("INSERT INTO games(record_id,title,creator) VALUES(99,'Cleanup storage','QA')")
+  for(const [version,folder,size,source] of [['1',a,1024,'local'],['2',a,2048,'local'],['3',b,4096,'local'],['4',unknown,0,'local'],['5',path.join(root,'missing'),999999999,'steam']])
+    await run('INSERT INTO versions(record_id,version,game_path,folder_size,source) VALUES(99,?,?,?,?)',[version,folder,size,source])
+  const result=await getLocalQueue(dbIndex.db,{mode:'cleanup',weights:resolveRecommendationWeights(null,'cleanup-space','cleanup'),hydrateKeys:['99']})
+  expect(result.candidateKeys).toEqual(['99'])
+  expect(result.cleanupStorage).toEqual({knownBytes:6144,unknownPaths:1,missingPaths:1})
+  const play=await getLocalQueue(dbIndex.db,{mode:'play',weights:resolveRecommendationWeights(null,'play-backlog','play'),hydrateKeys:['99']})
+  expect(play.cleanupStorage).toBeUndefined()
+  expect(fs.existsSync(a)).toBe(true)
+  const initial=createDiscoverySession({},true,'cleanup-space','cleanup',true)
+  expect(initial.cleanupDeleteArtwork).toBe(false)
+  const next=await loadDiscoveryStep({...initial,cleanupDeleteArtwork:true},async()=>({candidateKeys:['99'],games:[{record_id:99,cleanupStorage:result.cleanupStorage}],total:1}))
+  expect(next.cleanupDeleteArtwork).toBe(true)
+  expect(next.game.cleanupStorage).toEqual(result.cleanupStorage)
+})

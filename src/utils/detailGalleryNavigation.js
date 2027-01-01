@@ -45,7 +45,7 @@ export function detailKeyDirection(event, { blocked = false } = {}) {
 // changing absolute offset when a wishlist/blacklist shrinks the result set.
 export function createDiscoverySession(query, recommendedOrder = false, recommendationPreset = null, mode = 'discovery', standalone = false) {
   return { mode, standalone, eventSession: crypto.randomUUID(), recommendedOrder, recommendationPreset, kind: 'discovery', query, seen: new Set(), unavailable: new Set(),
-    queue: [], ranked: false, game: null, index: 0, total: 0 }
+    queue: [], ranked: false, game: null, index: 0, total: 0, ...(mode==='cleanup'?{cleanupDeleteArtwork:false}:{}) }
 }
 
 // Local records keep their own identity, never a fake catalog card.

@@ -1,6 +1,7 @@
 'use strict'
 
 const { readLocalVersionScope } = require('./catalogLibraryScope')
+const { summarizeStorage } = require('./homeOverview')
 const { effectiveTitlePlaystate } = require('./playstates')
 const { buildRatingAverageSql } = require('./ratingCategories')
 const {getIsUpdateAvailable}=require('../utils/versionCompare')
@@ -109,7 +110,16 @@ async function getLocalQueue(db, {mode, weights, hydrateKeys, excludedKeys = [],
   const ranked = candidates.map(row => ({id:row.record_id,score:localQueueCandidate(row,
     versionsByRecord.get(row.record_id) || [], installedVersionsByRecord.get(row.record_id) || [],mode,weights)}))
     .filter(row=>row.score !== null).sort((a,b)=>b.score-a.score || a.id-b.id)
-  return {candidateKeys:ranked.map(row=>String(row.id)).slice(0,50),total:ranked.length}
+  const result={candidateKeys:ranked.map(row=>String(row.id)).slice(0,50),total:ranked.length}
+  if(mode==='cleanup'&&ranked.length){
+    // Only the displayed card needs this summary. Reuse the already validated
+    // installation snapshot and Home's deduplication, never scan game folders.
+    const id=ranked[0].id
+    const {knownBytes,unknownPaths,missingPaths}=summarizeStorage(
+      new Map([[id,versionsByRecord.get(id)||[]]]),new Map([[id,installedVersionsByRecord.get(id)||[]]]))
+    result.cleanupStorage={knownBytes,unknownPaths,missingPaths}
+  }
+  return result
 }
 
 // Startup deliberately projects unvalidated paths optimistically. Update

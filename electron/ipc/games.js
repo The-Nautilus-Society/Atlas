@@ -573,7 +573,7 @@ function registerGamesHandlers(ctx) {
       hydrateKeys:args.hydrateKeys,excludedKeys:args.excludedKeys})
     const id = Number(result.candidateKeys[0])
     const game = id ? await getGame(id,getAssetBasePath(),process.defaultApp,getMediaStorageMode()) : null
-    return {...result,games:game ? [await withMedia(game)] : []}
+    return {...result,games:game ? [{...await withMedia(game),...(result.cleanupStorage?{cleanupStorage:result.cleanupStorage}:{})}] : []}
   })
 
   // Update review uses physically installed versions, not the optimistic startup list.

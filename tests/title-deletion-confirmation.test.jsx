@@ -105,3 +105,51 @@ test('Cleanup delete confirms linked paths, retains failed title, advances only 
   rerender(<GameDetailPage game={game}/>)
   expect(screen.queryByRole('button',{name:'Delete Title and Game Files'})).toBeNull()
 })
+
+
+test('Cleanup remembers optional artwork across titles, Enter inside confirms once, Escape cancels without deletion',async()=>{
+  let finish
+  const deleteTitle=vi.fn(()=>new Promise(resolve=>{finish=resolve}))
+  window.electronAPI={getPreviews:async()=>[],onGameUpdated:()=>()=>{},deleteTitle}
+  let preference=false
+  const onDeleted=vi.fn()
+  const navigation=()=>({queueMode:'cleanup',index:0,total:2,onDeleted,cleanupDeleteArtwork:preference,
+    onCleanupArtworkChange:checked=>{preference=checked},cleanupStorage:{knownBytes:2*1024**3,unknownPaths:1,missingPaths:2}})
+  const view=render(<GameDetailPage key={game.record_id} game={game} navigation={navigation()}/>)
+  await act(async()=>{})
+  const open=()=>fireEvent.click(screen.getByRole('button',{name:'Delete Title and Game Files'}))
+  expect(screen.getByText(/Installed storage:.*2 GiB.*partial/)).toBeTruthy()
+  open()
+  expect(screen.getByRole('checkbox').checked).toBe(false)
+  fireEvent.click(screen.getByRole('checkbox'))
+  expect(preference).toBe(true)
+  fireEvent.keyDown(document.activeElement,{key:'Escape'})
+  expect(deleteTitle).not.toHaveBeenCalled()
+  view.rerender(<GameDetailPage key={game.record_id} game={game} navigation={navigation()}/>)
+  open()
+  expect(screen.getByRole('checkbox').checked).toBe(true)
+  // Repeated Enter and Enter elsewhere cannot accidentally confirm.
+  const focused=document.activeElement
+  fireEvent.keyDown(document.body,{key:'Enter'})
+  fireEvent.keyDown(focused,{key:'Enter',repeat:true})
+  expect(deleteTitle).not.toHaveBeenCalled()
+  await act(async()=>fireEvent.keyDown(focused,{key:'Enter'}))
+  await act(async()=>fireEvent.keyDown(focused,{key:'Enter'}))
+  expect(deleteTitle).toHaveBeenCalledTimes(1)
+  expect(deleteTitle).toHaveBeenCalledWith({recordId:7,deleteFiles:true,deleteArtworkFolder:true})
+  await act(async()=>finish({success:true}))
+  expect(onDeleted).toHaveBeenCalledTimes(1)
+  view.rerender(<GameDetailPage key={8} game={{...game,record_id:8,title:'Next fixture'}} navigation={navigation()}/>)
+  open()
+  expect(screen.getByRole('checkbox').checked).toBe(true)
+  fireEvent.click(screen.getByRole('checkbox'))
+  expect(preference).toBe(false)
+  fireEvent.keyDown(document.activeElement,{key:'Escape'})
+  view.rerender(<GameDetailPage key={8} game={{...game,record_id:8,title:'Next fixture'}} navigation={navigation()}/>)
+  open()
+  expect(screen.getByRole('checkbox').checked).toBe(false)
+  fireEvent.keyDown(document.activeElement,{key:'Escape'})
+  expect(deleteTitle).toHaveBeenCalledTimes(1)
+  view.rerender(<GameDetailPage key={9} game={{...game,record_id:9}} navigation={{...navigation(),cleanupStorage:{knownBytes:0,unknownPaths:2}}}/>)
+  expect(screen.getByText('Installed storage: Unknown')).toBeTruthy()
+})

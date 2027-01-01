@@ -124,8 +124,8 @@ export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, l
 
   if (summary) {
     return (
-      <div className="shrink-0 flex items-center justify-center p-2" role="region" aria-label="Update Queue summary">
-        <div className="w-full max-w-md rounded-lg border border-border bg-primary shadow-2xl">
+      <div className="flex items-center justify-center pointer-events-none" role="region" aria-label="Update Queue summary">
+        <div className="w-full max-w-md rounded-lg border border-border bg-primary shadow-lg pointer-events-auto">
           <div className="px-4 py-3 border-b border-border">
             <h2 className="text-base text-text">
               {summary.stopped ? 'Stopped checking for updates' : 'Finished checking for updates'}
@@ -165,11 +165,11 @@ export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, l
     )
   }
 
-  if(!current)return <div className="p-3 text-sm text-muted">
+  if(!current)return <div className="mx-auto w-full max-w-xl p-3 text-sm text-muted rounded-lg border border-border bg-primary shadow-lg pointer-events-auto">
     {initialError?<><p role="alert">Cannot prepare Update Queue: {initialError}</p><button type="button" onClick={()=>setInitializeRetry(n=>n+1)}>Retry</button></>:<span role="status">Checking installed paths…</span>}
     <button type="button" onClick={onClose}>Exit Queue</button>
   </div>
-  if(queuedBefore||!candidate)return <div className="shrink-0 border border-border bg-primary px-4 py-3 space-y-2" role="region" aria-label="Update Queue">
+  if(queuedBefore||!candidate)return <div className="mx-auto w-full max-w-xl rounded-lg border border-border bg-primary shadow-lg pointer-events-auto px-4 py-3 space-y-2" role="region" aria-label="Update Queue">
     <p className="text-text">Update {current.title} · Game {progress.position} of {progress.total}</p>
     <p className="text-muted text-xs">{queuedBefore?'Download already queued.':live?.current!==current?'Checking current version…':live.error||'No update is currently available.'}</p>
     <div className="flex gap-2 items-center text-xs">

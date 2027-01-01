@@ -1,4 +1,4 @@
-export function titleDeletionConfirmation(game, deleteFiles, { runDialogAction, showAlert, onSuccess }) {
+export function titleDeletionConfirmation(game, deleteFiles, { runDialogAction, showAlert, onSuccess, checkboxDefaultChecked = false, onCheckboxChange, confirmOnEnter = false }) {
   const paths = (game.versions || []).map(version => version.game_path).filter(Boolean)
   const pathList = paths.length ? `\n\nFolders to delete:\n${paths.join('\n')}` : '\n\nNo linked folders were found.'
   return {
@@ -9,6 +9,9 @@ export function titleDeletionConfirmation(game, deleteFiles, { runDialogAction, 
     confirmLabel: deleteFiles ? 'Delete Everything' : 'Remove Title',
     tone: 'danger',
     checkboxLabel: 'Also delete the remaining artwork folder, including custom files inside it',
+    checkboxDefaultChecked,
+    onCheckboxChange,
+    confirmOnEnter,
     onConfirm: async (deleteArtworkFolder) => {
       let result
       await runDialogAction(async () => {

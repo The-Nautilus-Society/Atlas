@@ -1300,6 +1300,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       } : runDialogAction,
       showAlert,
       onSuccess: cleanup ? () => { setDialog(null); navigation.onDeleted() } : onBack,
+      ...(cleanup?{checkboxDefaultChecked:navigation.cleanupDeleteArtwork===true,onCheckboxChange:navigation.onCleanupArtworkChange,confirmOnEnter:true}:{})
     }))
   }
 
@@ -1920,6 +1921,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         cancelLabel={dialog?.cancelLabel}
         tone={dialog?.tone}
         checkboxLabel={dialog?.checkboxLabel}
+        checkboxDefaultChecked={dialog?.checkboxDefaultChecked}
+        onCheckboxChange={dialog?.onCheckboxChange}
+        confirmOnEnter={dialog?.confirmOnEnter}
         alert={dialog?.alert}
         busy={dialogBusy}
         onConfirm={dialog?.onConfirm}

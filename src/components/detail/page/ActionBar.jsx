@@ -11,6 +11,14 @@ import GogIcon from '../../ui/GogIcon.jsx'
 import SplitButtonMenu from './SplitButtonMenu.jsx'
 import GalleryPosition from './GalleryPosition.jsx'
 
+function cleanupStorageLabel(storage) {
+  if(!storage||!storage.knownBytes&&storage.unknownPaths)return 'Unknown'
+  const units=['B','KiB','MiB','GiB','TiB','PiB']
+  const n=storage.knownBytes
+  const i=n>0?Math.min(units.length-1,Math.floor(Math.log(n)/Math.log(1024))):0
+  return (storage.unknownPaths?'≥ ':'')+(n/1024**i).toLocaleString(undefined,{maximumFractionDigits:i?1:0})+' '+units[i]+(storage.unknownPaths?' (partial)':'')
+}
+
 // Portal the advanced menu so the sticky, blurred toolbar cannot clip it.
 function AdvancedActions({ onRemoveTitle, onDeleteTitle, onOpenChange }) {
   const [point, setPoint] = useState(null)
@@ -500,6 +508,9 @@ export default function ActionBar({
       {(navigation?.discovery || navigation?.queueMode) && (
         <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-xs border-t border-border/50" aria-label={navigation.discovery ? "Discovery Queue actions" : navigation.queueMode === 'play' ? "Play Queue actions" : "Cleanup Review actions"}>
           <span className="mr-2 text-muted tabular-nums" aria-live="polite">{navigation.discovery ? 'Discovery' : navigation.queueMode === 'play' ? 'Play' : 'Cleanup'} {navigation.index + 1} / {navigation.total}</span>
+          {navigation.queueMode==='cleanup'&&<span className="text-text tabular-nums" title="Combined cached size of physically installed game folders, counted once. Unknown sizes are not treated as zero; missing installs are excluded.">
+            Installed storage: {cleanupStorageLabel(navigation.cleanupStorage)}
+          </span>}
           {navigation.advancePending ? (
             <button type="button" disabled={navigation.busy} onClick={navigation.onRetry} className="rounded px-3 py-1 bg-button hover:bg-buttonHover disabled:opacity-40 text-text">{navigation.busy ? 'Loading next…' : 'Retry Next'}</button>
           ) : navigation.discovery ? (
