@@ -5,7 +5,7 @@ import AboutContent from './AboutModal.jsx'
 import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 import {
   changelogChannel, fetchAppReleaseCards, fetchReleaseChangelog,
-  filterReleaseCards, newerChangelogEntries, parseAppChangelog,
+  filterReleaseCards, newerChangelogEntries, parseAppChangelog, releaseInstallReason,
 } from '../../utils/appChangelog.js'
 import { releaseUrlFor } from '../../utils/releaseUrl.js'
 
@@ -33,10 +33,11 @@ function ReleaseLink({ version, children = 'GitHub ↗' }) {
 }
 
 // Keep long release bodies available without letting one fill the entire dialog.
-function ReleaseCard({ release, installed }) {
+function ReleaseCard({ release, installed, selection, onInstall, busy }) {
   const [expanded, setExpanded] = useState(false)
   const { version, channel, title, dated, entries } = release
   const current = version === versionText(installed)
+  const installReason=releaseInstallReason(release,selection)
   const lead = !title && entries[0] && !/^#{1,6} /.test(entries[0]) ? entries[0] : ''
   const details = lead ? entries.slice(1) : entries
   const preview = details.slice(0, expanded ? details.length : 6)
@@ -49,7 +50,11 @@ function ReleaseCard({ release, installed }) {
         {current && <span className="rounded-full border border-accent px-2 py-0.5 text-xs">Installed</span>}
         <time dateTime={dated.toISOString()} className="text-xs text-muted">{dateFormat.format(dated)}</time>
         <span className="ml-auto"><ReleaseLink version={version} /></span>
+        {!current&&<button type="button" aria-label={'Install v'+version} title={installReason||'Install this exact release, back up and restart'}
+          className="rounded bg-accent px-2 py-1 text-xs text-white disabled:bg-tertiary disabled:text-muted disabled:opacity-60"
+          disabled={!!installReason||!!busy} onClick={()=>onInstall(version)}>{busy===version?'Verifying…':'Install this version'}</button>}
       </div>
+      {!current&&selection?.supported&&installReason&&<p className="text-xs text-muted mt-1">{installReason}</p>}
       {(title || lead) && <p className="mt-1 break-words font-semibold">{title || entryText(lead)}</p>}
       <div className="mt-2 space-y-1 break-words text-sm leading-relaxed text-muted">
         {preview.map((line, i) => /^#{1,6} /.test(line)
@@ -84,8 +89,29 @@ export default function AppChangelog({ view, installed, onClose, onCheck, onRepl
   const [fromInstalled, setFromInstalled] = useState(false)
   const [history, setHistory] = useState(null)
   const [fallback, setFallback] = useState(null)
+  const [selection,setSelection]=useState(null)
+  const [installing,setInstalling]=useState(null)
+  const [installMessage,setInstallMessage]=useState('')
   const target = view.target
-  useEscapeKey(onClose, true)
+  useEscapeKey(()=>{if(!installing)onClose()}, true)
+
+  useEffect(()=>{
+    let active=true
+    window.electronAPI?.getAppUpdateState?.().then(state=>{if(active)setSelection(state?.selectedRelease)}).catch(()=>{})
+    return ()=>{active=false}
+  },[])
+
+  // Keep the overlay open while the native confirmation and exact signed
+  // download run; a successful activation restarts the current installation.
+  const installVersion=async version=>{
+    setInstalling(version);setInstallMessage('')
+    try{
+      const result=await window.electronAPI.installSelectedAppRelease(version)
+      if(!result?.success&&!result?.cancelled)setInstallMessage(result?.error||'Could not install this release.')
+      if(result?.success)setInstallMessage('Verified. Atlas will back up your library and restart.')
+    }catch(error){setInstallMessage(error.message)}
+    finally{setInstalling(null)}
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -133,23 +159,23 @@ export default function AppChangelog({ view, installed, onClose, onCheck, onRepl
   const installedLabel = installed ? 'v' + versionText(installed) : null
 
   return (
-    <div className="fixed inset-0 z-[2810] flex items-center justify-center bg-black/60 p-3 sm:p-4" onClick={onClose} role="presentation">
+    <div className="fixed inset-0 z-[2810] flex items-center justify-center bg-black/60 p-3 sm:p-4" onClick={()=>{if(!installing)onClose()}} role="presentation">
       <section role="dialog" aria-modal="true" aria-labelledby="app-changelog-title" onClick={(event) => event.stopPropagation()}
         className="flex max-h-[90vh] w-full max-w-[52rem] flex-col rounded-cardTheme border border-border bg-secondary text-text shadow-2xl">
         <header className="border-b border-border px-4 py-3">
           <div className="flex items-center justify-between gap-3">
             <h2 id="app-changelog-title" className="text-lg font-semibold">{target ? 'What’s New' : 'Atlas Changelog'}</h2>
             <button type="button" autoFocus className="rounded px-2 py-1 text-xl leading-none text-muted hover:bg-tertiary hover:text-text"
-              aria-label="Close changelog" onClick={onClose}>×</button>
+              aria-label="Close changelog" disabled={!!installing} onClick={onClose}>×</button>
           </div>
           <div className="mt-2 flex gap-1" role="tablist" aria-label="Atlas information">
             {['changelog','about'].map(name=><button type="button" role="tab" key={name} id={`atlas-${name}-tab`}
               aria-controls={`atlas-${name}-panel`} aria-selected={tab===name}
               tabIndex={tab===name ? 0 : -1}
               className={'rounded px-3 py-1.5 text-sm capitalize '+(tab===name?'bg-accent text-white':'bg-tertiary hover:bg-primary')}
-              onClick={()=>setTab(name)}
+              disabled={!!installing} onClick={()=>setTab(name)}
               onKeyDown={event=>{
-                if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
+                if(installing||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
                 event.preventDefault()
                 const next=event.key==='Home'?'changelog':event.key==='End'?'about':name==='changelog'?'about':'changelog'
                 setTab(next)
@@ -180,17 +206,19 @@ export default function AppChangelog({ view, installed, onClose, onCheck, onRepl
           <AboutContent version={installed} onClose={onClose} onReplayTour={onReplayTour} onShowReleaseNotes={onShowReleaseNotes}/>
         </div> : <>
         <div role="tabpanel" id="atlas-changelog-panel" aria-labelledby="atlas-changelog-tab" className="min-h-0 space-y-2 overflow-y-auto px-4 py-3 text-sm">
+          {selection?.supported===false&&<p className="text-xs text-muted">{selection.reason}</p>}
           {loading && <p role="status" className="text-muted">Loading release notes…</p>}
           {!loading && !usableHistory && !target && <p role="status" className="text-muted">Couldn’t load release history. Showing bundled notes.</p>}
           {result?.error && <p role="status" className="text-muted">Couldn’t load notes for this update. You can still open its release page.</p>}
-          {!loading && (usableHistory ? releases.map(release => <ReleaseCard key={release.version} release={release} installed={installed} />)
+          {!loading && (usableHistory ? releases.map(release => <ReleaseCard key={release.version} release={release} installed={installed} selection={selection} onInstall={installVersion} busy={installing} />)
             : sections.map((section, i) => <BundledCard key={i} {...section} />))}
           {!loading && usableHistory && !releases.length && <p>No releases match these filters.</p>}
           {!loading && target && !usableHistory && result?.sections?.length === 0 && <p>No changelog entries were recorded between these builds.</p>}
         </div>
         <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-border px-4 py-3 text-sm">
+          {(installing||installMessage)&&<p role="status" className="mr-auto break-words text-muted">{installing?'Installing v'+installing+': confirm, download and verify…':installMessage}</p>}
           {target ? <ReleaseLink version={target}>Open release page</ReleaseLink>
-            : <button type="button" className="rounded bg-tertiary px-3 py-1" onClick={onCheck}>Check for updates</button>}
+            : <button type="button" className="rounded bg-tertiary px-3 py-1" disabled={!!installing} onClick={onCheck}>Check for updates</button>}
         </footer></>}
       </section>
     </div>

@@ -56,6 +56,7 @@ module.exports = function registerUpdaterHandlers(ctx) {
     return {
       ...ctx.lastUpdateStatus,
       branch: ctx.getConfiguredAppUpdateBranch?.(),
+      selectedRelease:ctx.selectedReleaseContext?.(),
     }
   })
 
@@ -131,6 +132,13 @@ module.exports = function registerUpdaterHandlers(ctx) {
       console.error('install-app-update normalized:', normalizedError)
       return { success: false, error: normalizedError.userMessage, code: normalizedError.code, retryable: normalizedError.retryable }
     }
+  })
+
+  // Exact-version installation performs its own native confirmation and only
+  // invokes the signed Windows staging path; never the legacy NSIS handler.
+  ipcMain.handle('install-selected-app-release', async (_,version) => {
+    return ctx.installSelectedWindowsRelease ? ctx.installSelectedWindowsRelease(ctx,version) :
+      {success:false,error:'Exact-version installation is unavailable.'}
   })
 
   ipcMain.handle('check-db-updates', async () => {

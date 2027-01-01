@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Add per-release Install this version actions in the client changelog for verified newer same-channel Windows x64 releases, including non-latest builds. Confirm the exact release, download its signed package, back up and restart with the existing safe updater; archived releases and unverified downgrades remain unavailable (#630).
+
 - Scroll fitted Preview panels from their empty grid gaps and background as well as their thumbnails, while preserving normal detail-page scrolling outside the panel.
 
 - Keep the visual Update Queue chooser compact, with title details still visible and clickable alongside the floating panel; the ordinary single-title download dialog is unchanged (#628).

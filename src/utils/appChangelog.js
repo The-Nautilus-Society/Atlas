@@ -64,17 +64,35 @@ export function appReleaseCards(releases) {
     if (!parsed || release.draft || !release.published_at) return []
     const channel = changelogChannel(version)
     if (Boolean(release.prerelease) !== (channel === 'nightly')) return []
+    // Asset presence is a UI hint only; the main process independently
+    // re-fetches this exact release and verifies its signed archive.
+    const archive='Atlas-'+version+'-windows-x64.zip'
+    const stagedWindowsPackage=Array.isArray(release.assets)&&[archive,archive+'.staged.json',archive+'.staged.sig'].every(name=>
+      release.assets?.some(asset=>asset.name===name&&asset.state==='uploaded'&&Number.isSafeInteger(asset.size)&&asset.size>0))
     const title = String(release.name ?? '').trim()
     const dated = new Date(release.published_at)
     if (!Number.isFinite(dated.getTime())) return []
     return [{
-      version, channel, dated,
+      version, channel, dated, stagedWindowsPackage,
       title: title && !/^(?:atlas(?: nightly)?\s+)?v?\d+\.\d+\.\d+(?:-nightly\.\d+)?$/i.test(title) ? title : '',
       entries: String(release.body ?? '').slice(0, 16000).split(/\r?\n/)
         .map(line => line.trim())
         .filter(line => line && !/^#{1,6}\s+what[’']s new\s*$/i.test(line) && !/^(?:\*\*)?full changelog\b/i.test(line) && !/^automated nightly build from [a-f0-9]+\.?$/i.test(line)),
     }]
   }).sort((a, b) => b.dated - a.dated || compareVersion(parseVersion(b.version), parseVersion(a.version)))
+}
+
+// Mirror the restrictive selection policy for clear disabled card reasons.
+// These labels cannot authorize installation; only the main-side check can.
+export function releaseInstallReason(release,context) {
+  if(!context?.supported)return context?.reason||'Exact-version installation is unavailable.'
+  const installed=parseVersion(context.currentVersion), target=parseVersion(release.version), baseline=parseVersion(context.baseline)
+  if(!installed||!target||!baseline)return 'Use Check for updates for this installation.'
+  if(compareVersion(target,installed)===0)return 'This release is already installed.'
+  if(release.channel!==context.branch||changelogChannel(context.currentVersion)!==context.branch)return 'Use the normal update channel switch for this release.'
+  if(compareVersion(target,installed)<0||compareVersion(target,baseline)<=0)return 'Downgrade unavailable: older database compatibility is not verified.'
+  if(!release.stagedWindowsPackage)return 'No complete signed Windows package is listed for this release.'
+  return null
 }
 
 // Update notes cover the exact offered channel and version range, never releases

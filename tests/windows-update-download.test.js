@@ -7,6 +7,8 @@ import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { stageWindowsRelease } = require('../electron/update/windowsUpdateDownload')
+const { installSelectedRelease,verifyOfficialRelease } = require('../electron/update/releaseSelection')
+const {scheduleRequest,readRequest}=require('../electron/update/windowsUpdateRequest')
 
 // Signed disposable packages, no production private keys or user installations.
 async function fixture(run, { testOrigin = false, stable = false } = {}) {
@@ -109,3 +111,36 @@ test('test origin requires local signed inventory, compatible official target, a
   await expect(stageWindowsRelease({ ...f.options, nextVersion: '0.9.100-test.200.1', nextChannel: 'test' })).rejects.toThrow()
   expect(fs.readdirSync(f.install).some(name => name.startsWith('.atlas-update-'))).toBe(false)
 }, { testOrigin: true }))
+
+test('selected signed version stages and schedules exactly that version, not an offered newer release',async()=>fixture(async f=>{
+  const o=f.options
+  const context={supported:true,currentVersion:o.currentVersion,branch:o.nextChannel,baseline:o.baseline}
+  const metadata={tag_name:'v'+f.version,draft:false,prerelease:true,published_at:'2027-01-01T00:00:00Z',
+    assets:[f.archiveName,f.archiveName+'.staged.json',f.archiveName+'.staged.sig'].map(name=>({name,state:'uploaded',size:f.assets.get(name).length}))}
+  const input={context,version:f.version,isCurrent:()=>true,
+    verify:(version,branch)=>verifyOfficialRelease({repoUrl:o.repoUrl,version,branch,fetch:async()=>new Response(JSON.stringify(metadata))}),
+    confirm:async version=>version===f.version,
+    stage:(version,branch,baseline)=>stageWindowsRelease({...o,nextVersion:version,nextChannel:branch,baseline,requireActivationProtocol:true}),
+    activate:async(staged,baseline)=>{
+      scheduleRequest({install:f.install,workspace:staged.workspace,currentVersion:o.currentVersion,nextVersion:staged.version,baseline,key:o.publicKey})
+      return {success:true}
+    }
+  }
+  // A validly signed manifest for the wrong platform must still stop.
+  const incompatible=f.sign(f.version,f.newFiles,{name:f.archiveName,size:f.contents.length,
+    sha256:crypto.createHash('sha256').update(f.contents).digest('hex')},{platform:'linux',activationProtocol:1})
+  f.assets.set(f.archiveName+'.staged.json',incompatible.bytes)
+  f.assets.set(f.archiveName+'.staged.sig',incompatible.signature)
+  expect(await installSelectedRelease(input)).toMatchObject({success:false,error:expect.stringMatching(/does not match/)})
+  expect(readRequest(f.install,o.publicKey)).toBeNull()
+  f.assets.set(f.archiveName+'.staged.json',f.update.bytes)
+  f.assets.set(f.archiveName+'.staged.sig',Buffer.alloc(64))
+  expect(await installSelectedRelease(input)).toMatchObject({success:false,error:expect.stringMatching(/signature/i)})
+  expect(readRequest(f.install,o.publicKey)).toBeNull()
+  f.assets.set(f.archiveName+'.staged.sig',f.update.signature)
+  expect(await installSelectedRelease(input)).toEqual({success:true})
+  expect(readRequest(f.install,o.publicKey).state.nextVersion).toBe(f.version)
+  expect(f.fetched.some(url=>url.includes('nightly.1000'))).toBe(false)
+  expect(fs.readFileSync(path.join(f.install,'data/data.db'),'utf8')).toBe('private db')
+  expect(fs.readFileSync(path.join(f.other,'Atlas.exe'),'utf8')).toBe('old')
+}))
