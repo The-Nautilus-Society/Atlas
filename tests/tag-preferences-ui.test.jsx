@@ -79,3 +79,23 @@ test('bundled descriptions show without persistence; custom overrides and reset 
   expect(screen.getByRole('button',{name:'ARCADE'}).title).toContain(description)
   expect(input.value).toBe('')
 })
+
+
+test('reopened tag preference stays disabled until asynchronous persisted values hydrate',async()=>{
+  let resolveRows
+  const pending=new Promise(resolve=>{resolveRows=resolve})
+  const save=vi.fn()
+  window.electronAPI={getTagPreferences:()=>pending,saveTagPreference:save}
+  render(<TagPreferences initialTag="qa tag 14"/>)
+  const rating=screen.getByRole('combobox',{name:'Personal tag rating'})
+  expect(rating.closest('fieldset').disabled).toBe(true)
+  expect(save).not.toHaveBeenCalled()
+  resolveRows([{tag:'qa tag 14',favorite:1,rating:4,description:'QA local note'}])
+  await waitFor(()=>{
+    expect(rating.closest('fieldset').disabled).toBe(false)
+    expect(rating.value).toBe('4')
+    expect(screen.getByRole('checkbox',{name:'Favorite tag'}).checked).toBe(true)
+    expect(screen.getByRole('textbox',{name:'Tag description'}).value).toBe('QA local note')
+  })
+  expect(save).not.toHaveBeenCalled()
+})
