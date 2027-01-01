@@ -67,6 +67,13 @@ jobs:
           npm install --no-save --prefix $driver playwright@1.62.1
           if ($LASTEXITCODE -ne 0) { throw 'Playwright installation failed' }
           "NODE_PATH=$(Join-Path $driver 'node_modules')" >> $env:GITHUB_ENV
+      - name: Cache exact public static icon resources independently of Atlas
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP 'atlas-showcase-icons'
+          node qa/showcase-fonts.cjs $cache
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned icon cache verification failed' }
+          "ATLAS_QA_FONT_CACHE=$cache" >> $env:GITHUB_ENV
       - name: Capture genuine native views with application network blocked
         shell: pwsh
         run: |
