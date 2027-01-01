@@ -1920,7 +1920,7 @@ async function recommendationPreview(){
       await manager.getByRole('button',{name:'Search',exact:true}).click()
       await manager.getByText(/QA Installed Current · local:102/).waitFor()
       await manager.getByRole('button',{name:'This title only'}).first().click()
-      await manager.getByLabel('Source',{exact:true}).selectOption('atlas')
+      await manager.locator('form select').selectOption('atlas')
       await manager.getByRole('button',{name:'Search',exact:true}).click()
       await manager.getByText(/QA Installed Current · atlas:2/).waitFor()
       await manager.getByRole('button',{name:'This title only'}).first().click()
