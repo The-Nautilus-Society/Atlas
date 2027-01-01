@@ -402,13 +402,14 @@
   // arbitrary controls elsewhere on the page. When it isn't present, keep
   // our independent action reachable in the title action area.
   const findOfficialLibraryButton=()=>{
-    const area=document.querySelector('.p-title-pageAction')||document.querySelector('.p-body-header')
-    if(!area)return null
-    for(const button of area.querySelectorAll('a,button,[role="button"]')){
-      if(button.id==='atlas-open-thread')continue
+    // XenForo places the real thread toolbar below the header. A title
+    // action area can exist but be empty, so search both, not just the first.
+    const areas=document.querySelectorAll('.block-outer-opposite,.p-title-pageAction,.p-body-header')
+    for(const area of areas)for(const button of area.querySelectorAll('a,button,[role="button"]')){
+      if(button.id==='atlas-open-thread'||button.closest('.message-body,.message-content,.bbWrapper'))continue
       const labels=[button.textContent,button.getAttribute('title'),button.getAttribute('aria-label')]
         .map(value=>String(value||'').trim().replace(/\s+/g,' ').toLowerCase())
-      if(labels.some(label=>['open in f95zone library','f95zone library','f95zone library button'].includes(label)))return button
+      if(labels.some(label=>['open in f95zone library','f95zone library','f95zone library button'].includes(label)||/\bopen in f95zone library$/.test(label)))return button
       // Some forum layouts label the official library action simply Library.
       // Only accept that label on a link whose path is actually a library
       // action inside this title's page-action container.
@@ -427,7 +428,7 @@
     }
     if(official&&hideOfficialF95Library)official.classList.add('atlas-hidden-official-library')
     if(!thread){previous?.remove();return}
-    const area=official?.parentElement||document.querySelector('.p-title-pageAction')||
+    const area=official?.parentElement||document.querySelector('.block-outer-opposite')||document.querySelector('.p-title-pageAction')||
       document.querySelector('.p-title-value')?.parentElement||document.querySelector('.p-title')
     if(!area)return
     const btn=previous||document.createElement('a')
@@ -458,16 +459,17 @@
   }
 
   const init = async () => {
-    await fetchAtlasData()
-    try { hideOfficialF95Library=(await api.storage.local.get(['hideOfficialF95Library']))?.hideOfficialF95Library===true } catch {}
-    renderBadges()
+    // The thread action itself does not need a library download or live RPC.
+    // Put it on the page promptly, including when Atlas is asleep.
     renderOpenThreadButton()
-    await addQueueRefreshButton()
+    const dataReady=fetchAtlasData()
+    try { hideOfficialF95Library=(await api.storage.local.get(['hideOfficialF95Library']))?.hideOfficialF95Library===true } catch {}
+    renderOpenThreadButton()
 
     // MutationObserver to render badges dynamically when user navigates or loads AJAX content
     const observer = new MutationObserver(() => {
-      renderBadges()
       renderOpenThreadButton()
+      renderBadges()
       addQueueRefreshButton()
     })
     observer.observe(document.body, { childList: true, subtree: true })
@@ -484,6 +486,10 @@
         }
       })
     }
+    await dataReady
+    renderOpenThreadButton()
+    renderBadges()
+    await addQueueRefreshButton()
   }
 
   // Exports for Node/Vitest test suite

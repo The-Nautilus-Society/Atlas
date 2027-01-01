@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Browser extension 1.2.4: place Open in Atlas in the real thread toolbar beside the official library action, even when the header action area is empty (#514).
+
 - Add an opt-in Contains operator for text metadata rules, retaining existing exact matches and verified censorship requirements (#657).
 
 - Find named catalog mods throughout the original F95 post, keep multiple source links per title, and refresh links independently of manual URLs and installed tracking.

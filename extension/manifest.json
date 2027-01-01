@@ -5,7 +5,7 @@
   "short_name": "Atlas",
   "author": "Atlas Developer",
   "homepage_url": "https://github.com/The-Nautilus-Society/Atlas",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "Integration between visual novel forums and Atlas Desktop Game Manager",
   "action": {
     "default_icon": {
