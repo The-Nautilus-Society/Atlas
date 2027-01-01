@@ -1,5 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { normalizeTagText } from '../../../utils/tagTokens.js'
 import TagEditor from '../../tags/TagEditor.jsx'
+import ContextMenu from '../../ui/ContextMenu.jsx'
+import TagPreferences from '../../settings/TagPreferences.jsx'
+import PanelOptionsModal from './PanelOptionsModal.jsx'
 import { searchTooltip } from '../../../utils/metadataSearch.js'
 
 // Tags panel for the game detail page.
@@ -24,6 +28,16 @@ export default function DetailTagsPanel({
   hideHeading = false,
   showAllTags = false,
 }) {
+  const [preferences,setPreferences]=useState([])
+  const [tagMenu,setTagMenu]=useState(null)
+  const [preferenceTag,setPreferenceTag]=useState(null)
+  // Notes are local prose only and enrich the existing tooltip, not the panel layout.
+  useEffect(()=>{
+    let active=true,changed=false
+    window.electronAPI?.getTagPreferences?.().then(rows=>{if(active&&!changed)setPreferences(rows)}).catch(()=>{})
+    const off=window.electronAPI?.onTagPreferencesChanged?.(rows=>{changed=true;setPreferences(rows)})
+    return ()=>{active=false;off?.()}
+  },[])
   const [editing, setEditing] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const showEditor = editable && editing
@@ -58,7 +72,8 @@ export default function DetailTagsPanel({
               key={tag}
               type="button"
               onClick={(event) => onSearchTag?.(tag, event)}
-              title={searchTooltip('tag', tag, defaultSearchMode)}
+              onContextMenu={event=>{event.preventDefault();event.stopPropagation();setTagMenu({tag,x:event.clientX,y:event.clientY})}}
+              title={[searchTooltip('tag', tag, defaultSearchMode),preferences.find(row=>row.tag===normalizeTagText(tag).trim())?.description,'Right-click to edit tag preference'].filter(Boolean).join('\n')}
               className="bg-primary border border-border px-1.5 py-0.5 text-xs text-left hover:border-accent hover:text-accent"
             >
               {tag}
@@ -76,6 +91,11 @@ export default function DetailTagsPanel({
           )}
         </div>
       )}
+      {tagMenu&&<ContextMenu open x={tagMenu.x} y={tagMenu.y} onClose={()=>setTagMenu(null)}
+        items={[{label:'Edit tag preference',icon:'fa-star',onSelect:()=>setPreferenceTag(tagMenu.tag)}]}/>}
+      {preferenceTag&&<PanelOptionsModal title={preferenceTag+' preference'} onClose={()=>setPreferenceTag(null)}>
+        <TagPreferences initialTag={preferenceTag}/>
+      </PanelOptionsModal>}
       {showEditor && error && (
         <p className="mt-1 text-xs text-danger">{error}</p>
       )}

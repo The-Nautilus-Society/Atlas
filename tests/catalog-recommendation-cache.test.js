@@ -9,6 +9,8 @@ const { getCatalogGames } = require('../electron/db/versions')
 const { rebuildCatalogIndex } = require('../electron/db/catalogIndex')
 const { requestRecommendationCache, readRecommendationGeneration } = require('../electron/db/catalogRecommendationCache')
 const { addBlacklistEntry } = require('../electron/db/blacklist')
+const {saveTagPreference,readTagPreferenceSnapshot} = require('../electron/db/tagPreferences')
+const {getAffinityProfile} = require('../electron/db/catalogRecommendations')
 const all = (sql, params=[]) => new Promise((resolve,reject) => dbIndex.db.all(sql,params,(err,rows)=>err?reject(err):resolve(rows||[])))
 const close = () => new Promise((resolve,reject)=>dbIndex.db.close(err=>err?reject(err):resolve()))
 const date = days => new Date(Date.now()-days*86400000).toISOString()
@@ -141,4 +143,39 @@ test('#603 publishes a compact generation in the background; identical gallery a
   expect(preferenceChange.generation).toBe(rebuilt.generation)
   await preferenceChange.refreshing
   expect((await requestRecommendationCache(dbIndex.db)).generation).toBeGreaterThan(rebuilt.generation)
+})
+
+test('explicit tag opinions isolate score generations, survive restart and preserve hard eligibility',async()=>{
+  const db=dbIndex.db
+  const before=(await getAffinityProfile(db,true)).scores
+  const old=await requestRecommendationCache(db)
+  await old.refreshing
+  const oldGeneration=await readRecommendationGeneration(db)
+  await saveTagPreference(db,{tag:'Other',rating:5})
+  await saveTagPreference(db,{tag:'RARE',rating:-5})
+  expect(await readRecommendationGeneration(db)).toBe(0)
+  const after=(await getAffinityProfile(db)).scores
+  expect(after['atlas:4']-before['atlas:4']).toBeCloseTo(.5)
+  expect(after['atlas:2']-before['atlas:2']).toBeCloseTo(-.5)
+  expect(after['atlas:2']).toBeGreaterThan(after['atlas:4'])
+  const disabled=(await getAffinityProfile(db,false,{explicitTagWeight:0})).scores
+  expect(Object.keys(disabled)).toEqual(Object.keys(before))
+  for(const key of Object.keys(before))expect(disabled[key]).toBeCloseTo(before[key],6)
+  const next=await requestRecommendationCache(db)
+  expect(next.generation).toBe(0)
+  await next.refreshing
+  expect(await readRecommendationGeneration(db)).not.toBe(oldGeneration)
+  const filtered=await browse({filters:{installState:'discovery',tags:['other'],browseSort:'recommended'}})
+  expect(keys(filtered)).not.toContain('atlas:1')
+  expect(keys(filtered)).not.toContain('atlas:4') // blacklist still wins over positive tag
+  expect(filtered.games.every(row=>row.catalogKey!=='atlas:2')).toBe(true)
+  await close()
+  dbIndex.initializeDatabase(dir)
+  await waitForSchema(dbIndex.db,'SELECT catalog_key FROM catalog_recommendation_scores LIMIT 0')
+  expect((await readTagPreferenceSnapshot(dbIndex.db)).rows).toEqual(expect.arrayContaining([
+    expect.objectContaining({tag:'other',rating:5}),expect.objectContaining({tag:'rare',rating:-5})
+  ]))
+  await saveTagPreference(dbIndex.db,{tag:'other'})
+  await saveTagPreference(dbIndex.db,{tag:'rare'})
+  expect(await readRecommendationGeneration(dbIndex.db)).toBe(0)
 })

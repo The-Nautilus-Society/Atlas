@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import TagPreferences from './TagPreferences.jsx'
 import { builtInRecommendationPresets, recommendationFields, readRecommendationPresets, presetMode, presetsForMode } from '../../utils/recommendationPresets.js'
 
 const groups = [['seed','Learn from your library'],['match','Similarity'],['signal','Other signals'],['play','Play queue priorities'],['cleanup','Cleanup review priorities']]
@@ -6,6 +7,7 @@ const button = 'px-3 py-1.5 rounded border border-border bg-button hover:bg-butt
 const input = 'rounded border border-border bg-tertiary text-text px-2 py-1.5'
 
 export default function Recommendations() {
+  const [showTags,setShowTags]=useState(false)
   const [presets,setPresets] = useState(builtInRecommendationPresets)
   const [selected,setSelected] = useState('balanced')
   const [draft,setDraft] = useState(builtInRecommendationPresets[0].weights)
@@ -49,6 +51,11 @@ export default function Recommendations() {
 
   return <div className="space-y-4 text-text">
     <p className="text-muted">Tune Recommended Browse, Discovery, Play and Cleanup queues. Discovery still excludes acquired and wishlisted titles. Play focuses on unfinished installed titles; Cleanup only ranks candidates for manual review. Related Titles keeps its own similarity ranking.</p>
+    <div className="flex gap-2">
+      <button className={button+(!showTags?" border-accent bg-selected":"")} aria-pressed={!showTags} onClick={()=>setShowTags(false)}>Weight presets</button>
+      <button className={button+(showTags?" border-accent bg-selected":"")} aria-pressed={showTags} onClick={()=>setShowTags(true)}>Tag preferences</button>
+    </div>
+    {showTags ? <TagPreferences/> : <>
     <label className="flex items-center gap-3">Weight preset
       <select aria-label="Weight preset" className={input+' flex-1'} value={selected} disabled={busy} onChange={event=>{
         const next=presets.find(preset=>preset.id===event.target.value)
@@ -83,5 +90,6 @@ export default function Recommendations() {
         }}>Save as preset</button>
     </div>
     {message && <p role="status" className="text-sm">{message}</p>}
+    </>}
   </div>
 }

@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Add global favorite tags, signed personal ratings and optional descriptions in Recommendations or from a detail tag’s right-click menu; explicit tag preferences are a bounded editable Discovery/Browse weight, never a blacklist, and Related Titles retains objective similarity (#601).
+
 - Add an optional Mods detail panel and a collapsed Mods section in Properties > Versions with reusable global mod IDs, shared types and links, and explicit per-installed-version mod version and notes. Discover named mod thread listings from existing authenticated F95 thread snapshots without extra requests; discovery never implies installation. Removing tracking never removes mod files (#614).
 
 - Add an explicit Delete Title and Game Files button to Cleanup Review, reusing the existing confirmation and safe deletion flow. A confirmed successful deletion advances to the next title and records a separate queue outcome; cancellation or failure leaves the current title in place (#623 follow-up).
