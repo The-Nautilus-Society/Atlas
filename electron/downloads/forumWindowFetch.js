@@ -82,6 +82,8 @@ function fetchHtmlViaWindow(url, cookieHeader, {
       },
     });
     const contents = win.webContents;
+    // Thread fetches are background work, not a request to play site audio.
+    contents.setAudioMuted(true);
     // Electron queues executeJavaScript calls behind the current load, so
     // polling during a long load piles up pending calls and trips
     // MaxListenersExceededWarning. Only poll after the first did-stop-loading,

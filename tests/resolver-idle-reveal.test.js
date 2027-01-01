@@ -30,6 +30,7 @@ const installStubs = () => {
       this._url = ''
       this.userAgent = 'test-agent'
       this.session = fakeSes
+      this.setAudioMuted = vi.fn()
       this.executeJavaScript = vi.fn(async () => ({ clicked: false, cf: false, hostLink: false }))
       this.loadURL = vi.fn(async (url) => {
         this._url = url
@@ -117,6 +118,26 @@ describe('shouldReveal', () => {
 })
 
 describe('resolver idle reveal', () => {
+  it('mutes download gate sounds before navigation and stays muted when revealed', async () => {
+    vi.useFakeTimers()
+    const { resolveMaskedLink, windows } = installStubs()
+    const promise = resolveMaskedLink('https://f95zone.to/masked/mega.nz/1/2/s/i/p')
+    await vi.advanceTimersByTimeAsync(0)
+    const win = windows[0]
+    const contents = win.webContents
+    try {
+      expect(contents.setAudioMuted).toHaveBeenCalledWith(true)
+      expect(contents.setAudioMuted.mock.invocationCallOrder[0])
+        .toBeLessThan(contents.loadURL.mock.invocationCallOrder[0])
+      contents.emit('dom-ready')
+      await vi.advanceTimersByTimeAsync(IDLE_REVEAL_MS)
+      expect(win.shown).toBe(1)
+      expect(contents.setAudioMuted.mock.calls).toEqual([[true]])
+    } finally {
+      await settle(promise, win)
+    }
+  })
+
   it('leaves the window hidden until the page goes quiet', async () => {
     vi.useFakeTimers()
     const { resolveMaskedLink, windows } = installStubs()
