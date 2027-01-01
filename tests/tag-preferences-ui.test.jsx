@@ -3,6 +3,8 @@ import {afterEach,expect,test,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import Recommendations from '../src/components/settings/Recommendations.jsx'
 import DetailTagsPanel from '../src/components/detail/page/DetailTagsPanel.jsx'
+import TagPreferences from '../src/components/settings/TagPreferences.jsx'
+import {bundledTagDescription} from '../src/utils/tagDescriptions.js'
 const original=window.electronAPI
 afterEach(()=>{cleanup();window.electronAPI=original})
 
@@ -41,4 +43,42 @@ test('compact editor saves normalized explicit opinions and clears them; detail 
   fireEvent.click(screen.getByRole('button',{name:'Clear tag preference'}))
   await screen.findByText('Preference cleared.')
   expect(rows).toEqual([])
+})
+
+
+test('bundled descriptions show without persistence; custom overrides and reset preserves ratings/favorites',async()=>{
+  let rows=[]
+  const listeners=new Set()
+  const save=vi.fn(async payload=>{
+    rows=payload.favorite||payload.rating||payload.description?[{...payload}]:[]
+    listeners.forEach(fn=>fn(rows))
+    return {success:true,rows}
+  })
+  window.electronAPI={getTagPreferences:async()=>rows,saveTagPreference:save,
+    onTagPreferencesChanged:fn=>{listeners.add(fn);return()=>listeners.delete(fn)}}
+  render(<><DetailTagsPanel readOnlyTags={['ARCADE','Unknown_fixture']}/><TagPreferences initialTag="arcade"/></>)
+  const description=bundledTagDescription('arcade')
+  expect(screen.getByRole('button',{name:'ARCADE'}).title).toContain(description)
+  expect(screen.getByRole('button',{name:'Unknown_fixture'}).title).not.toContain(description)
+  await screen.findByText('Bundled description (Atlas glossary)')
+  const input=screen.getByRole('textbox',{name:'Tag description'})
+  await waitFor(()=>expect(input.disabled).toBe(false))
+  expect(input.value).toBe('')
+  expect(save).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('checkbox',{name:'Favorite tag'}))
+  fireEvent.change(screen.getByRole('combobox',{name:'Personal tag rating'}),{target:{value:'4'}})
+  fireEvent.change(input,{target:{value:'My custom note'}})
+  fireEvent.click(screen.getByRole('button',{name:'Save tag preference'}))
+  await screen.findByText('Tag preference saved.')
+  expect(save).toHaveBeenLastCalledWith({tag:'arcade',favorite:1,rating:4,description:'My custom note'})
+  expect(screen.getByRole('button',{name:'ARCADE'}).title).toContain('My custom note')
+  expect(screen.getByRole('button',{name:'ARCADE'}).title).not.toContain(description)
+  // Reset a saved note without silently committing other unsaved edits.
+  fireEvent.change(screen.getByRole('combobox',{name:'Personal tag rating'}),{target:{value:'-3'}})
+  fireEvent.click(screen.getByRole('button',{name:'Reset description to default'}))
+  await screen.findByText('Custom description cleared.')
+  expect(save).toHaveBeenLastCalledWith({tag:'arcade',favorite:1,rating:4,description:''})
+  expect(screen.getByRole('combobox',{name:'Personal tag rating'}).value).toBe('-3')
+  expect(screen.getByRole('button',{name:'ARCADE'}).title).toContain(description)
+  expect(input.value).toBe('')
 })

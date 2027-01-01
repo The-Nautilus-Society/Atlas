@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { normalizeTagText } from '../../utils/tagTokens.js'
+import { bundledTagDescription,bundledTagKeys,effectiveTagDescription } from '../../utils/tagDescriptions.js'
 
 const input='rounded border border-border bg-tertiary text-text px-2 py-1.5'
 const button='px-3 py-1.5 rounded border border-border bg-button hover:bg-buttonHover disabled:opacity-40'
@@ -19,8 +20,9 @@ export default function TagPreferences({initialTag = null}) {
   const [message,setMessage]=useState('')
   const key=keyFor(tag)
   const saved=rows.find(row=>row.tag===key)
+  const bundled=bundledTagDescription(key)
   const dirty=draft.favorite!==(saved?.favorite||0) || draft.rating!==(saved?.rating||0) || draft.description!==(saved?.description||'')
-  const suggestions=useMemo(()=>[...new Set([...rows.map(row=>row.tag),...known.map(keyFor)])]
+  const suggestions=useMemo(()=>[...new Set([...rows.map(row=>row.tag),...known.map(keyFor),...bundledTagKeys])]
     .filter(value=>value && value.includes(key)).slice(0,100),[rows,known,key])
 
   useEffect(()=>{
@@ -43,13 +45,18 @@ export default function TagPreferences({initialTag = null}) {
   }
 
   // Publish only deliberate edits, rather than rescore during slider changes.
-  const save=async clear=>{
+  const save=async (clear,resetDescription=false)=>{
     setBusy(true)
     try {
-      const result=await window.electronAPI.saveTagPreference({tag:key,...(clear?empty:draft)})
+      // Reset only the saved description. Unsaved rating/favorite changes stay
+      // in the draft, and no bundled definition ever goes into SQLite.
+      const payload=clear?empty:resetDescription?{favorite:saved?.favorite||0,rating:saved?.rating||0,description:''}:draft
+      const result=await window.electronAPI.saveTagPreference({tag:key,...payload})
       if(!result?.success)throw Error(result?.error||'Could not save tag preference')
-      setRows(result.rows);setTag(key);setDraft(result.rows.find(row=>row.tag===key)||empty)
-      setMessage(clear?'Preference cleared.':'Tag preference saved.')
+      setRows(result.rows);setTag(key)
+      if(resetDescription)setDraft(old=>({...old,description:''}))
+      else setDraft(result.rows.find(row=>row.tag===key)||empty)
+      setMessage(resetDescription?'Custom description cleared.':clear?'Preference cleared.':'Tag preference saved.')
     } catch(error){setMessage(error.message)}
     finally{setBusy(false)}
   }
@@ -68,9 +75,15 @@ export default function TagPreferences({initialTag = null}) {
           {Array.from({length:11},(_,i)=>i-5).map(value=><option key={value} value={value}>{value===0?'0 – Neutral':value>0?'+'+value:value}</option>)}
         </select>
       </label>
-      <label className="block">Description / note (optional)
-        <textarea aria-label="Tag description" maxLength={1000} rows={3} value={draft.description} className={input+' block w-full resize-y'} onChange={event=>setDraft(old=>({...old,description:event.target.value}))}/>
+      {bundled&&<div className="rounded border border-border bg-secondary p-2 text-sm">
+        <p className="text-xs text-muted">Bundled description (Atlas glossary)</p>
+        <p>{bundled}</p>
+        {String(draft.description||'').trim()&&<p className="text-xs text-muted mt-1">Your personal description replaces this in tag tooltips when saved.</p>}
+      </div>}
+      <label className="block">Custom description / note (optional)
+        <textarea aria-label="Tag description" maxLength={1000} rows={3} value={draft.description} placeholder={bundled?'Leave blank to use the bundled description':'Enter your own description'} className={input+' block w-full resize-y'} onChange={event=>setDraft(old=>({...old,description:event.target.value}))}/>
       </label>
+      {(draft.description||saved?.description)&&<button className={button} onClick={()=>saved?.description?save(false,true):setDraft(old=>({...old,description:''}))}>{bundled?'Reset description to default':'Clear custom description'}</button>}
       <div className="flex gap-2">
         <button className={button} disabled={!dirty} onClick={()=>save(false)}>Save tag preference</button>
         <button className={button} disabled={!saved} onClick={()=>save(true)}>Clear tag preference</button>
@@ -81,7 +94,7 @@ export default function TagPreferences({initialTag = null}) {
     <h3 className="font-semibold">Saved tag preferences ({rows.length})</h3>
     {!rows.length&&<p className="text-muted text-sm">No preferences saved yet.</p>}
     <div className="max-h-60 overflow-y-auto space-y-1">
-      {rows.map(row=><button key={row.tag} type="button" disabled={busy} title={row.description||undefined}
+      {rows.map(row=><button key={row.tag} type="button" disabled={busy} title={effectiveTagDescription(row.tag,row.description)||undefined}
         aria-label={'Edit '+row.tag} aria-pressed={row.tag===key} className={button+' w-full flex justify-between gap-3 text-left'} onClick={()=>choose(row.tag)}>
         <span className="truncate">{row.favorite?'★ ':''}{row.tag}</span>
         <span className="shrink-0 text-muted">{row.rating>0?'+'+row.rating:row.rating===0?'Neutral':row.rating}{row.description?' · note':''}</span>
