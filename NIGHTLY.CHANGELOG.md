@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Add ten clarified provider tag definitions and improve nine existing factual glossary explanations without merging tag identities or changing personal descriptions (#601 follow-up).
+
+- Bundle an Atlas-authored glossary of reviewed provider tags. Detail tag tooltips and tag-preference settings show these definitions by default; personal descriptions take precedence and can be reset without clearing favorite/rating preferences. Defaults are never written to the user database; unresolved tags remain undefined (#601 follow-up).
+
 - Manage reusable mods in a dedicated searchable Settings > Mods page. Global metadata edits share across titles, without changing their individual URLs or installed-version tracking (#614 follow-up).
 
 - Search the reusable mod catalog in Add mod and filter local Library titles by a specific mod, linked/listed mods, genuinely installed-version marks, or listings with no installed-version marks (#614 follow-up).

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { normalizeTagText } from '../../../utils/tagTokens.js'
+import { effectiveTagDescription } from '../../../utils/tagDescriptions.js'
 import TagEditor from '../../tags/TagEditor.jsx'
 import ContextMenu from '../../ui/ContextMenu.jsx'
 import TagPreferences from '../../settings/TagPreferences.jsx'
@@ -73,7 +74,7 @@ export default function DetailTagsPanel({
               type="button"
               onClick={(event) => onSearchTag?.(tag, event)}
               onContextMenu={event=>{event.preventDefault();event.stopPropagation();setTagMenu({tag,x:event.clientX,y:event.clientY})}}
-              title={[searchTooltip('tag', tag, defaultSearchMode),preferences.find(row=>row.tag===normalizeTagText(tag).trim())?.description,'Right-click to edit tag preference'].filter(Boolean).join('\n')}
+              title={[searchTooltip('tag', tag, defaultSearchMode),effectiveTagDescription(tag,preferences.find(row=>row.tag===normalizeTagText(tag).trim())?.description),'Right-click to edit tag preference'].filter(Boolean).join('\n')}
               className="bg-primary border border-border px-1.5 py-0.5 text-xs text-left hover:border-accent hover:text-accent"
             >
               {tag}
