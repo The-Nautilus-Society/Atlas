@@ -156,3 +156,26 @@ test('Show all tags preference persists for subsequent detail pages',async()=>{
   render(<GameDetailPage game={{...record,atlas_id:9002,catalogKey:'atlas:9002'}}/>)
   await screen.findByRole('button',{name:'Tag15'})
 })
+
+test('adaptive previews and full description are independent opt-ins saved through the existing editor', async () => {
+  let config = { Appearance: {} }
+  window.electronAPI = { getPreviews: async () => [image1, image2], onGameUpdated: () => () => {}, getConfig: async () => config, saveSettings: vi.fn(async next => { config = next; return { success: true } }) }
+  await act(async () => render(<GameDetailPage game={{ ...game, overview: 'Description line. '.repeat(100) }} />))
+  fireEvent.click(screen.getByTitle('Edit panel layout'))
+  fireEvent.click(screen.getByRole('button', { name: 'Description settings' }))
+  let modal = screen.getByRole('dialog', { name: 'Description settings' })
+  const full = within(modal).getByRole('checkbox', { name: 'Show full description' })
+  expect(full.checked).toBe(false)
+  await act(async () => fireEvent.click(full))
+  fireEvent.click(within(modal).getByRole('button', { name: 'Done' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Previews settings' }))
+  modal = screen.getByRole('dialog', { name: 'Previews settings' })
+  const adaptive = within(modal).getByRole('checkbox', { name: 'Adapt thumbnail columns to neighboring height' })
+  expect(adaptive.checked).toBe(false)
+  await act(async () => fireEvent.click(adaptive))
+  fireEvent.change(within(modal).getByLabelText('Maximum thumbnail width'), { target: { value: '0' } })
+  fireEvent.click(within(modal).getByRole('button', { name: 'Done' }))
+  fireEvent.click(screen.getByTitle('Done editing layout'))
+  await waitFor(() => expect(JSON.parse(config.Appearance.detailPanelPrefs)).toMatchObject({ description: { showFull: true }, previews: { adaptiveColumns: true, maxWidth: 0 } }))
+  expect(screen.getByRole('region', { name: 'Description' }).querySelector('div').style.webkitLineClamp).toBe('')
+})

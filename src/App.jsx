@@ -153,6 +153,7 @@ const App = () => {
   const [selectedGame, setSelectedGame] = useState(null)
   const [detailGallery, setDetailGalleryState] = useState(null)
   const detailGalleryRef = useRef(null)
+  const cleanupDeleteRef = useRef(null)
   const detailScrollRef = useRef(null)
   const selectionEpochRef = useRef(0)
   // A ref lets an asynchronous neighbor response verify that Back or another
@@ -2273,7 +2274,14 @@ const App = () => {
     const handleGameDeleted = (recordId) => {
       refreshScopedBrowse()
       removeGameFromState(recordId)
-      setSelectedGame((current) => (current?.record_id === recordId ? null : current))
+      // Keep the active Cleanup title in place until the confirmed IPC result
+      // can record the decision and advance (or display Retry Next). Otherwise
+      // clearing it here also clears the queue before the reply arrives.
+      const session = detailGalleryRef.current
+      const pending = cleanupDeleteRef.current
+      const waitingForCleanup = session?.mode === 'cleanup' && session.game?.record_id === recordId &&
+        (session.advancePending || pending?.sessionId === session.eventSession && pending.recordId === recordId)
+      if (!waitingForCleanup) setSelectedGame((current) => (current?.record_id === recordId ? null : current))
       if (gridRef.current) {
         gridRef.current.recomputeGridSize()
         gridRef.current.forceUpdate()
@@ -3125,6 +3133,16 @@ const App = () => {
                 advancePending: detailGallery.advancePending,
                 onSkip: () => advanceDiscovery(detailGallery.game, detailGallery.query, 'skip'),
                 onKeep: () => advanceDiscovery(detailGallery.game, detailGallery.query, 'keep'),
+                onDeletePending: deleting => {
+                  if (detailGallery.mode !== 'cleanup') return
+                  if (deleting) cleanupDeleteRef.current = {sessionId:detailGallery.eventSession,recordId:detailGallery.game.record_id}
+                  else if (cleanupDeleteRef.current?.sessionId === detailGallery.eventSession && cleanupDeleteRef.current.recordId === detailGallery.game.record_id) cleanupDeleteRef.current = null
+                },
+                onDeleted: () => {
+                  if (detailGallery.mode !== 'cleanup') return
+                  recordQueueAction(detailGallery,'deleted')
+                  advanceDiscovery(detailGallery.game,detailGallery.query)
+                },
                 recordAction: action => recordQueueAction(detailGallery,action),
                 onRetry: () => showDiscoveryStep(detailGallery),
                 validate: () => validateDiscovery(detailGallery.game, detailGallery.query),

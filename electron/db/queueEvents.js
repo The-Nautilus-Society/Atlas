@@ -30,7 +30,7 @@ function validateQueueEvent(event, allowDownload = false) {
     !['discovery','play','cleanup'].includes(event.mode) ||
     !/^[a-z0-9-]{1,80}$/.test(String(event.preset)) ||
     !/^(atlas|steam|gog|lewdcorner|local):[1-9]\d*$/.test(String(event.titleKey)) ||
-    !['view','skip','keep','wishlist','blacklist','favorite','play',...(allowDownload ? ['download_requested'] : [])].includes(event.action)) return false
+    !['view','skip','keep','wishlist','blacklist','favorite','play',...(event.mode === 'cleanup' ? ['deleted'] : []),...(allowDownload ? ['download_requested'] : [])].includes(event.action)) return false
   return event.mode === 'discovery' ? !event.titleKey.startsWith('local:') : event.titleKey.startsWith('local:')
 }
 

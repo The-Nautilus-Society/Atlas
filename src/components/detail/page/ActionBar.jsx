@@ -511,7 +511,7 @@ export default function ActionBar({
             </>
           ) : (
             <>
-              {navigation.queueMode === 'cleanup' && <span className="text-muted">Review only · use the existing title actions to manage files.</span>}
+              {navigation.queueMode === 'cleanup' && <button type="button" disabled={navigationBlocked || navigation.busy || !canManageLocalTitle || !onDeleteTitle || launchState !== LAUNCH_STATE.IDLE} onClick={onDeleteTitle} className="rounded px-3 py-1 bg-danger hover:bg-dangerHover text-white disabled:opacity-40">Delete Title and Game Files</button>}
               {navigation.queueMode === 'play' && <button type="button" disabled={navigationBlocked || navigation.busy || !canLaunch} onClick={onLaunch} className="rounded px-3 py-1 bg-accent text-white disabled:opacity-40">Play</button>}
               <button type="button" disabled={navigationBlocked || navigation.busy} onClick={navigation.onKeep} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">{navigation.queueMode === 'cleanup' ? 'Keep & next' : 'Next'}</button>
               <button type="button" disabled={navigationBlocked || navigation.busy} onClick={navigation.onSkip} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">Skip</button>

@@ -149,3 +149,19 @@ test('historical external-library last-played import does not fabricate a curren
   await recordGameLaunchStarted(1,'1',Math.floor(Date.now()/1000),{recordActivity:true})
   expect((await getHomeActivity(dbIndex.db,'session')).activity.launch?.count).toBe(before+1)
 })
+
+
+test('confirmed Cleanup deletion is one queue outcome and one existing global removal, never an extra global count',async()=>{
+  const deletion={sessionId:'bbbbbbbb-1234-1234-1234-123456789abc',mode:'cleanup',preset:'cleanup-space',titleKey:'local:99',action:'deleted'}
+  const before=(await getHomeActivity(dbIndex.db,'session')).activity.library_removed?.count||0
+  await run("INSERT INTO games(record_id,title,creator) VALUES(99,'Disposable cleanup fixture','QA')")
+  await run('DELETE FROM games WHERE record_id=99')
+  expect(await recordQueueEvent(dbIndex.db,deletion)).toBe(true)
+  expect(await recordQueueEvent(dbIndex.db,deletion)).toBe(true)
+  expect(await recordQueueEvent(dbIndex.db,{...deletion,mode:'play'})).toBe(false)
+  expect(await recordQueueEvent(dbIndex.db,{...deletion,mode:'discovery',titleKey:'atlas:99'})).toBe(false)
+  const activity=await getHomeActivity(dbIndex.db,'session')
+  expect(activity.queues.cleanup.deleted).toBe(1)
+  expect(activity.activity.library_removed.count).toBe(before+1)
+  expect(activity.activity.deleted).toBeUndefined()
+})

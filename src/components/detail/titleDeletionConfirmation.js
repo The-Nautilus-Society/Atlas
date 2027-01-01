@@ -12,10 +12,14 @@ export function titleDeletionConfirmation(game, deleteFiles, { runDialogAction, 
     onConfirm: async (deleteArtworkFolder) => {
       let result
       await runDialogAction(async () => {
-        result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles, deleteArtworkFolder })
-        if (result.success) onSuccess?.()
+        try {
+          result = await window.electronAPI.deleteTitle({ recordId: game.record_id, deleteFiles, deleteArtworkFolder })
+        } catch (error) {
+          result = { success: false, error: error.message }
+        }
+        if (result?.success) onSuccess?.()
       })
-      if (!result.success) showAlert(deleteFiles ? 'Delete failed' : 'Remove failed', result.error || 'Unknown error')
+      if (!result?.success) showAlert(deleteFiles ? 'Delete failed' : 'Remove failed', result?.error || 'Unknown error')
     },
   }
 }

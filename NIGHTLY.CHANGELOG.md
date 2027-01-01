@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Add an explicit Delete Title and Game Files button to Cleanup Review, reusing the existing confirmation and safe deletion flow. A confirmed successful deletion advances to the next title and records a separate queue outcome; cancellation or failure leaves the current title in place (#623 follow-up).
+
+- Add opt-in Show full description and adaptive Preview thumbnail columns to fill useful spare neighboring height, respecting finite width caps, mixed-media order, and existing fit-height behavior (#626).
+
 - Include the split-action theme dependency in the packaged maintenance/update splash so native cold upgrades can load their saved theme (#624).
 
 - Add a separate Home dashboard with compact library and locally synced catalog snapshots, collapsible source and volume breakdowns, durable session/day/week/month/year activity and queue outcomes, and a recent incoming-title panel ranked by recommendation presets. Historical activity is never invented; existing detail/Library layouts are unchanged (#624).

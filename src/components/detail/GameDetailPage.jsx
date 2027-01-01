@@ -20,6 +20,7 @@ import DetailPanelGrid, { DEFAULT_DETAIL_LAYOUT } from './page/DetailPanelGrid.j
 import DetailTagsPanel from './page/DetailTagsPanel.jsx'
 import RelatedTitles, { normalizeRelatedBannerSize, normalizeRelatedDisplay, useRelatedTitles } from './page/RelatedTitles.jsx'
 import { THUMBNAIL_WIDTHS, normalizeThumbnailWidth, thumbnailGridColumns } from './page/thumbnailSizing.js'
+import useAdaptivePreviewColumns from './page/useAdaptivePreviewColumns.js'
 import DetailMetadataPanel, { DetailMetadataFieldsControl, DEFAULT_DETAIL_METADATA_FIELDS, normalizeDetailMetadataFields } from './page/DetailMetadataPanel.jsx'
 import { isSecondaryModeClick, detailFieldForLabel, escClosesDetail } from '../../utils/metadataSearch.js'
 import SafeImage from '../ui/SafeImage.jsx'
@@ -1287,8 +1288,17 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
 
   const deleteTitleAndFiles = async () => {
     if (!canManageLocalTitle) return
+    const cleanup = navigation?.queueMode === 'cleanup' && navigation.onDeleted
     openConfirm(titleDeletionConfirmation(game, true, {
-      runDialogAction, showAlert, onSuccess: onBack,
+      // The main process broadcasts deletion before replying to this confirmed
+      // request; retain the exact queue title until the reply advances it.
+      runDialogAction: cleanup ? async action => {
+        navigation.onDeletePending?.(true)
+        try { await runDialogAction(action) }
+        finally { navigation.onDeletePending?.(false) }
+      } : runDialogAction,
+      showAlert,
+      onSuccess: cleanup ? () => { setDialog(null); navigation.onDeleted() } : onBack,
     }))
   }
 
@@ -1360,6 +1370,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const hideHeading = id => panelPrefs[id]?.hideHeading === true
   const widthForPanel = id => normalizeThumbnailWidth(panelPrefs[id]?.maxWidth ?? (id === 'relatedSimilar' ? panelPrefs.related?.maxWidth : undefined), id === 'previews' ? 208 : relatedBannerSize)
   const previewWidth = widthForPanel('previews')
+  const adaptivePreview = useAdaptivePreviewColumns(!editingLayout && panelPrefs.previews?.adaptiveColumns === true, previewWidth, previewTiles.length)
   const displayForPanel = id => normalizeRelatedDisplay(panelPrefs[id]?.display ?? (id === 'relatedSimilar' ? panelPrefs.related?.display : undefined) ?? relatedDisplay)
   const thumbnailOption = id => <label className="flex items-center justify-between gap-3">Maximum thumbnail width <select className="bg-primary border border-border p-1" value={widthForPanel(id)} onChange={e=>updatePanel(id,{maxWidth:Number(e.target.value)})}>{THUMBNAIL_WIDTHS.map(v=><option key={v} value={v}>{v ? v+' px':'Unlimited'}</option>)}</select></label>
   const renderRelated = (id, mode) => {
@@ -1373,10 +1384,12 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     {headingOption(id)}
     <label className="flex items-center gap-2"><input type="checkbox" checked={panelPrefs[id]?.fitHeight === true} onChange={e=>updatePanel(id,{fitHeight:e.target.checked})}/> Fit height to neighboring panels</label>
     <p className="text-xs text-muted">Scroll overflow within the column band, using uncapped neighboring panels as the height reference. Full-width or lone panels retain their natural height.</p>
+    {id === 'description' && <label className="flex items-center gap-2"><input type="checkbox" checked={panelPrefs.description?.showFull === true} onChange={e=>updatePanel(id,{showFull:e.target.checked})}/> Show full description</label>}
     {id === 'tags' && <label className="flex items-center gap-2"><input type="checkbox" checked={panelPrefs.tags?.showAllTags === true} onChange={e=>updatePanel(id,{showAllTags:e.target.checked})}/> Show all tags</label>}
     {id === 'details' && <DetailMetadataFieldsControl metadataRows={metadataRows} fields={detailFields} onFieldsChange={fields => { setDetailFields(fields); saveAppearance({detailMetadataFields:JSON.stringify(fields)}) }}/>}
     {['previews','related','relatedSimilar'].includes(id) && thumbnailOption(id)}
     {id === 'previews' && <>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={panelPrefs.previews?.adaptiveColumns === true} onChange={e=>updatePanel(id,{adaptiveColumns:e.target.checked})}/> Adapt thumbnail columns to neighboring height</label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={showPreviewVideos} onChange={e=>updatePanel(id,{showVideos:e.target.checked})}/> Show videos</label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={showPreviewCover} onChange={e=>updatePanel(id,{showCover:e.target.checked})}/> Show cover</label>
     </>}
@@ -1441,7 +1454,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
 
       <ActionBar
         navigation={navigation}
-        navigationBlocked={navigationBlocked || wishlistBusy || blacklistBusy || discoveryDownloadBusy || editingLayout || playPickerOpen || changelogOpen}
+        navigationBlocked={navigationBlocked || wishlistBusy || blacklistBusy || discoveryDownloadBusy || editingLayout || playPickerOpen || changelogOpen || Boolean(dialog)}
         discoveryActions={navigation?.discovery ? { wishlist: toggleWishlist, blacklist: blacklistGame, download: openDiscoveryDownload,
           canWishlist: canManageWishlist && !isWishlisted, canBlacklist, canDownload: !!(game.f95_id || game.f95Id || game.lc_id || game.lcId || game.lewdCornerId) } : null}
         game={game}
@@ -1714,7 +1727,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           fitHeightPanels={Object.keys(panelPrefs).filter(id => panelPrefs[id]?.fitHeight === true)}
           defaultDisabledPanels={panelPrefs.versions?.visible === true ? [] : ['versions']}
           panels={{
-            description: hasDescription(game) ? <DescriptionPanel game={game} hideHeading={hideHeading('description')}/> : null,
+            description: hasDescription(game) ? <DescriptionPanel game={game} hideHeading={hideHeading('description')} showFull={panelPrefs.description?.showFull === true}/> : null,
             cover: coverSrc ? <ResolvedCoverPanel game={game} src={coverSrc} hideHeading={hideHeading('cover')}/> : null,
             videos: videoPreviews.length > 0 ? (
               <section className="border border-border bg-secondary" style={{ padding: 6 }}>
@@ -1749,8 +1762,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                 </div>}
                 {previewTiles.length > 0 ? (
                   <div
+                    ref={adaptivePreview.ref}
                     className="grid gap-3"
-                    style={{ gridTemplateColumns: thumbnailGridColumns(previewWidth, previewTiles.length) }} data-testid="preview-thumbnail-grid"
+                    style={{ gridTemplateColumns: adaptivePreview.columns ? `repeat(${adaptivePreview.columns}, minmax(0, 1fr))` : thumbnailGridColumns(previewWidth, previewTiles.length) }} data-testid="preview-thumbnail-grid"
                   >
                     {previewTiles.map(item => (
                       <div key={item.url} data-media-kind={item.type} className="aspect-video w-full" style={{ maxWidth: previewWidth || undefined }}>
