@@ -339,6 +339,21 @@
     if (existing) existing.remove()
   }
 
+  // Keep the maintainer action with Open in Atlas, even when the forum
+  // replaces its toolbar dynamically. Fallback keeps legacy layouts usable.
+  const placeQueueRefreshButton=btn=>{
+    const open=document.getElementById('atlas-open-thread')
+    if(open){
+      btn.classList.remove('atlas-floating')
+      if(open.nextElementSibling!==btn)open.insertAdjacentElement('afterend',btn)
+      return
+    }
+    const title=document.querySelector('.p-title-value')||document.querySelector('.p-title')||document.querySelector('h1')
+    const area=title?.parentElement||document.body
+    btn.classList.toggle('atlas-floating',!title)
+    if(btn.parentElement!==area)area.appendChild(btn)
+  }
+
   const addQueueRefreshButton = async () => {
     const pageInfo = extractThreadInfo(document.location.href)
     if (!pageInfo) {
@@ -352,7 +367,8 @@
       return
     }
 
-    if (document.getElementById('atlas-queue-btn')) return
+    const existing=document.getElementById('atlas-queue-btn')
+    if(existing){existing.title=`Queue thread ${pageInfo.id} for re-scrape in AtlasDB (admin)`;placeQueueRefreshButton(existing);return}
 
     const btn = document.createElement('button')
     btn.id = 'atlas-queue-btn'
@@ -361,6 +377,8 @@
 
     btn.addEventListener('click', async () => {
       if (btn.disabled) return
+      const pageInfo=extractThreadInfo(document.location.href)
+      if(!pageInfo)return
       btn.disabled = true
       btn.textContent = 'Queueing…'
 
@@ -385,17 +403,7 @@
       }
     })
 
-    const title =
-      document.querySelector('.p-title-value') ||
-      document.querySelector('.p-title') ||
-      document.querySelector('h1')
-
-    if (title && title.parentElement) {
-      title.parentElement.appendChild(btn)
-    } else {
-      btn.classList.add('atlas-floating')
-      document.body.appendChild(btn)
-    }
+    placeQueueRefreshButton(btn)
   }
 
   // Match only the forum's title-action control, not navigation links or

@@ -134,3 +134,33 @@ test('thread toolbar attaches before the library sync finishes and follows late 
     expect(window.document.querySelectorAll('#atlas-open-thread')).toHaveLength(1)
   }finally{for(const observer of observers)observer.disconnect();window.close()}
 })
+
+test('maintainer refresh remains an independent optional action beside Open in Atlas',async()=>{
+  const dom=new JSDOM('<body><h1 class="p-title-value">Example</h1><div class="block-outer-opposite"><a id="official" class="button">Open in F95zone Library</a></div></body>',{url:forumThread,runScripts:'outside-only'})
+  const window=dom.window,messages=[]
+  let enabled=true,storageChanged
+  const observers=[]
+  const NativeMutationObserver=window.MutationObserver
+  window.MutationObserver=class extends NativeMutationObserver{constructor(callback){super(callback);observers.push(this)}}
+  try{
+    window.chrome={
+      runtime:{getURL:file=>file,onMessage:{addListener:()=>{}},sendMessage:async message=>{messages.push(message);return message.action==='get_data'?{games:[],connection:'connected'}:{ok:true,data:{}}}},
+      storage:{local:{get:async()=>({showQueueRefresh:enabled})},onChanged:{addListener:fn=>{storageChanged=fn}}},
+    }
+    window.eval(runtimeScript('compat.js'))
+    const ready=new Promise(resolve=>window.addEventListener('load',resolve,{once:true}))
+    window.eval(runtimeScript('content.js'))
+    await ready;await new Promise(resolve=>setTimeout(resolve,0))
+    const open=window.document.getElementById('atlas-open-thread'),refresh=window.document.getElementById('atlas-queue-btn')
+    expect(open.nextElementSibling).toBe(refresh)
+    expect(window.document.querySelectorAll('#atlas-queue-btn')).toHaveLength(1)
+    refresh.click()
+    await new Promise(resolve=>setTimeout(resolve,0))
+    expect(messages.find(message=>message.action==='queue_f95_refresh')).toEqual({action:'queue_f95_refresh',f95Id:34,source:'f95'})
+    expect(messages.some(message=>message.action==='open_atlas_thread')).toBe(false)
+    enabled=false;storageChanged({showQueueRefresh:{newValue:false}},'local')
+    await new Promise(resolve=>setTimeout(resolve,0))
+    expect(window.document.getElementById('atlas-queue-btn')).toBeNull()
+    expect(window.document.getElementById('atlas-open-thread')).toBe(open)
+  }finally{for(const observer of observers)observer.disconnect();window.close()}
+})
