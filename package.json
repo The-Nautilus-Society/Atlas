@@ -134,6 +134,7 @@
       "workers/**/*",
       "src/assets/ui/**/*",
       "src/theme/themes.js",
+      "src/theme/detailSplitAction.js",
       "extension/**/*",
       "package.json"
     ],

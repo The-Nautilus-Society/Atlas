@@ -67,6 +67,7 @@ describe('theme-aware maintenance windows', () => {
     expect(html).toContain("default-src 'none'; style-src 'unsafe-inline'")
     expect(html).toContain('img-src data:')
     expect(require('../package.json').build.files).toContain('src/theme/themes.js')
+    expect(require('../package.json').build.files).toContain('src/theme/detailSplitAction.js')
     expect(require('../package.json').build.files).toContain('src/assets/ui/**/*')
   })
 })
