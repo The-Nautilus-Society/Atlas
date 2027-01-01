@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { buildSite, isReleaseRun, platformAssets, selectLatest, verifyWindows } from './build.mjs'
+import { buildSite, isReleaseRun, platformAssets, selectLatest, verifyWindows, validateScreenshots } from './build.mjs'
 
 const repo='The-Nautilus-Society/Atlas',repoUrl='https://github.com/'+repo
 const digest=bytes=>'sha256:'+createHash('sha256').update(bytes).digest('hex')
@@ -85,5 +85,25 @@ test('renders offline preview without untrusted release body or fabricated app i
     assert.deepEqual((await fs.readdir(out)).sort(),['.nojekyll','atlas.svg','index.html','styles.css'])
     await assert.rejects(buildSite({...input,out:path.join(dir,'public')}),/ENOENT/)
     await assert.rejects(fs.stat(path.join(dir,'public')),/ENOENT/)
+  }finally{await fs.rm(dir,{recursive:true,force:true})}
+})
+
+
+test('approved native screenshot tour verifies all ten files and rejects an unreviewed manifest',async()=>{
+  const source=path.resolve('site/screenshots')
+  const manifest=JSON.parse(await fs.readFile(path.join(source,'manifest.json'),'utf8'))
+  const published=fixture('v'+manifest.version,true)
+  // Fixture release metadata matches the real screenshot package identity;
+  // Windows signature checking is independently tested above.
+  const zip=published.assets.find(a=>a.name===manifest.packageAsset)
+  assert(zip)
+  zip.digest='sha256:'+manifest.packageSha256
+  const resolve=async()=>manifest.commit
+  const gallery=await validateScreenshots(source,[published],resolve)
+  assert.equal(gallery.shots.length,10)
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'atlas-pages-unreviewed-'))
+  try{
+    await fs.writeFile(path.join(dir,'manifest.json'),JSON.stringify({...manifest,sfwReviewed:false}))
+    await assert.rejects(validateScreenshots(dir,[published],resolve),/reviewed synthetic fixture/)
   }finally{await fs.rm(dir,{recursive:true,force:true})}
 })
