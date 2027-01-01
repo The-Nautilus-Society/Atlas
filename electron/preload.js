@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   downloadAndInstallAppUpdate: () =>
     ipcRenderer.invoke("download-and-install-app-update"),
   installAppUpdate: () => ipcRenderer.invoke("install-app-update"),
+  installSelectedAppRelease: (version) => ipcRenderer.invoke("install-selected-app-release",version),
   checkDbUpdates: () => ipcRenderer.invoke("check-db-updates"),
   // Count only: native overlay cannot be affected by embedded web pages.
   setNotificationBadge: (count) => ipcRenderer.invoke("set-notification-badge", count),

@@ -1024,6 +1024,11 @@ async function recommendationPreview(){
       await main.getByRole('button',{name:/Atlas .*: open changelog/}).click()
       const changelog=main.getByRole('dialog',{name:'Atlas Changelog'})
       assert.equal(await changelog.getByRole('tab',{name:'changelog',exact:false}).getAttribute('aria-selected'),'true')
+      const releaseSelection=(await api(main,'getAppUpdateState')).selectedRelease
+      assert.equal(typeof releaseSelection.supported,'boolean')
+      const rejected=await api(main,'installSelectedAppRelease','https://example.invalid/qa')
+      assert.equal(rejected.success,false)
+      assert(!fs.existsSync(path.join(path.dirname(exe),'.atlas-update-pending.json')))
       await changelog.getByRole('tab',{name:'about',exact:false}).click()
       await changelog.getByRole('heading',{name:'About Atlas'}).waitFor()
       await changelog.getByRole('button',{name:/Third-party licenses/i}).click()

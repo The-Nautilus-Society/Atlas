@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import AppChangelog from '../src/components/ui/AppChangelog.jsx'
 import { appReleaseCards, filterReleaseCards } from '../src/utils/appChangelog.js'
 
@@ -85,4 +85,40 @@ it('version changelog has an About tab with existing links, notices and tour con
   expect(screen.getByText('Media processing')).toBeTruthy()
   fireEvent.keyDown(window,{key:'Escape'})
   expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('offers a complete non-latest exact update, keeps unsupported cards readable and does not pick latest automatically',async()=>{
+  const signed=row=>({...row,assets:['','.staged.json','.staged.sig'].map(suffix=>({
+    name:'Atlas-'+row.tag_name.slice(1)+'-windows-x64.zip'+suffix,size:suffix==='.staged.sig'?64:100,state:'uploaded'
+  }))})
+  const data=[...history.map(signed),
+    release('0.9.18-nightly.540','2026-12-19T00:00:00Z','- Older notes'),
+    release('0.9.18-nightly.544','2026-12-23T00:00:00Z','- Archived notes')]
+  const installSelectedAppRelease=vi.fn(async()=>({success:false,cancelled:true}))
+  window.electronAPI={getAppUpdateState:async()=>({status:'available',version:'0.9.18-nightly.543',selectedRelease:{
+    supported:true,currentVersion:'0.9.18-nightly.541',baseline:'0.9.18-nightly.541',branch:'nightly'
+  }}),installSelectedAppRelease}
+  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>data})))
+  render(<AppChangelog view={{}} installed="0.9.18-nightly.541" onClose={vi.fn()} />)
+  const pick=await screen.findByRole('button',{name:'Install v0.9.18-nightly.542'})
+  await waitFor(()=>expect(pick.disabled).toBe(false))
+  expect(screen.getByRole('button',{name:'Install v0.9.18-nightly.543'}).disabled).toBe(false)
+  expect(screen.getByRole('button',{name:'Install v0.9.18-nightly.544'}).disabled).toBe(true)
+  expect(screen.getByRole('button',{name:'Install v0.9.18-nightly.540'}).disabled).toBe(true)
+  expect(screen.getByRole('button',{name:'Install v0.9.17'}).disabled).toBe(true)
+  expect(screen.queryByRole('button',{name:'Install v0.9.18-nightly.541'})).toBeNull()
+  expect(screen.getByText(/No complete signed Windows package/)).toBeTruthy()
+  fireEvent.click(pick)
+  await waitFor(()=>expect(installSelectedAppRelease).toHaveBeenCalledWith('0.9.18-nightly.542'))
+  expect(installSelectedAppRelease).toHaveBeenCalledOnce()
+  await waitFor(()=>expect(pick.disabled).toBe(false))
+})
+
+it('non-Windows platform retains changelog but disables exact-version install with explanation',async()=>{
+  window.electronAPI={getAppUpdateState:async()=>({selectedRelease:{supported:false,reason:'Exact-version installation requires Windows x64'}})}
+  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>history})))
+  render(<AppChangelog view={{}} installed="0.9.18-nightly.541" onClose={vi.fn()} />)
+  expect(await screen.findByText('Exact-version installation requires Windows x64')).toBeTruthy()
+  expect((await screen.findByRole('button',{name:'Install v0.9.18-nightly.542'})).disabled).toBe(true)
+  expect(screen.getByRole('button',{name:'Check for updates'}).disabled).toBe(false)
 })
