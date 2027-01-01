@@ -2,6 +2,8 @@
 /* global module */
 ;(function () {
   let gamesList = []
+  let atlasConnection='offline'
+  let hideOfficialF95Library=false
   let userSettings = {
     icon_glow: true,
     highlight_tags: false,
@@ -88,6 +90,7 @@
       if (response) {
         if (Array.isArray(response.games)) gamesList = response.games
         if (response.settings) userSettings = response.settings
+        atlasConnection=response.connection||'offline'
       }
     } catch {
       // Background asleep, extension reloading, or no host access granted yet.
@@ -395,14 +398,76 @@
     }
   }
 
+  // Match only the forum's title-action control, not navigation links or
+  // arbitrary controls elsewhere on the page. When it isn't present, keep
+  // our independent action reachable in the title action area.
+  const findOfficialLibraryButton=()=>{
+    const area=document.querySelector('.p-title-pageAction')||document.querySelector('.p-body-header')
+    if(!area)return null
+    for(const button of area.querySelectorAll('a,button,[role="button"]')){
+      if(button.id==='atlas-open-thread')continue
+      const labels=[button.textContent,button.getAttribute('title'),button.getAttribute('aria-label')]
+        .map(value=>String(value||'').trim().replace(/\s+/g,' ').toLowerCase())
+      if(labels.some(label=>label==='f95zone library'||label==='f95zone library button'))return button
+      // Some forum layouts label the official library action simply Library.
+      // Only accept that label on a link whose path is actually a library
+      // action inside this title's page-action container.
+      const href=button.getAttribute('href')||''
+      if(labels.includes('library')&&/^\/?(?:library|f95zone-library)(?:\/|\?|$)/i.test(href))return button
+    }
+    return null
+  }
+
+  const renderOpenThreadButton=()=>{
+    const thread=globalThis.atlasOpenThreadTarget?.(document.location.href)
+    const previous=document.getElementById('atlas-open-thread')
+    const official=thread?.site==='f95'?findOfficialLibraryButton():null
+    for(const hidden of document.querySelectorAll('.atlas-hidden-official-library')){
+      if(hidden!==official||!hideOfficialF95Library)hidden.classList.remove('atlas-hidden-official-library')
+    }
+    if(official&&hideOfficialF95Library)official.classList.add('atlas-hidden-official-library')
+    if(!thread){previous?.remove();return}
+    const area=official?.parentElement||document.querySelector('.p-title-pageAction')||
+      document.querySelector('.p-title-value')?.parentElement||document.querySelector('.p-title')
+    if(!area)return
+    const btn=previous||document.createElement('a')
+    if(!previous){
+      btn.id='atlas-open-thread'
+      btn.className='button atlas-open-thread'
+      btn.textContent='Open in Atlas'
+      btn.href='atlas-library://launch'
+      btn.title='Open this thread in your Atlas desktop library or Browse'
+      btn.addEventListener('click',async event=>{
+        const current=globalThis.atlasOpenThreadTarget(document.location.href)
+        if(!current){event.preventDefault();return}
+        if(atlasConnection!=='offline')event.preventDefault()
+        if(atlasConnection==='unpaired'){showToast('Pair the extension in Atlas Settings first.',true);return}
+        try{
+          const result=await api.runtime.sendMessage({action:'open_atlas_thread',url:current.url,wake:atlasConnection==='offline'})
+          if(!result?.ok)throw new Error(result?.error||'Could not open Atlas.')
+          atlasConnection='connected'
+        }catch(error){
+          if(/offline|did not start/i.test(error.message))atlasConnection='offline'
+          showToast(error.message||'Could not open Atlas.',true)
+        }
+      })
+    }
+    if(official){
+      if(official.nextElementSibling!==btn)official.insertAdjacentElement('afterend',btn)
+    }else if(btn.parentElement!==area)area.appendChild(btn)
+  }
+
   const init = async () => {
     await fetchAtlasData()
+    try { hideOfficialF95Library=(await api.storage.local.get(['hideOfficialF95Library']))?.hideOfficialF95Library===true } catch {}
     renderBadges()
+    renderOpenThreadButton()
     await addQueueRefreshButton()
 
     // MutationObserver to render badges dynamically when user navigates or loads AJAX content
     const observer = new MutationObserver(() => {
       renderBadges()
+      renderOpenThreadButton()
       addQueueRefreshButton()
     })
     observer.observe(document.body, { childList: true, subtree: true })
@@ -410,6 +475,10 @@
     // React when the popup checkbox changes without requiring a full reload
     if (api?.storage?.onChanged) {
       api.storage.onChanged.addListener((changes, area) => {
+        if(area==='local'&&changes.hideOfficialF95Library){
+          hideOfficialF95Library=changes.hideOfficialF95Library.newValue===true
+          renderOpenThreadButton()
+        }
         if (area === 'local' && changes.showQueueRefresh) {
           addQueueRefreshButton()
         }
@@ -431,7 +500,7 @@
     if (api?.runtime?.onMessage) {
       api.runtime.onMessage.addListener((msg) => {
         if (msg && msg.action === 'refresh') {
-          fetchAtlasData().then(renderBadges)
+          fetchAtlasData().then(()=>{renderBadges();renderOpenThreadButton()})
         }
       })
     }

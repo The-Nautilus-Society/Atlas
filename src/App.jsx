@@ -1407,6 +1407,8 @@ const App = () => {
     else setPendingRatingRecordId(null)
   }, [pendingRatingRecordId, selectedGame?.record_id, gamesByRecordId, selectGame])
 
+  const extensionOpenEpochRef=useRef(0)
+
   // Subscribe before draining the cold-start target so a request arriving
   // between startup and subscription is handled on either path.
   useEffect(() => {
@@ -1415,11 +1417,13 @@ const App = () => {
       try {
         const target = await window.electronAPI.takeExtensionThread()
         if (!target) return
+        const epoch=++extensionOpenEpochRef.current
         if (target.error) throw new Error(target.error)
         if (target.catalogRef && !browseAvailableRef.current) throw new Error('Browse is unavailable.')
         const game = target.recordId
           ? await window.electronAPI.getGame(target.recordId)
           : (await window.electronAPI.getCatalogEntry(target.catalogRef))?.game
+        if (epoch!==extensionOpenEpochRef.current) return
         if (!game) throw new Error('No matching title in Atlas.')
         setLibraryMode(target.recordId ? 'local' : 'catalog')
         setLibraryView('grid')

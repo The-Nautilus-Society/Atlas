@@ -54,6 +54,21 @@
     '*://*.lewdcorner.com/*',
   ]
 
+  // Open actions only use a canonical forum/thread ID. Never forward query
+  // strings, fragments, credentials, lookalike hosts or arbitrary page URLs.
+  globalThis.atlasOpenThreadTarget = (value) => {
+    try {
+      const url = new URL(String(value || ''))
+      const host = url.hostname.toLowerCase().replace(/^www\./, '')
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port ||
+          !['f95zone.to', 'lewdcorner.com'].includes(host)) return null
+      const match = /^\/threads\/(?:[^/]*\.)?(\d+)(?:\/|$)/.exec(url.pathname)
+      const id = Number(match?.[1])
+      if (!Number.isSafeInteger(id) || id <= 0) return null
+      return { site:host==='f95zone.to'?'f95':'lewdcorner',id,url:`https://${host}/threads/${id}/` }
+    } catch { return null }
+  }
+
   // True when the extension may actually touch the forums. Always true on
   // Chromium; on Firefox it is false until the user opts in.
   globalThis.atlasHasHostAccess = async () => {

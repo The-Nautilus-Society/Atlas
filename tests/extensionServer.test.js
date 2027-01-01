@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import http from 'http'
+import Module, { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
 import { JSDOM } from 'jsdom'
@@ -44,9 +45,13 @@ describe('Extension Server & Thread Parser', () => {
     const { DatabaseSync } = await import('node:sqlite')
     const db = new DatabaseSync(':memory:')
     try {
-      db.exec(`CREATE TABLE f95_zone_mappings (record_id INTEGER, f95_id INTEGER);
+      db.exec(`CREATE TABLE games (record_id INTEGER);
+        CREATE TABLE atlas_data (atlas_id INTEGER);
+        CREATE TABLE f95_zone_mappings (record_id INTEGER, f95_id INTEGER);
         CREATE TABLE f95_zone_data (f95_id INTEGER, atlas_id INTEGER);
         CREATE TABLE atlas_mappings (atlas_id INTEGER, record_id INTEGER);
+        INSERT INTO games VALUES (7),(9);
+        INSERT INTO atlas_data VALUES(80),(81),(82);
         INSERT INTO f95_zone_data VALUES (34, 80), (35, 81), (36, 82);
         INSERT INTO f95_zone_mappings VALUES (7, 34);
         INSERT INTO atlas_mappings VALUES (82, 9);`)
@@ -56,6 +61,8 @@ describe('Extension Server & Thread Parser', () => {
       expect(await resolve(35)).toEqual({ catalogRef: 'catalog:81' })
       expect(await resolve(36)).toEqual({ recordId: 9 })
       expect(await resolve(37)).toEqual({ error: 'No matching title in Atlas.' })
+      expect(await resolveThreadTarget('https://f95zone.to.evil.test/threads/34/',lookup)).toEqual({error:'Unsupported thread URL.'})
+      expect(await resolveThreadTarget('https://user:password@f95zone.to/threads/34/',lookup)).toEqual({error:'Unsupported thread URL.'})
     } finally { db.close() }
   })
 
@@ -64,9 +71,9 @@ describe('Extension Server & Thread Parser', () => {
     const dom = new JSDOM(fs.readFileSync(path.join(popupDir, 'popup.html'), 'utf8'), { runScripts: 'outside-only' })
     const { window } = dom
     const url = 'https://f95zone.to/threads/fixture.34/'
-    const messages = []
+    const messages = [],calls=[]
     try {
-      window.atlasBrowser = {
+      window.chrome = {
         storage: { local: { get: async () => ({ rpcToken: 'fixture' }) } },
         tabs: { query: async () => [{ url }] },
         runtime: { getManifest: () => ({ version: 'test' }), sendMessage: async msg => {
@@ -74,8 +81,12 @@ describe('Extension Server & Thread Parser', () => {
           return { ok: true }
         } },
       }
-      window.atlasHasHostAccess = async () => true
-      window.fetch = async () => ({ ok: online, json: async () => ({}) })
+      window.eval(fs.readFileSync(path.join(popupDir,'..','compat.js'),'utf8'))
+      window.alert=vi.fn()
+      window.fetch = async (endpoint,options={}) => {
+        calls.push({endpoint,options})
+        return {ok:online,status:online?200:503,json:async()=>({})}
+      }
       const ready = new Promise(resolve => window.addEventListener('load', resolve, { once: true }))
       window.eval(fs.readFileSync(path.join(popupDir, 'popup.js'), 'utf8'))
       await ready
@@ -83,7 +94,14 @@ describe('Extension Server & Thread Parser', () => {
       const link = window.document.getElementById('btnOpenAtlas')
       const click = new window.MouseEvent('click', { bubbles: true, cancelable: true })
       link.dispatchEvent(click)
-      expect(messages).toEqual([{ action: 'open_atlas_thread', url }])
+      await new Promise(resolve=>setTimeout(resolve,0))
+      if(online){
+        expect(messages).toEqual([])
+        const open=calls.find(call=>call.endpoint.endsWith('/api/window/show'))
+        expect(open.options.headers['X-Atlas-Token']).toBe('fixture')
+        expect(JSON.parse(open.options.body)).toEqual({url:'https://f95zone.to/threads/34/'})
+      }else expect(messages).toEqual([{action:'open_atlas_thread',url:'https://f95zone.to/threads/34/',wake:true}])
+      expect(window.document.getElementById('chkHideOfficialLibrary').checked).toBe(false)
       expect(click.defaultPrevented).toBe(online)
       expect(link.href).toBe('atlas-library://launch')
     } finally { window.close() }
@@ -149,6 +167,58 @@ describe('Extension Server & Thread Parser', () => {
       expect(res.status).toBe(200)
       expect(res.headers.get('access-control-allow-origin')).toBe(EXT_ORIGIN)
       expect(res.headers.get('access-control-allow-private-network')).toBe('true')
+    })
+
+    it('paired HTTP open focuses the main window for exact Library/Browse targets, rejects missing and retries readiness',async()=>{
+      const {DatabaseSync}=await import('node:sqlite')
+      const requireLocal=createRequire(import.meta.url)
+      const serverPath=requireLocal.resolve('../electron/rpc/extensionServer')
+      const originalLoad=Module._load
+      const previousModule=requireLocal.cache[serverPath]
+      const port=57100
+      let rpc
+      const db=new DatabaseSync(':memory:')
+      const handoffs=[]
+      let ready=false
+      try{
+        db.exec(`CREATE TABLE games(record_id INTEGER);
+          CREATE TABLE atlas_data(atlas_id INTEGER);
+          CREATE TABLE f95_zone_mappings(record_id INTEGER,f95_id INTEGER);
+          CREATE TABLE f95_zone_data(f95_id INTEGER,atlas_id INTEGER);
+          CREATE TABLE atlas_mappings(atlas_id INTEGER,record_id INTEGER);
+          INSERT INTO games VALUES(7);
+          INSERT INTO atlas_data VALUES(81);
+          INSERT INTO f95_zone_mappings VALUES(7,34);
+          INSERT INTO f95_zone_data VALUES(35,81);`)
+        Module._load=function(request,parent,isMain){
+          if(request==='../db/index')return {db:{get(sql,params,callback){try{callback(null,db.prepare(sql).get(...params))}catch(error){callback(error)}}}}
+          return originalLoad.call(this,request,parent,isMain)
+        }
+        delete requireLocal.cache[serverPath]
+        rpc=requireLocal(serverPath)
+        Module._load=originalLoad
+        rpc.startExtensionServer({port,getConfig:()=>({Extension:{rpcEnabled:true,rpcPort:port,rpcToken:TEST_TOKEN}})})
+        rpc.setOpenThreadWindow(target=>{if(!ready)return false;handoffs.push(target);return true})
+        await rpc.isExtensionServerRunning()
+        const open=(url,auth=AUTH)=>fetch(`http://127.0.0.1:${port}/api/window/show`,{
+          method:'POST',headers:{...auth,'Content-Type':'application/json'},body:url?JSON.stringify({url}):undefined,
+        })
+        expect((await open('https://f95zone.to/threads/34/')).status).toBe(503)
+        ready=true
+        expect((await open('https://f95zone.to/threads/34/',{})).status).toBe(401)
+        expect((await open('https://f95zone.to/threads/34/')).status).toBe(200)
+        expect((await open('https://f95zone.to/threads/35/')).status).toBe(200)
+        expect((await open('https://f95zone.to/threads/36/')).status).toBe(404)
+        expect((await open('https://f95zone.to.evil.test/threads/34/')).status).toBe(400)
+        expect((await open('')).status).toBe(200)
+        expect(handoffs).toEqual([{recordId:7},{catalogRef:'catalog:81'},null])
+      }finally{
+        rpc?.stopExtensionServer()
+        Module._load=originalLoad
+        delete requireLocal.cache[serverPath]
+        if(previousModule)requireLocal.cache[serverPath]=previousModule
+        db.close()
+      }
     })
 
     it('does not answer a preflight from an unrelated website', async () => {

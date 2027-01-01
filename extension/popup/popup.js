@@ -12,6 +12,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnAddPage = document.getElementById('btnAddPage');
   const btnOpenAtlas = document.getElementById('btnOpenAtlas');
   const btnRefresh = document.getElementById('btnRefresh');
+  const chkHideOfficialLibrary = document.getElementById('chkHideOfficialLibrary');
+  let activeTabUrl = '';
 
   const pairingBox = document.getElementById('pairingBox');
   const tokenInput = document.getElementById('tokenInput');
@@ -174,6 +176,36 @@ document.addEventListener('DOMContentLoaded', async () => {
     extVersion.textContent = '';
   }
 
+  // A connected popup already proved it can talk to the authenticated loopback
+  // endpoint. Don't depend on the worker's popup sender shape for a warm open.
+  // Cold opens keep the browser protocol launch attached to the click and let
+  // the worker finish the paired request while Atlas starts.
+  btnOpenAtlas.addEventListener('click', async (event) => {
+    const state=readout.dataset.state;
+    const thread=globalThis.atlasOpenThreadTarget(activeTabUrl);
+    if (state!=='offline') event.preventDefault();
+    if (state==='checking') return;
+    if (state==='unpaired') { alert('Pair the extension in Atlas Settings first.'); return; }
+    try {
+      if (state==='connected') {
+        const token=await getToken();
+        const res=await fetch(`${RPC_URL}/api/window/show`,{
+          method:'POST',
+          headers:authHeaders(token,{'Content-Type':'application/json'}),
+          body:thread?JSON.stringify({url:thread.url}):undefined,
+        });
+        if(res.ok)return;
+        if(res.status!==503){
+          const data=await res.json().catch(()=>null);
+          throw new Error(res.status===401?'Re-pair the extension in Atlas Settings.':data?.error||'Could not open Atlas.');
+        }
+      }
+      const result=await api.runtime.sendMessage({action:'open_atlas_thread',url:thread?.url||'',wake:state==='offline'});
+      if(!result?.ok)throw new Error(result?.error||'Could not open Atlas.');
+    } catch(error) { alert(error.message||'Could not open Atlas.'); }
+  });
+
+  setState('checking', 'Checking', ENDPOINT_LABEL);
   // ── Admin: show queue-refresh button on F95 / LC thread pages ────────────
   // Default off. Stored in extension local storage; content.js reads it.
   if (chkQueueRefresh) {
@@ -195,12 +227,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  setState('checking', 'Checking', ENDPOINT_LABEL);
-  await refreshPermissionState();
-  await checkStatus();
+  if (chkHideOfficialLibrary) {
+    try {
+      const stored=await api.storage.local.get(['hideOfficialF95Library']);
+      chkHideOfficialLibrary.checked=stored?.hideOfficialF95Library===true;
+    } catch { chkHideOfficialLibrary.checked=false; }
+    chkHideOfficialLibrary.addEventListener('change',()=>api.storage.local.set({
+      hideOfficialF95Library:chkHideOfficialLibrary.checked,
+    }).catch(()=>{}));
+  }
 
-  // Check active tab
+  await refreshPermissionState();
+  // Read user-visible tab once, before enabling the open action.
   const tabs = await api.tabs.query({ active: true, currentWindow: true });
+  activeTabUrl=tabs?.[0]?.url||'';
+  await checkStatus();
   if (tabs && tabs[0] && tabs[0].url) {
     const url = tabs[0].url;
     if (/threads\/(?:(?:[^\.\/]*)\.)?\d+/.test(url)) {
@@ -231,21 +272,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     }
   }
-
-  btnOpenAtlas.addEventListener('click', async (event) => {
-    if (readout.dataset.state !== 'offline') event.preventDefault();
-    const url = tabs?.[0]?.url || '';
-    const thread = /^https?:\/\/(?:www\.)?(?:f95zone\.to|lewdcorner\.com)\/threads\//i.test(url);
-    try {
-      const reply = api.runtime.sendMessage({ action: 'open_atlas_thread', url: thread ? url : '' });
-      // Keep the Windows launch tied to the click. The background worker owns
-      // the authenticated navigation after the native protocol prompt opens.
-      const result = await reply;
-      if (!result?.ok) alert(result?.error || 'Could not open Atlas.');
-    } catch {
-      alert('Could not open Atlas.');
-    }
-  });
 
   btnRefresh.addEventListener('click', async () => {
     btnRefresh.textContent = 'Syncing';

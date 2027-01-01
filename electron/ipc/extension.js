@@ -289,11 +289,11 @@ function registerExtensionHandlers(ctx) {
   setOpenThreadWindow(target => {
     const win = ctx.mainWindow
     if (!win || win.isDestroyed()) return false
-    pendingTarget = target
+    if (target) pendingTarget = target
     if (win.isMinimized()) win.restore()
     win.show()
     win.focus()
-    win.webContents.send('extension-thread-available')
+    if (target && !win.webContents.isDestroyed?.()) win.webContents.send('extension-thread-available')
     return true
   })
   // Only the main library renderer should consume a pending navigation.
