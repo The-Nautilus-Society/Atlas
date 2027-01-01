@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, afterEach, beforeEach, vi } from 'vitest'
+import { useRef } from 'react'
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 
 import LibraryUpdateModal from '../src/components/ui/LibraryUpdateModal.jsx'
@@ -22,6 +23,13 @@ const game = (id, title) => ({
   f95_id: 1000 + id,
 })
 
+// These fixtures simulate the main process's already ranked rows; ranking
+// itself is covered against real SQLite in local-queues.test.js.
+function FixtureSession({games=[], ...props}) {
+  const loadQueue=useRef(async()=>games)
+  return <UpdateAllSession {...props} loadQueue={loadQueue.current}/>
+}
+
 beforeEach(() => {
   // updateLinksGet is called twice per game here: once by the modal for the
   // game on screen, once by the session warming the next one. Both resolve to a
@@ -31,6 +39,35 @@ beforeEach(() => {
     updateLinksGet: vi.fn().mockResolvedValue({ ok: true, links: [], threadId: 1 }),
     openExternalUrl: vi.fn(),
   }
+})
+
+test('cold launch waits for a global snapshot rather than finishing an empty renderer list',async()=>{
+  let complete
+  const loadQueue=vi.fn(()=>new Promise(resolve=>{complete=resolve}))
+  const loadGame=vi.fn(async id=>game(id,id===2?'Beta':'Alpha'))
+  const onCurrent=vi.fn()
+  const view=render(<UpdateAllSession open games={[]} loadQueue={loadQueue} preset="update-personal" loadGame={loadGame} onCurrent={onCurrent}/>)
+  expect(screen.getByRole('status').textContent).toContain('Checking installed paths')
+  expect(screen.queryByText('Finished checking for updates')).toBeNull()
+  view.rerender(<UpdateAllSession open games={[game(2,'Beta')]} loadQueue={loadQueue} preset="update-personal" loadGame={loadGame} onCurrent={onCurrent}/>)
+  complete([game(1,'Alpha'),game(2,'Beta')])
+  await screen.findByText('Update Alpha')
+  expect(loadQueue).toHaveBeenCalledExactlyOnceWith('update-personal')
+  expect(screen.getByText(/Game 1 of 2/)).toBeTruthy()
+  expect(loadGame).toHaveBeenCalledExactlyOnceWith(1)
+  expect(onCurrent).toHaveBeenCalledExactlyOnceWith(game(1,'Alpha'))
+})
+
+test('exiting while the global snapshot is pending cannot open a stale detail',async()=>{
+  let complete
+  const loadQueue=vi.fn(()=>new Promise(resolve=>{complete=resolve})),onClose=vi.fn(),onCurrent=vi.fn()
+  const view=render(<UpdateAllSession open loadQueue={loadQueue} onClose={onClose} onCurrent={onCurrent}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Exit Queue'}))
+  expect(onClose).toHaveBeenCalledOnce()
+  view.unmount()
+  complete([game(1,'Alpha')])
+  await Promise.resolve()
+  expect(onCurrent).not.toHaveBeenCalled()
 })
 
 test('the chooser disables the run when nothing has an update', () => {
@@ -58,7 +95,7 @@ test('the chooser reports each choice by id', () => {
 })
 
 test('the run prints its position and how many are left', async () => {
-  render(<UpdateAllSession open games={[game(1, 'Alpha'), game(2, 'Beta'), game(3, 'Gamma')]} onClose={() => {}} />)
+  render(<FixtureSession open games={[game(1, 'Alpha'), game(2, 'Beta'), game(3, 'Gamma')]} onClose={() => {}} />)
 
   await screen.findByText('Update Alpha')
   expect(screen.getByText(/Game 1 of 3/)).toBeTruthy()
@@ -68,7 +105,7 @@ test('the run prints its position and how many are left', async () => {
 test('Skip advances to the next game without queueing a download', async () => {
   const onQueued = vi.fn()
   render(
-    <UpdateAllSession
+    <FixtureSession
       open
       games={[game(1, 'Alpha'), game(2, 'Beta')]}
       onClose={() => {}}
@@ -87,7 +124,7 @@ test('Skip advances to the next game without queueing a download', async () => {
 
 test('stopping ends the run and says the queued downloads keep going', async () => {
   const onClose = vi.fn()
-  render(<UpdateAllSession open games={[game(1, 'Alpha'), game(2, 'Beta')]} onClose={onClose} />)
+  render(<FixtureSession open games={[game(1, 'Alpha'), game(2, 'Beta')]} onClose={onClose} />)
 
   await screen.findByText('Update Alpha')
   fireEvent.click(screen.getByText('Stop checking'))
@@ -110,7 +147,7 @@ test('stopping ends the run and says the queued downloads keep going', async () 
 })
 
 test('working through every game reports finished rather than stopped', async () => {
-  render(<UpdateAllSession open games={[game(1, 'Alpha')]} onClose={() => {}} />)
+  render(<FixtureSession open games={[game(1, 'Alpha')]} onClose={() => {}} />)
 
   await screen.findByText('Update Alpha')
   fireEvent.click(screen.getByText('Skip'))
@@ -124,18 +161,18 @@ test('the run keeps its own list when the library refetches under it', async () 
   // itself mid-run: the counter would go backwards and games already handled
   // would reappear.
   const { rerender } = render(
-    <UpdateAllSession open games={[game(1, 'Alpha'), game(2, 'Beta')]} onClose={() => {}} />,
+    <FixtureSession open games={[game(1, 'Alpha'), game(2, 'Beta')]} onClose={() => {}} />,
   )
 
   await screen.findByText('Update Alpha')
-  rerender(<UpdateAllSession open games={[game(2, 'Beta')]} onClose={() => {}} />)
+  rerender(<FixtureSession open games={[game(2, 'Beta')]} onClose={() => {}} />)
 
   await waitFor(() => expect(screen.getByText(/Game 1 of 2/)).toBeTruthy())
   expect(screen.getByText('Update Alpha')).toBeTruthy()
 })
 
 test('the next game is warmed while the user works on the current one', async () => {
-  render(<UpdateAllSession open games={[game(1, 'Alpha'), game(2, 'Beta')]} onClose={() => {}} />)
+  render(<FixtureSession open games={[game(1, 'Alpha'), game(2, 'Beta')]} onClose={() => {}} />)
 
   await screen.findByText('Update Alpha')
   await waitFor(() =>
@@ -147,7 +184,7 @@ test('docked chooser follows live detail, navigates previous, and never offers s
   const rows=[game(1,'Alpha'),game(2,'Beta')]
   const onCurrent=vi.fn()
   const loadGame=vi.fn(async id=>rows.find(row=>row.record_id===id))
-  render(<UpdateAllSession open games={rows} onCurrent={onCurrent} loadGame={loadGame}/>)
+  render(<FixtureSession open games={rows} onCurrent={onCurrent} loadGame={loadGame}/>)
   await screen.findByText('Update Alpha')
   expect(screen.getByRole('region',{name:'Update Queue'}).className).not.toMatch(/fixed|bg-black/)
   fireEvent.click(screen.getByText('Skip'))
@@ -158,28 +195,30 @@ test('docked chooser follows live detail, navigates previous, and never offers s
 })
 test('a vanished update never opens a mirror chooser',async()=>{
   const row=game(1,'Alpha')
-  render(<UpdateAllSession open games={[row]} loadGame={async()=>({...row,isUpdateAvailable:false})}/>)
+  render(<FixtureSession open games={[row]} loadGame={async()=>({...row,isUpdateAvailable:false})}/>)
   await screen.findByText('No update is currently available.')
   expect(window.electronAPI.updateLinksGet).not.toHaveBeenCalled()
 })
 
-test('actual Update Queue reads explicit tags before snapshot, notes do not rank',async()=>{
-  window.electronAPI.getTagPreferences=vi.fn().mockResolvedValue([{tag:'qa favorite',favorite:1,rating:0},{tag:'qa note',favorite:0,rating:0,description:'note'}])
-  const rows=[{...game(1,'Alpha'),atlas_tags:'qa-note'},{...game(2,'Beta'),atlas_tags:'QA_FAVORITE'}],onCurrent=vi.fn()
-  render(<UpdateAllSession open games={rows} weights={{updateTags:.5}} onCurrent={onCurrent}/>)
+test('the walkthrough preserves the backend preset order without resorting it by title',async()=>{
+  const rows=[game(2,'Beta'),game(1,'Alpha')],onCurrent=vi.fn()
+  const loadQueue=vi.fn().mockResolvedValue(rows)
+  render(<UpdateAllSession open preset="update-favorites" loadQueue={loadQueue} onCurrent={onCurrent}/>)
   await screen.findByText('Update Beta')
-  expect(window.electronAPI.getTagPreferences).toHaveBeenCalledTimes(1)
-  expect(onCurrent.mock.lastCall[0]).toMatchObject({record_id:2,updateTagScore:.5})
+  expect(loadQueue).toHaveBeenCalledExactlyOnceWith('update-favorites')
+  expect(onCurrent.mock.lastCall[0]).toMatchObject({record_id:2})
   fireEvent.click(screen.getByText('Skip'))
   await screen.findByText('Update Alpha')
-  expect(onCurrent.mock.lastCall[0]).toMatchObject({record_id:1,updateTagScore:0})
+  expect(onCurrent.mock.lastCall[0]).toMatchObject({record_id:1})
 })
 
 test('authoritative startup membership excludes missing records and includes overlooked older installs',async()=>{
-  const rows=[game(1,'Alpha missing'),{...game(2,'Beta real'),isUpdateAvailable:false}]
+  const real={...game(2,'Beta real'),isUpdateAvailable:false}
   const loadCandidates=vi.fn().mockResolvedValue([2])
   const onCurrent=vi.fn()
-  render(<UpdateAllSession open games={rows} loadCandidates={loadCandidates} onCurrent={onCurrent}/>)
+  const loadQueue=vi.fn().mockResolvedValue([{record_id:2,title:real.title,f95_id:real.f95_id}])
+  const loadGame=vi.fn().mockResolvedValue(real)
+  render(<UpdateAllSession open loadQueue={loadQueue} loadGame={loadGame} loadCandidates={loadCandidates} onCurrent={onCurrent}/>)
   await screen.findByText('Update Beta real')
   expect(screen.getByText(/Game 1 of 1/)).toBeTruthy()
   expect(onCurrent.mock.lastCall[0]).toMatchObject({record_id:2,isUpdateAvailable:true})
@@ -197,11 +236,11 @@ test('Update chooser waits for real eligibility instead of presenting a guessed 
 })
 
 test('failed eligibility check does not fall back to optimistic membership and can retry',async()=>{
-  const loadCandidates=vi.fn().mockRejectedValueOnce(new Error('Fixture check failed')).mockResolvedValueOnce([1])
-  render(<UpdateAllSession open games={[game(1,'Alpha')]} loadCandidates={loadCandidates}/>)
+  const loadQueue=vi.fn().mockRejectedValueOnce(new Error('Fixture check failed')).mockResolvedValueOnce([game(1,'Alpha')])
+  render(<UpdateAllSession open loadQueue={loadQueue}/>)
   await screen.findByRole('alert')
   expect(window.electronAPI.updateLinksGet).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'Retry'}))
   await screen.findByText('Update Alpha')
-  expect(loadCandidates).toHaveBeenCalledTimes(2)
+  expect(loadQueue).toHaveBeenCalledTimes(2)
 })

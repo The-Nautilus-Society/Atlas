@@ -225,6 +225,16 @@
       "mode": "cleanup"
     },
     {
+      "key": "cleanupOnHold",
+      "label": "On Hold releases",
+      "default": 0.75,
+      "max": 6,
+      "step": 0.1,
+      "group": "cleanup",
+      "description": "Prioritize releases whose development is on hold, not your personal On Hold playstate.",
+      "mode": "cleanup"
+    },
+    {
       "key": "cleanupUnplayed",
       "label": "Unplayed",
       "default": 1,

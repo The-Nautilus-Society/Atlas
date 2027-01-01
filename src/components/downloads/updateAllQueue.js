@@ -10,35 +10,8 @@
 // Nothing here touches the network or React. The session component owns the
 // fetching; this owns the arithmetic.
 
-// A game is in the run if the library says it has an update. Deliberately NOT
-// also filtered on having an f95 thread id: LewdCorner download support is next
-// and the filter would then have to be found and widened, which is the kind of
-// hidden rule that outlives the reason for it. A record with no thread reaches
-// the modal and gets its own explanatory empty state, which is a better answer
-// than being silently dropped from a count the user is watching.
-//
-// Sorted by title so two runs over the same library present the same order —
-// the library list arrives in whatever order the query produced, and a user who
-// cancels at "12 of 30" and restarts should meet the same first twelve rather
-// than a reshuffle.
-import {rankUpdateQueue} from '../../../electron/utils/updateRanking.mjs'
-export {rankUpdateQueue}
-
-export function buildUpdateQueue(games = [], weights = {}) {
-  const seen = new Set()
-  const queue = []
-  for (const game of games) {
-    if (!game || game.isUpdateAvailable !== true) continue
-    // record_id is the identity here rather than the title: two records can
-    // legitimately share a name, and a Set keyed on the name would drop one.
-    const key = game.record_id ?? game.recordId ?? game.localRecordId ?? null
-    if (key == null) continue
-    if (seen.has(String(key))) continue
-    seen.add(String(key))
-    queue.push(game)
-  }
-  return rankUpdateQueue(queue,weights)
-}
+// The main process has already validated, deduplicated and ranked each row.
+// This module only tracks the immutable snapshot's navigation and counters.
 
 // What the header prints. `position` is 1-based because it is shown to a human;
 // `remaining` counts the current game as remaining, since it has not been dealt
@@ -86,7 +59,6 @@ export function prefetchTarget(state) {
   return next || null
 }
 
-export function createSession(games = [],weights = {}) {
-  const queue = buildUpdateQueue(games,weights)
+export function createSession(queue=[]) {
   return { queue, index: 0, queued: 0, skipped: 0, outcomes:{}, finished: queue.length === 0 }
 }

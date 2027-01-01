@@ -215,7 +215,7 @@ const App = () => {
   // The "update all games" walkthrough. Separate from the chooser because the
   // chooser closes the moment a choice is made and the run outlives it.
   const [updateAllOpen, setUpdateAllOpen] = useState(false)
-  const [updateQueueWeights,setUpdateQueueWeights]=useState({})
+  const [updateQueuePreset,setUpdateQueuePreset]=useState('update-personal')
   const updateQueueOriginRef=useRef(null)
   // Temporary queue review changes only the detail pane, not saved history.
   const closeUpdateQueue=useCallback(()=>{
@@ -237,7 +237,8 @@ const App = () => {
     if(detailScrollRef.current)detailScrollRef.current.scrollTop=0
   },[])
   const loadUpdateQueueGame=useCallback(async id=>normalizeGameForRenderer(await window.electronAPI.getGame(id)),[])
-  const loadUpdateQueueCandidates=useCallback(rows=>window.electronAPI.getUpdateQueueCandidates(rows.map(game=>game.record_id??game.recordId??game.localRecordId)),[])
+  const loadUpdateQueueCandidates=useCallback(rows=>window.electronAPI.getUpdateQueueCandidates(rows?.map(game=>game.record_id??game.recordId??game.localRecordId)),[])
+  const loadUpdateQueue=useCallback(preset=>window.electronAPI.getUpdateQueue(preset),[])
   useEffect(()=>{
     const origin=updateQueueOriginRef.current
     if(origin?.currentRecordId!=null&&String(selectedGame?.record_id)!==String(origin.currentRecordId)){
@@ -1324,7 +1325,7 @@ const App = () => {
       const choices=presetsForMode(recommendationPresets,'update')
       updateQueueOriginRef.current={game:selectedGame,gallery:detailGalleryRef.current,scroll:detailScrollRef.current?.scrollTop||0,libraryScroll:libraryScrollTopRef.current||0}
       setDetailGallery(null)
-      setUpdateQueueWeights((choices.find(choice=>choice.id===preset)||choices[0])?.weights||{})
+      setUpdateQueuePreset((choices.find(choice=>choice.id===preset)||choices[0])?.id||'update-personal')
       setUpdateAllOpen(true)
       return
     }
@@ -1923,11 +1924,11 @@ const App = () => {
     if(!libraryUpdateModalOpen)return
     let active=true
     setUpdateQueueCount(null)
-    if(!gamesLoading)loadUpdateQueueCandidates(games).then(ids=>{
+    loadUpdateQueueCandidates().then(ids=>{
       if(active)setUpdateQueueCount(ids.length)
     }).catch(()=>{if(active)setUpdateQueueCount(-1)})
     return()=>{active=false}
-  },[libraryUpdateModalOpen,games,gamesLoading,loadUpdateQueueCandidates])
+  },[libraryUpdateModalOpen,loadUpdateQueueCandidates])
 
   const handleLibraryUpdateChoice = useCallback((choice) => {
     setLibraryUpdateModalOpen(false)
@@ -3389,7 +3390,7 @@ const App = () => {
             </AutoSizer>
           )}
           </div>
-          {updateAllOpen&&<UpdateAllSession open games={games} weights={updateQueueWeights} loadGame={loadUpdateQueueGame} loadCandidates={loadUpdateQueueCandidates} onCurrent={showUpdateQueueGame} onClose={closeUpdateQueue}/>}
+          {updateAllOpen&&<UpdateAllSession open preset={updateQueuePreset} loadQueue={loadUpdateQueue} loadGame={loadUpdateQueueGame} loadCandidates={loadUpdateQueueCandidates} onCurrent={showUpdateQueueGame} onClose={closeUpdateQueue}/>}
           {/* Page-fetch indicator. This has to render as a SIBLING of the grid,
               not inside the empty-state branch: once the first page resolves,
               catalogGames becomes Array(total).fill(null), so filteredGames is

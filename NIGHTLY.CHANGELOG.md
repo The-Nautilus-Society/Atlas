@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Update Queue and Update all games now prepare an authoritative full-library snapshot independently of gallery filters or library startup loading; the settings preview uses the same rank and eligibility (#628, #632).
+
+- Preview the top eligible titles while editing draft recommendation weights, without changing saved preferences, Browse rankings or queue history. Add a separate Cleanup priority for On Hold releases (distinct from personal playstate) (#632).
+
 - Validate physical installed versions before counting or ordering the Update Queue, including an older real installation when a newer saved path is missing (#628).
 
 - Add global favorite tags, signed personal ratings and optional descriptions in Recommendations or from a detail tag’s right-click menu; explicit tag preferences are a bounded editable Discovery/Browse weight, never a blacklist, and Related Titles retains objective similarity (#601).

@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import UpdateModal from './UpdateModal.jsx'
-import {splitTagSources} from '../../utils/tagTokens.js'
-import {tagPreferenceScores,explicitTagSignal} from '../../../electron/utils/tagPreferenceSignal.mjs'
 import { advanceQueue, createSession, prefetchTarget, queueProgress } from './updateAllQueue.js'
 
 // ── Update all games ─────────────────────────────────────────────────────────
@@ -19,8 +17,8 @@ import { advanceQueue, createSession, prefetchTarget, queueProgress } from './up
 // going, because the run only ever produced queue entries and the queue does not
 // care where its entries came from.
 
-export default function UpdateAllSession({ open, games = [], weights, onCurrent, loadGame, loadCandidates, onClose, onQueued }) {
-  const [state, setState] = useState(() => createSession([]))
+export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, loadGame, loadCandidates, onClose, onQueued }) {
+  const [state, setState] = useState(() => createSession())
   // Set when the run ends, so the summary can be shown over the library rather
   // than the run vanishing and leaving the user to guess what it did.
   const [summary, setSummary] = useState(null)
@@ -39,36 +37,22 @@ export default function UpdateAllSession({ open, games = [], weights, onCurrent,
   useEffect(() => {
     if (!open) return
     setSummary(null)
-    setState(createSession([]))
+    setState(createSession())
     prefetchedRef.current = new Set()
     setLive(null)
     setInitialError('')
     let active=true
-    // Read explicit preferences once before snapshotting the order.
-    const initialize=(rows,eligibleIds)=>{
+    // The main process returns one globally ranked, physically verified snapshot.
+    // Neither an empty startup projection nor a changing gallery filter can
+    // end or reorder the walkthrough; a failed snapshot remains retryable.
+    loadQueue(preset).then(rows=>{
       if(!active)return
-      const scores=tagPreferenceScores(rows||[])
-      const ids=eligibleIds==null?null:new Set(eligibleIds.map(String))
-      const candidates=ids?games.filter(game=>ids.has(String(game.record_id??game.recordId??game.localRecordId))).map(game=>({...game,isUpdateAvailable:true})):games
-      const ranked=!scores.size?candidates:candidates.map(game=>({...game,updateTagScore:explicitTagSignal(game.tag_override!=null?splitTagSources(game.tag_override):splitTagSources(game.tags,game.atlas_tags,game.f95_tags,game.lewdcornerTags),scores)}))
-      const next=createSession(ranked,weights)
+      const next=createSession(rows)
       setState(next)
       if(!next.queue.length)setSummary({total:0,queued:0,skipped:0,done:0,stopped:false})
-    }
-    const readTags=weights?.updateTags>0&&window.electronAPI.getTagPreferences
-      ? window.electronAPI.getTagPreferences().catch(()=>[]) : null
-    if(loadCandidates||readTags)Promise.all([readTags||[],loadCandidates?loadCandidates(games):null])
-      .then(([rows,ids])=>initialize(rows,ids))
-      .catch(error=>{if(active)setInitialError(error.message||'Could not verify installed paths')})
-    else initialize([])
+    }).catch(error=>{if(active)setInitialError(error.message||'Could not verify installed paths')})
     return()=>{active=false}
-    // games is deliberately not a dependency. The list is snapshotted when the
-    // run starts: the library refetches after every queued download, and a
-    // reactive queue would reshuffle and re-number itself under the user
-    // mid-run - the counter would go backwards and games already dealt with
-    // would reappear.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open,initializeRetry])
+  }, [open,preset,loadQueue,initializeRetry])
 
   const current = state.queue[state.index] || null
   const progress = useMemo(() => queueProgress(state), [state])
@@ -78,8 +62,7 @@ export default function UpdateAllSession({ open, games = [], weights, onCurrent,
   useEffect(()=>{
     if(!open||!current||state.finished)return
     let cancelled=false
-    onCurrentRef.current?.(current)
-    if(!loadGame)return
+    if(!loadGame){onCurrentRef.current?.(current);return}
     setLive(null)
     loadGame(current.record_id??current.recordId??current.localRecordId).then(async game=>{
       // The detailed record may still infer a Steam path is installed.

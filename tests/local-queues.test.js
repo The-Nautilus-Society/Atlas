@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import Module from 'node:module'
 import { createDiscoverySession,loadDiscoveryStep,discoveryCandidateEligible,queueEventContext } from '../src/utils/detailGalleryNavigation.js'
 
 const require_ = createRequire(import.meta.url)
@@ -116,10 +117,78 @@ test('Update candidates exclude optimistic missing paths and include an older re
   const {getGames}=require_('../electron/db/versions')
   await run("INSERT INTO atlas_data(atlas_id,title,version) VALUES(21,'QA A','2'),(25,'QA missing','2'),(26,'QA older installed','2')")
   await run("INSERT INTO atlas_mappings(record_id,atlas_id) VALUES(1,21),(5,25),(6,26)")
-  await run("INSERT INTO versions(record_id,version,game_path,source) VALUES(6,'2',?,'local')",[path.join(dir,'missing-newest')])
+  await run("INSERT INTO steam_mappings(record_id,steam_id) VALUES(6,999006)")
+  await run("INSERT INTO versions(record_id,version,game_path,source) VALUES(6,'2',?,'steam')",[path.join(dir,'steamapps','common','missing-newest')])
   const optimistic=await getGames(dir,false,0,null,{includeUninstalled:true,skipPathValidation:true})
   expect(optimistic.find(game=>game.record_id===5).isUpdateAvailable).toBe(true)
   expect(optimistic.find(game=>game.record_id===6).isUpdateAvailable).toBe(false)
   expect(await getUpdateQueueCandidateIds(dbIndex.db,[1,5,6,6,999])).toEqual([1,6])
   expect(await getUpdateQueueCandidateIds(dbIndex.db,[])).toEqual([])
+  expect(await getUpdateQueueCandidateIds(dbIndex.db)).toEqual([1,6])
+  // The ordinary row projection also infers Steam ownership from the path;
+  // actual ranking and hydrated preview must both retain the older real install.
+  const ordinary=await getGames(dir,false,0,null,{includeUninstalled:true})
+  expect(ordinary.find(game=>game.record_id===6).isUpdateAvailable).toBe(false)
+  const ranked=await getLocalQueue(dbIndex.db,{mode:'update',weights:{}})
+  expect(ranked.candidateKeys).toEqual(['1','6'])
+  const handlers=new Map(),oldLoad=Module._load
+  try {
+    Module._load=function(request,parent,isMain){
+      if(request==='electron')return {ipcMain:{handle:(channel,fn)=>handlers.set(channel,fn)},BrowserWindow:{getAllWindows:()=>[]},app:{},shell:{},dialog:{}}
+      return oldLoad.call(this,request,parent,isMain)
+    }
+    require_('../electron/ipc/games').registerGamesHandlers({
+      getAssetBasePath:()=>dir,getMediaStorageMode:()=> 'download',getMetadataSourceOrder:()=>[],getGames,
+    })
+    const actual=await handlers.get('get-update-queue')({},'update-original')
+    expect(actual).toEqual([{record_id:1,title:'Fixture 1',f95_id:null},{record_id:6,title:'Fixture 6',f95_id:null}])
+    expect(await handlers.get('get-update-queue-candidates')({})).toEqual([1,6])
+    const preview=await handlers.get('get-recommendation-preview')({sender:{}},{mode:'update',weights:{updateFinished:0,updatePlaytime:0,updateFavorite:0,updateRating:0,updateLikes:0,updateViews:0,updateTags:0}})
+    expect(preview.games.map(game=>game.record_id)).toEqual([1,6])
+    expect(preview.games.every(game=>game.isUpdateAvailable)).toBe(true)
+  }finally{Module._load=oldLoad}
+})
+
+test('On Hold is a release signal, not personal playstate (#632)',()=>{
+  const w=resolveRecommendationWeights(null,'cleanup-balanced','cleanup'),v=[{folder_size:0}],row={release_date:null,playstate:'played'}
+  const base=localQueueCandidate(row,v,v,'cleanup',w)
+  expect(localQueueCandidate({...row,status:'On Hold'},v,v,'cleanup',w)-base).toBeCloseTo(w.cleanupOnHold)
+  expect(w.cleanupOnHold).toBeLessThan(w.cleanupAbandoned)
+  expect(localQueueCandidate({...row,playstate:'on_hold'},v,v,'cleanup',w)).toBe(base)
+  expect(resolveRecommendationWeights([{id:'cleanup-balanced',weights:{cleanupOnHold:999}}],'cleanup-balanced','cleanup').cleanupOnHold).toBe(6)
+})
+test('Update preview ranks actual installed eligible titles using draft priorities',async()=>{
+  await run("INSERT INTO atlas_data(atlas_id,title,version) VALUES(22,'QA B','2')")
+  await run("INSERT INTO atlas_mappings(record_id,atlas_id) VALUES(2,22)")
+  await run("UPDATE games SET playstate='finished' WHERE record_id=1")
+  await run("UPDATE games SET total_playtime=1000 WHERE record_id=2")
+  expect((await getLocalQueue(dbIndex.db,{mode:'update',weights:resolveRecommendationWeights(null,'update-personal','update')})).candidateKeys).toEqual(['1','2','6'])
+  expect((await getLocalQueue(dbIndex.db,{mode:'update',weights:{updatePlaytime:6}})).candidateKeys).toEqual(['2','1','6'])
+  const {saveTagPreference}=require_('../electron/db/tagPreferences')
+  await run("UPDATE games SET playstate=NULL,total_playtime=0 WHERE record_id IN(1,2)")
+  await run("UPDATE atlas_data SET tags='qa-note' WHERE atlas_id=21")
+  await run("UPDATE atlas_data SET tags='qa-favorite' WHERE atlas_id=22")
+  await saveTagPreference(dbIndex.db,{tag:'qa-note',description:'Description only'})
+  await saveTagPreference(dbIndex.db,{tag:'qa-favorite',favorite:true})
+  expect((await getLocalQueue(dbIndex.db,{mode:'update',weights:{updateTags:.5}})).candidateKeys).toEqual(['2','1','6'])
+  expect((await getLocalQueue(dbIndex.db,{mode:'update',weights:{updateTags:.5},updateSnapshot:true})).entries.map(g=>g.record_id)).toEqual([2,1,6])
+})
+
+// The preview sample is bounded, but the walkthrough must not truncate at 50.
+test('global Update snapshot is uncapped, compact, and matches count and preview rank',async()=>{
+  const sequence='WITH RECURSIVE ids(i) AS (SELECT 100 UNION ALL SELECT i+1 FROM ids WHERE i<154)'
+  await run(`${sequence} INSERT INTO games(record_id,title,creator) SELECT i,CASE WHEN i IN (100,101) THEN 'Same Name' ELSE 'Extra '||i END,'QA' FROM ids`)
+  await run(`${sequence} INSERT INTO atlas_data(atlas_id,title,version) SELECT i,'QA extra '||i,'2' FROM ids`)
+  await run(`${sequence} INSERT INTO atlas_mappings(record_id,atlas_id) SELECT i,i FROM ids`)
+  await run(`${sequence} INSERT INTO versions(record_id,version,game_path,source) SELECT i,'1',?,'local' FROM ids`,[dir])
+  const {getUpdateQueueCandidateIds}=require_('../electron/db/localQueues')
+  const preview=await getLocalQueue(dbIndex.db,{mode:'update',weights:{}})
+  const snapshot=await getLocalQueue(dbIndex.db,{mode:'update',weights:{},updateSnapshot:true})
+  expect(snapshot.entries).toHaveLength(58)
+  expect(snapshot.entries.filter(row=>row.title==='Same Name').map(row=>row.record_id)).toEqual([100,101])
+  expect(snapshot.entries.every(row=>Number.isSafeInteger(row.record_id))).toBe(true)
+  expect(snapshot.entries.find(row=>row.record_id===100).f95_id).toBeNull()
+  expect(snapshot.entries.every(row=>Object.keys(row).sort().join(',')==='f95_id,record_id,title')).toBe(true)
+  expect(snapshot.entries.slice(0,50).map(row=>String(row.record_id))).toEqual(preview.candidateKeys)
+  expect(new Set(snapshot.entries.map(row=>row.record_id))).toEqual(new Set(await getUpdateQueueCandidateIds(dbIndex.db)))
 })

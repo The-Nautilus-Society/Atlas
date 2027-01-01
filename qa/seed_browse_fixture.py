@@ -14,6 +14,7 @@ if "--update-queue" in sys.argv:
         connection.execute("UPDATE atlas_data SET version='3.0' WHERE atlas_id=2")
         connection.execute("UPDATE games SET playstate='finished' WHERE record_id=101")
         connection.execute("UPDATE games SET total_playtime=1000000 WHERE record_id=102")
+        connection.execute("INSERT INTO catalog_index_meta(key,value) VALUES('last_tracked_atlas_id','1') ON CONFLICT(key) DO UPDATE SET value='1'")
         connection.execute("INSERT INTO catalog_index_meta(key,value) VALUES('stale','1') ON CONFLICT(key) DO UPDATE SET value='1'")
     sys.exit(0)
 if "--related-grid" in sys.argv:

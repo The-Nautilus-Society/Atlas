@@ -102,7 +102,7 @@ async function absent(title){await eventually(async()=>!(await card(title).count
 const scopeSelector=()=>main.locator('select').filter({has:main.locator('option[value="discovery"]')}).first()
 const sourceSelector=()=>main.locator('select').filter({has:main.locator('option[value="lewdcorner"]')}).first()
 const preset=scope=>settings.getByRole('combobox',{name:scope+' banner preset'})
-// Real entry points, sharp dock geometry and cached changelog.
+// Real entry points, sharp dock geometry, cached changelog and draft setting.
 async function visualUpdateQueue(){
   await close()
   assert.equal(spawnSync('python',['qa/seed_browse_fixture.py',root,'--update-queue'],{stdio:'inherit'}).status,0)
@@ -118,6 +118,8 @@ async function visualUpdateQueue(){
   assert.equal(optimistic.find(g=>g.record_id===103).isUpdateAvailable,true)
   assert.equal((await api(main,'getGame',103)).isUpdateAvailable,false)
   assert.deepEqual(await api(main,'getUpdateQueueCandidates',optimistic.map(g=>g.record_id)),[101,102])
+  assert.deepEqual(await api(main,'getUpdateQueueCandidates'),[101,102])
+  assert.deepEqual((await api(main,'getUpdateQueue','update-personal')).map(g=>g.record_id),[101,102])
   const before=await api(main,'downloadsList',{})
   const dock=main.getByRole('region',{name:'Update Queue',exact:true})
   await nav('Queues').click()
@@ -141,6 +143,19 @@ async function visualUpdateQueue(){
   await title('QA Installed Current').waitFor()
   await main.getByRole('button',{name:'Back',exact:true}).first().click()
   await visible('QA Installed Current')
+  // A real Last Seen filter excludes the older title from the renderer list;
+  // both global entry points must still review all physically eligible titles.
+  const lastSeen=main.locator('select').filter({has:main.locator('option[value="tracked"]')})
+  const showLastSeen=async()=>{
+    if(!await lastSeen.count())await main.getByRole('button',{name:'Quick Filters',exact:true}).click()
+    await lastSeen.waitFor()
+  }
+  await showLastSeen()
+  await lastSeen.selectOption('tracked')
+  await absent('QA Installed Update')
+  await visible('QA Installed Current')
+  const narrowed=await api(main,'getGames',{includeUninstalled:true,options:{lastSeen:'tracked'}})
+  assert(!narrowed.some(game=>game.record_id===101)&&narrowed.some(game=>game.record_id===102))
   await nav('Updates').click()
   await main.getByText(/Walk through the 2 games with a newer version/).waitFor()
   const updateAll=main.getByRole('button',{name:/^Update all games/})
@@ -152,6 +167,10 @@ async function visualUpdateQueue(){
   await dock.getByRole('button',{name:'Stop checking'}).click()
   await main.getByRole('button',{name:'Done',exact:true}).click()
   await visible('QA Installed Current')
+  await showLastSeen()
+  assert.equal(await lastSeen.inputValue(),'tracked')
+  await absent('QA Installed Update')
+  // Keep the filter enabled for the standalone Queues route too.
   // At the legal minimum, the long queue list must remain above the fixed
   // footer and be scrollable/focusable all the way to its final preset.
   await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('index.html'));w.setSize(...w.getMinimumSize())})
@@ -171,6 +190,32 @@ async function visualUpdateQueue(){
   await dock.getByRole('button',{name:'Stop checking'}).click()
   await main.getByRole('button',{name:'Done',exact:true}).click()
   assert.deepEqual(await api(main,'downloadsList',{}),before)
+  await showLastSeen()
+  assert.equal(await lastSeen.inputValue(),'tracked')
+  await absent('QA Installed Update')
+  await lastSeen.selectOption('any')
+  await visible('QA Installed Update')
+}
+async function recommendationPreview(){
+  await appear()
+  await settings.locator('[data-tour="settings-Recommendations"]').click()
+  const region=settings.getByRole('region',{name:'Live recommendation preview'}),preset=settings.getByRole('combobox',{name:'Weight preset'})
+  const first=()=>region.locator('div.rounded.border').first().innerText()
+  await preset.selectOption('update-personal')
+  await eventually(async()=> (await first()).includes('QA Installed Update'),'Personal preview did not prioritize finished title')
+  const saved=JSON.parse((await api(settings,'getConfig')).Recommendations.presets)
+  const updatePreset=saved.find(p=>p.id==='update-personal')
+  const preview=await api(settings,'getRecommendationPreview',{mode:'update',weights:updatePreset.weights})
+  assert.deepEqual(preview.games.map(game=>Number(game.record_id)),[101,102],'Draft preview membership differs from physical Update Queue')
+  assert(preview.games.every(game=>game.isUpdateAvailable))
+  const field=settings.getByRole('spinbutton',{name:'Finished playstate'})
+  await field.fill('0')
+  await eventually(async()=> (await first()).includes('QA Installed Current'),'Draft did not change candidate order')
+  assert.deepEqual(JSON.parse((await api(settings,'getConfig')).Recommendations.presets),saved)
+  if((await settings.evaluate(()=>innerWidth))>=768)assert((await region.boundingBox()).x<(await field.boundingBox()).x)
+  await preset.selectOption('cleanup-balanced')
+  assert.equal(await settings.getByRole('spinbutton',{name:'On Hold releases'}).inputValue(),'0.75')
+  await shot(settings,'recommendations-live-preview')
 }
 ;(async()=>{
   try{
@@ -185,7 +230,7 @@ async function visualUpdateQueue(){
       await eventually(async()=>(await api(main,'getCatalogIndexStatus')).ready,'Index not ready',60000)
     })
     assert(main,'First launch or fixture setup failed')
-    if(process.env.ATLAS_QA_UPDATE_QUEUE_ONLY==='1'){await check('Actual visual Update Queue',visualUpdateQueue);return}
+    if(process.env.ATLAS_QA_UPDATE_QUEUE_ONLY==='1'){await check('Actual visual Update Queue',visualUpdateQueue);await check('Actual draft preview',recommendationPreview,()=>settings);return}
     await check('Real catalog IPC: installed, updates, discovery, provider membership and LC eligibility',async()=>{
       const installed=await expectedKeys({installState:'installed'},['atlas:1','atlas:2'])
       const update=installed.find(g=>g.catalogKey==='atlas:1')
@@ -1318,6 +1363,7 @@ async function visualUpdateQueue(){
       assert(!(await api(main,'getTagPreferences')).some(row=>row.tag==='qa tag 14'))
     })
     await check('Actual visual Update Queue',visualUpdateQueue)
+    await check('Actual draft preview',recommendationPreview,()=>settings)
   }catch(error){
     results.push({name:'Harness',status:'FAIL',error:error.stack});console.error(error.stack)
   }finally{

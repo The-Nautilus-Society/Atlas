@@ -1,7 +1,8 @@
 'use strict'
 
-const { resolveRecommendationWeights } = require('../config/recommendationPresets')
+const { resolveRecommendationWeights, normalizeWeights } = require('../config/recommendationPresets')
 const {getLocalQueue,getUpdateQueueCandidateIds} = require('../db/localQueues')
+const {getDraftRecommendationKeys}=require('../db/catalogRecommendations')
 const {recordQueueEvent} = require('../db/queueEvents')
 const {getHomeActivity} = require('../db/homeActivity')
 const {getHomeOverview,readHomeIncoming} = require('../db/homeOverview')
@@ -577,6 +578,51 @@ function registerGamesHandlers(ctx) {
 
   // Update review uses physically installed versions, not the optimistic startup list.
   ipcMain.handle('get-update-queue-candidates',async (_,recordIds)=>getUpdateQueueCandidateIds(dbModule.db,recordIds))
+  // Global snapshot independent of renderer startup, saved filters and Last Seen.
+  ipcMain.handle('get-update-queue',async (_,preset)=>{
+    const weights=resolveRecommendationWeights(ctx.appConfig?.Recommendations?.presets,preset,'update')
+    return (await getLocalQueue(dbModule.db,{mode:'update',weights,updateSnapshot:true})).entries
+  })
+
+  const previewsByWindow=new WeakMap()
+  // Draft weights are not settings; cancel superseded requests without
+  // touching saved scores, history or queue records.
+  ipcMain.handle('get-recommendation-preview',async(event,args={})=>{
+    const mode=args?.mode
+    if(!['discovery','play','cleanup','update'].includes(mode))return {games:[],reason:'invalid-mode'}
+    const sender=event.sender
+    previewsByWindow.get(sender)?.abort()
+    const controller=new AbortController(),signal=controller.signal
+    previewsByWindow.set(sender,controller)
+    const weights=normalizeWeights(args.weights,{},mode)
+    try{
+      if(mode==='discovery'){
+        if(!BROWSE_MODE_ENABLED||ctx.appConfig?.NSFW?.enabled!==true)return {games:[],reason:'browse-disabled'}
+        if(!(await getCatalogIndexStatus({readOnly:true})).ready)return {games:[],reason:'index-not-ready'}
+        const filters=applyBrowseBlacklist({installState:'discovery',browseSort:'recommended'},ctx.appConfig)
+        const keys=await getDraftRecommendationKeys(dbModule.db,filters,weights,signal)
+        if(signal.aborted||!keys.length)return {games:[]}
+        const result=await getCatalogGames(getAssetBasePath(),process.defaultApp,{hydrateKeys:keys,filters,mediaStorageMode:getMediaStorageMode()})
+        if(signal.aborted)return {games:[]}
+        const byKey=new Map((await withBrowsePresentation(result.games||[])).map(game=>[game.catalogKey,game]))
+        return {games:keys.map(key=>byKey.get(key)).filter(Boolean)}
+      }
+      const {candidateKeys}=await getLocalQueue(dbModule.db,{mode,weights})
+      const ids=candidateKeys.slice(0,12).map(Number)
+      if(signal.aborted||!ids.length)return {games:[]}
+      const rows=await getGames(getAssetBasePath(),process.defaultApp,0,null,{includeUninstalled:false,mediaStorageMode:getMediaStorageMode()},ids)
+      if(signal.aborted)return {games:[]}
+      // Presentation may still infer a missing Steam path to be installed,
+      // suppressing an actual older installation. Use the same cached
+      // physical eligibility as the real queue, not that display projection.
+      const actualIds=mode==='update'?new Set(await getUpdateQueueCandidateIds(dbModule.db,ids)):null
+      if(signal.aborted)return {games:[]}
+      const byId=new Map((await withMedia(rows)).filter(game=>!actualIds||actualIds.has(Number(game.record_id)))
+        .map(game=>[Number(game.record_id),actualIds?{...game,isUpdateAvailable:true}:game]))
+      return {games:ids.map(id=>byId.get(id)).filter(Boolean)}
+    }catch(error){if(signal.aborted)return {games:[],reason:'superseded'};throw error}
+    finally{if(previewsByWindow.get(sender)===controller)previewsByWindow.delete(sender)}
+  })
 
   // Tags for dashboard history are fixed identifiers, not arbitrary telemetry.
   ipcMain.handle('record-queue-event', async (_,event) => ({

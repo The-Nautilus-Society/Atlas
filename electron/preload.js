@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
   getCatalogGames: (args = {}) => ipcRenderer.invoke("get-catalog-games", args),
   getUpdateQueueCandidates: (recordIds) => ipcRenderer.invoke("get-update-queue-candidates",recordIds),
+  getUpdateQueue: (preset) => ipcRenderer.invoke("get-update-queue",preset),
+  getRecommendationPreview: (args) => ipcRenderer.invoke("get-recommendation-preview",args),
   getLocalQueue: (args = {}) => ipcRenderer.invoke("get-local-queue",args),
   getHomeOverview: () => ipcRenderer.invoke("get-home-overview"),
   getHomeActivity: (period) => ipcRenderer.invoke("get-home-activity",period),
