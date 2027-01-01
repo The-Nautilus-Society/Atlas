@@ -30,8 +30,12 @@ if "--related-grid" in sys.argv:
                             ",".join(["arcade"] + [f"qa-media-tag-{i}" for i in range(15)])))
         # A late-stage Cleanup deletion fixture has a dedicated directory,
         # never the shared synthetic-install path of the earlier titles.
-        cleanup_path = root / "qa-cleanup-only"
-        cleanup_path.mkdir()
+        cleanup_library = root / "qa-cleanup-library"
+        cleanup_path = cleanup_library / "qa-cleanup-only"
+        cleanup_path.mkdir(parents=True)
+        untouched = cleanup_library / "untouched"
+        untouched.mkdir()
+        (untouched / "sentinel.txt").write_text("Must survive Cleanup deletion.", encoding="utf-8")
         cleanup_exe = cleanup_path / "fixture.exe"
         cleanup_exe.write_text("Disposable Cleanup queue test only.", encoding="utf-8")
         connection.execute("INSERT INTO games(record_id,title,creator,engine,playstate) VALUES(?,?,?,?,?)",

@@ -149,6 +149,19 @@ describe('deletePathWithElevationFallback', () => {
     expect(fs.readdirSync(library).some((e) => e.startsWith(STAGING_PREFIX))).toBe(false)
   })
 
+  it('keeps a refused target intact until an explicitly scoped retry succeeds', async () => {
+    const victim = path.join(library, 'GameA')
+    const sibling = path.join(library, 'GameB', 'data.bin')
+    const wrongRoot = seed(path.join(base, 'Unrelated'))
+    await expect(deletePathWithElevationFallback(victim, {})).rejects.toThrow(/no containment root/i)
+    await expect(deletePathWithElevationFallback(victim, { containmentRoot: wrongRoot })).rejects.toThrow(/outside every allowed root/i)
+    expect(fs.existsSync(path.join(victim, 'data.bin'))).toBe(true)
+    expect((await deletePathWithElevationFallback(victim, { containmentRoot: library })).success).toBe(true)
+    expect(fs.existsSync(victim)).toBe(false)
+    expect(fs.readFileSync(sibling, 'utf8')).toBe('x'.repeat(64))
+    expect(fs.existsSync(path.join(wrongRoot, 'GameA', 'data.bin'))).toBe(true)
+  })
+
   it('treats a missing target as done', async () => {
     const result = await deletePathWithElevationFallback(path.join(library, 'Nope'), {
       containmentRoot: library,
