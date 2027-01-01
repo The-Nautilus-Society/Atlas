@@ -34,7 +34,7 @@
   "short_name": "Atlas",
   "author": "Atlas Developer",
   "homepage_url": "https://github.com/The-Nautilus-Society/Atlas",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Integration between visual novel forums and Atlas Desktop Game Manager",
   "action": {
     "default_icon": {
@@ -68,7 +68,8 @@
     "activeTab",
     "contextMenus",
     "webNavigation",
-    "storage"
+    "storage",
+    "alarms"
   ],
   "host_permissions": [
     "*://*.f95zone.to/*",

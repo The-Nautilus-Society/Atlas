@@ -9,6 +9,7 @@ const {
   startExtensionServer,
   stopExtensionServer,
   setOpenThreadWindow,
+  setExtensionVersion,
   isExtensionServerRunning,
 } = require('../rpc/extensionServer')
 
@@ -161,6 +162,9 @@ function syncDirectoryContents(sourceDir, targetDir) {
 }
 
 function ensureExtensionFiles(ctx) {
+  // Clear the target during sync; an interrupted/failed copy must not trigger
+  // an extension reload against a partial directory.
+  setExtensionVersion(null)
   // ── Why the target is dataDir and not the install root ────────────────────
   //
   // This used to be `path.join(appDataRoot, 'extension')`, and on Windows
@@ -243,9 +247,15 @@ function ensureExtensionFiles(ctx) {
     console.error(`[extension] ${error}`)
     return { extensionPath: targetDir, ok: false, error, sourceDir }
   }
-  if (path.resolve(sourceDir) === path.resolve(targetDir)) {
-    return { extensionPath: targetDir, ok: true, error: '', sourceDir }
+  // Read the copied manifest only after the full tree has synchronized.
+  const ready=()=>{
+    try {
+      const version=setExtensionVersion(JSON.parse(fs.readFileSync(path.join(targetDir,'manifest.json'),'utf8')).version)
+      if(!version)throw Error('Invalid extension manifest version')
+      return {extensionPath:targetDir,ok:true,error:'',sourceDir,version}
+    }catch(err){return {extensionPath:targetDir,ok:false,error:err.message,sourceDir}}
   }
+  if (path.resolve(sourceDir) === path.resolve(targetDir)) return ready()
 
   try {
     // Writes only the files whose bytes actually differ, and removes anything
@@ -274,12 +284,7 @@ function ensureExtensionFiles(ctx) {
     return { extensionPath: targetDir, ok: false, error, sourceDir }
   }
 
-  return {
-    extensionPath: targetDir,
-    ok: fs.existsSync(path.join(targetDir, 'manifest.json')),
-    error: '',
-    sourceDir,
-  }
+  return ready()
 }
 
 function registerExtensionHandlers(ctx) {
@@ -338,6 +343,7 @@ function registerExtensionHandlers(ctx) {
       startExtensionServer({
         port,
         getConfig: () => ctx.getConfig(),
+        themeTemplatesDir: ctx.themeTemplatesDir,
       })
       // Small delay for server to start listening
       await new Promise((resolve) => setTimeout(resolve, 50))
@@ -357,6 +363,7 @@ function registerExtensionHandlers(ctx) {
       // extension in it are different problems with different remedies, and
       // they used to produce the same sentence.
       extensionReady: extension.ok,
+      extensionVersion: extension.version||null,
       extensionError: extension.error,
     }
   })
@@ -370,6 +377,7 @@ function registerExtensionHandlers(ctx) {
       extensionPath: extension.extensionPath,
       exists: fs.existsSync(extension.extensionPath),
       ready: extension.ok,
+      extensionVersion: extension.version||null,
       error: extension.error,
       sourceDir: extension.sourceDir,
     }
@@ -466,6 +474,7 @@ function registerExtensionHandlers(ctx) {
       startExtensionServer({
         port: extConfig.rpcPort || 57096,
         getConfig: () => ctx.getConfig(),
+        themeTemplatesDir: ctx.themeTemplatesDir,
       })
     } else {
       stopExtensionServer()

@@ -13,6 +13,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnOpenAtlas = document.getElementById('btnOpenAtlas');
   const btnRefresh = document.getElementById('btnRefresh');
   const chkHideOfficialLibrary = document.getElementById('chkHideOfficialLibrary');
+  const chkFloatThreadActions = document.getElementById('chkFloatThreadActions');
   let activeTabUrl = '';
 
   const pairingBox = document.getElementById('pairingBox');
@@ -119,7 +120,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         // from. The extension's own version lives in the footer; showing both in
         // one sentence was how they got mistaken for each other.
         const appVersion = data.version ? `  \u00b7  Atlas ${data.version}` : '';
-        setState('connected', 'Connected', `${ENDPOINT_LABEL}${appVersion}`);
+        const updateHint=globalThis.atlasExtensionVersionIsNewer?.(data.extensionVersion,api.runtime.getManifest?.().version)
+          ? ` · Bundled extension v${data.extensionVersion} available` : '';
+        setState('connected', 'Connected', `${ENDPOINT_LABEL}${appVersion}${updateHint}`);
         pairingBox.style.display = 'none';
         btnUnpair.style.display = 'block';
         return true;
@@ -234,6 +237,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch { chkHideOfficialLibrary.checked=false; }
     chkHideOfficialLibrary.addEventListener('change',()=>api.storage.local.set({
       hideOfficialF95Library:chkHideOfficialLibrary.checked,
+    }).catch(()=>{}));
+  }
+
+  if (chkFloatThreadActions) {
+    try { chkFloatThreadActions.checked=(await api.storage.local.get(['floatThreadActions']))?.floatThreadActions===true; }
+    catch { chkFloatThreadActions.checked=false; }
+    chkFloatThreadActions.addEventListener('change',()=>api.storage.local.set({
+      floatThreadActions:chkFloatThreadActions.checked,
     }).catch(()=>{}));
   }
 

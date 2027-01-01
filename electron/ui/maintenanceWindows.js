@@ -16,7 +16,7 @@ const hexColor = (value) => {
   return value.length === 4 ? '#' + [...value.slice(1)].map(c => c + c).join('') : value
 }
 
-async function maintenanceTheme(config, themeTemplatesDir) {
+async function maintenanceTheme(config, themeTemplatesDir, colorKeys = ['primary', 'border', 'text', 'muted', 'progressBackground', 'progressForeground']) {
   // Use the renderer's actual default and schema, including gradient
   // fallbacks. This pure module is packaged explicitly.
   const { DEFAULT_THEME, getThemeById, normalizeTheme, resolveColorValue } = await import('../../src/theme/themes.js')
@@ -26,7 +26,7 @@ async function maintenanceTheme(config, themeTemplatesDir) {
   const selected = custom || getThemeById(appearance.themeId, [DEFAULT_THEME, ...(appearance.themeId && appearance.themeId !== 'default' ? readAvailableThemes(themeTemplatesDir) : [])])
   const theme = normalizeTheme(selected)
   const colors = {}
-  for (const key of ['primary', 'border', 'text', 'muted', 'progressBackground', 'progressForeground']) {
+  for (const key of colorKeys) {
     const { solid } = resolveColorValue(key, theme.colors[key])
     colors[key] = hexColor(solid) || DEFAULT_THEME.colors[key]
   }

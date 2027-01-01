@@ -9,6 +9,7 @@ import {
   startExtensionServer,
   stopExtensionServer,
   isExtensionServerRunning,
+  setExtensionVersion,
 } from '../electron/rpc/extensionServer'
 
 describe('Extension Server & Thread Parser', () => {
@@ -74,7 +75,7 @@ describe('Extension Server & Thread Parser', () => {
     const messages = [],calls=[]
     try {
       window.chrome = {
-        storage: { local: { get: async () => ({ rpcToken: 'fixture' }) } },
+        storage: { local: { get: async () => ({ rpcToken: 'fixture', floatThreadActions: true }), set: async value => { messages.push(value) } } },
         tabs: { query: async () => [{ url }] },
         runtime: { getManifest: () => ({ version: 'test' }), sendMessage: async msg => {
           messages.push(msg)
@@ -102,6 +103,11 @@ describe('Extension Server & Thread Parser', () => {
         expect(JSON.parse(open.options.body)).toEqual({url:'https://f95zone.to/threads/34/'})
       }else expect(messages).toEqual([{action:'open_atlas_thread',url:'https://f95zone.to/threads/34/',wake:true}])
       expect(window.document.getElementById('chkHideOfficialLibrary').checked).toBe(false)
+      const floating=window.document.getElementById('chkFloatThreadActions')
+      expect(floating.checked).toBe(true)
+      floating.checked=false;floating.dispatchEvent(new window.Event('change'))
+      await new Promise(resolve=>setTimeout(resolve,0))
+      expect(messages.at(-1)).toEqual({floatThreadActions:false})
       expect(click.defaultPrevented).toBe(online)
       expect(link.href).toBe('atlas-library://launch')
     } finally { window.close() }
@@ -117,6 +123,7 @@ describe('Extension Server & Thread Parser', () => {
       startExtensionServer({
         port: TEST_PORT,
         getConfig: () => ({
+          Appearance: {customTheme:JSON.stringify({colors:{primary:'#123456',accent:'#abcdef',text:'url(https://invalid.test/)'}})},
           Extension: {
             rpcEnabled: true,
             rpcPort: TEST_PORT,
@@ -141,10 +148,16 @@ describe('Extension Server & Thread Parser', () => {
     })
 
     it('responds to GET /api/status with ok status', async () => {
+      setExtensionVersion('1.2.5')
       const res = await fetch(`http://127.0.0.1:${TEST_PORT}/api/status`, { headers: AUTH })
       expect(res.status).toBe(200)
       const data = await res.json()
       expect(data.status).toBe('ok')
+      expect(data.extensionVersion).toBe('1.2.5')
+      expect((await fetch(`http://127.0.0.1:${TEST_PORT}/api/status`)).status).toBe(401)
+      setExtensionVersion('invalid')
+      const cleared=await fetch(`http://127.0.0.1:${TEST_PORT}/api/status`,{headers:AUTH})
+      expect((await cleared.json()).extensionVersion).toBeNull()
       expect(data.app).toBe('Atlas')
     })
 
@@ -154,6 +167,13 @@ describe('Extension Server & Thread Parser', () => {
       const data = await res.json()
       expect(data.rpc_port).toBe(TEST_PORT)
       expect(data.icon_glow).toBe(true)
+      expect(data.thread_palette).toBeUndefined()
+      const themed=await fetch(`http://127.0.0.1:${TEST_PORT}/api/settings?appearance=1`,{headers:AUTH})
+      const palette=(await themed.json()).thread_palette
+      expect(palette.primary).toBe('#123456')
+      expect(palette.accent).toBe('#abcdef')
+      expect(Object.values(palette).every(value=>/^#[0-9a-f]{6}$/i.test(value))).toBe(true)
+      expect((await fetch(`http://127.0.0.1:${TEST_PORT}/api/settings?appearance=1`)).status).toBe(401)
     })
 
     // Was asserting Allow-Origin '*', which is the behaviour that let any site

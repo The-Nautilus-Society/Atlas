@@ -27,21 +27,16 @@
 /* ── Queue Refresh button + toast (ported from the Tampermonkey userscript) ── */
 
 #atlas-queue-btn {
-  margin-left: 12px;
-  padding: 4px 12px;
-  font-size: 13px;
-  font-weight: 600;
-  border-radius: 6px;
-  border: 1px solid #3b82f6;
-  background: #2563eb;
+  margin-left: 6px;
+  border-radius: 4px;
+  border: 1px solid #155e75;
+  background: #0e7490;
   color: #fff;
   cursor: pointer;
-  vertical-align: middle;
-  line-height: 1.2;
 }
 
 #atlas-queue-btn:hover:not(:disabled) {
-  background: #1d4ed8;
+  background: #155e75;
 }
 
 #atlas-queue-btn:disabled {
@@ -80,8 +75,20 @@
   background: #dc2626;
 }
 /* Separate from the site's own library action; hiding it is reversible. */
+#atlas-open-thread, #atlas-queue-btn {
+  display: inline-flex !important;
+  align-items: center;
+  box-sizing: border-box;
+  height: 26px;
+  line-height: 1 !important;
+  padding: 3px 9px !important;
+  font-size: 12px !important;
+  font-weight: 600;
+  vertical-align: middle;
+}
 #atlas-open-thread {
-  margin-left: 6px !important;
+  margin: 0 6px 0 0 !important;
+  border-radius: 4px !important;
   white-space: nowrap;
   background: #0e7490 !important;
   border-color: #155e75 !important;
@@ -89,4 +96,50 @@
 }
 #atlas-open-thread:hover { background: #155e75 !important; }
 #atlas-open-thread:focus-visible { outline: 2px solid #0e7490; outline-offset: 2px; }
+/* The optional maintainer action is adjacent, but never a nested control. */
+#atlas-open-thread.atlas-has-refresh { border-radius: 4px 0 0 4px !important; margin-right: 0 !important; }
+#atlas-open-thread.atlas-has-refresh + #atlas-queue-btn {
+  margin: 0 6px 0 0 !important;
+  border-left: 0;
+  border-radius: 0 4px 4px 0;
+  background: #155e75;
+}
+#atlas-open-thread.atlas-has-refresh + #atlas-queue-btn:hover:not(:disabled) { background: #0e7490; }
+#atlas-queue-btn:focus-visible { outline: 2px solid #0e7490; outline-offset: 2px; }
 .atlas-hidden-official-library { display: none !important; }
+
+/* Optional fixed panel: only validated solid Atlas colors enter these variables. */
+#atlas-thread-panel {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 99999;
+  width: max-content;
+  max-width: calc(100vw - 36px);
+  box-sizing: border-box;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--atlas-panel-border, #51535a);
+  border-top: 3px solid var(--atlas-panel-accent, #2c8ea9);
+  border-radius: 10px;
+  background: var(--atlas-panel-primary, #19191c);
+  color: var(--atlas-panel-text, #d2d2d2);
+  box-shadow: 0 6px 24px rgba(0,0,0,.45);
+  font: 13px/1.4 system-ui, sans-serif;
+}
+#atlas-thread-panel .atlas-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 9px;
+  font-weight: 650;
+}
+#atlas-thread-panel .atlas-panel-heading img { width: 22px; height: 22px; object-fit: contain; }
+#atlas-thread-panel .atlas-panel-actions { display: flex; flex-wrap: wrap; align-items: center; }
+#atlas-thread-panel #atlas-open-thread, #atlas-thread-panel #atlas-queue-btn {
+  margin: 0 !important;
+  background: var(--atlas-panel-secondary, #242629) !important;
+  border-color: var(--atlas-panel-accent, #2c8ea9) !important;
+  color: var(--atlas-panel-text, #d2d2d2) !important;
+}
+#atlas-thread-panel #atlas-open-thread:hover, #atlas-thread-panel #atlas-queue-btn:hover:not(:disabled) { filter: brightness(1.18); }
+body:has(#atlas-thread-panel) .atlas-toast { bottom: 126px; }
