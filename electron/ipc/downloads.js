@@ -577,6 +577,20 @@ function registerDownloadsHandlers(ctx = {}) {
   else start();
 }
 
+// Explicit extension-selected F95 mirrors use the same account and native
+// resolver, but force visible/manual handling of the provider's gate.
+async function resolveExtensionMask(url, title) {
+  if (!handlerCtx) return {ok:false,error:'Atlas is starting.'}
+  try { await accountStore.ensureFreshCookies('f95') } catch { /* visible resolver can explain authentication */ }
+  return resolveMaskedLink(url, {
+    parentWindow: handlerCtx.mainWindow,
+    cookieHeader: accountStore.getCookieHeaderForUrl(url) || "",
+    title, baseUrl: SITES.f95.base, gateHosts:[new URL(SITES.f95.base).hostname],
+    manualResolve:true, headless:false,
+  });
+}
+
 module.exports = registerDownloadsHandlers;
+module.exports.resolveExtensionMask = resolveExtensionMask;
 module.exports.resolveDownloadsDir = resolveDownloadsDir;
 module.exports.broadcastDownloadsSummary = broadcastSummary;

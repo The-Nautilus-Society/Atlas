@@ -5,6 +5,10 @@
   let atlasConnection='offline'
   let hideOfficialF95Library=false
   let floatThreadActions=false
+  let threadPalette=null
+  let paletteEpoch=0
+  let armedThread=null
+  let downloadPending=false
   let userSettings = {
     icon_glow: true,
     highlight_tags: false,
@@ -86,7 +90,7 @@
     if (!api?.runtime?.sendMessage) return
     try {
       const response = await Promise.resolve(
-        api.runtime.sendMessage({ action: 'get_data', ...(floatThreadActions&&extractThreadInfo(document.location.href) ? { includePalette:true } : {}) }),
+        api.runtime.sendMessage({ action: 'get_data' }),
       )
       if (response) {
         if (Array.isArray(response.games)) gamesList = response.games
@@ -288,7 +292,7 @@
   // extension popup. Default is off. The AtlasDB API still requires an admin
   // session; non-admins get an error toast if they enable the option and click.
 
-  const BUTTON_TEXT = 'Atlas ↻ Refresh'
+  const BUTTON_TEXT = '↻'
 
   const showToast = (msg, isError) => {
     let t = document.getElementById('atlas-refresh-toast')
@@ -339,17 +343,17 @@
   const removeQueueRefreshButton = () => {
     const existing = document.getElementById('atlas-queue-btn')
     if (existing) existing.remove()
-    document.getElementById('atlas-open-thread')?.classList.remove('atlas-has-refresh')
+    document.getElementById('atlas-download-thread')?.classList.remove('atlas-has-refresh')
   }
 
   // Keep the maintainer action with Open in Atlas, even when the forum
   // replaces its toolbar dynamically. Fallback keeps legacy layouts usable.
   const placeQueueRefreshButton=btn=>{
-    const open=document.getElementById('atlas-open-thread')
-    if(open){
-      open.classList.add('atlas-has-refresh')
+    const actions=document.getElementById('atlas-thread-actions')
+    if(actions){
+      document.getElementById('atlas-download-thread')?.classList.add('atlas-has-refresh')
       btn.classList.remove('atlas-floating')
-      if(open.nextElementSibling!==btn)open.insertAdjacentElement('afterend',btn)
+      if(btn.parentElement!==actions||actions.lastElementChild!==btn)actions.append(btn)
       return
     }
     const title=document.querySelector('.p-title-value')||document.querySelector('.p-title')||document.querySelector('h1')
@@ -366,17 +370,19 @@
     }
 
     const enabled = await isQueueRefreshEnabled()
+    if (!globalThis.document) return
     if (!enabled) {
       removeQueueRefreshButton()
       return
     }
 
     const existing=document.getElementById('atlas-queue-btn')
-    if(existing){existing.title=`Queue thread ${pageInfo.id} for re-scrape in AtlasDB (admin)`;placeQueueRefreshButton(existing);return}
+    if(existing){if(!existing.disabled)existing.title=`Queue thread ${pageInfo.id} for re-scrape in AtlasDB (admin)`;placeQueueRefreshButton(existing);return}
 
     const btn = document.createElement('button')
     btn.id = 'atlas-queue-btn'
     btn.textContent = BUTTON_TEXT
+    btn.setAttribute('aria-label','Refresh AtlasDB')
     btn.title = `Queue thread ${pageInfo.id} for re-scrape in AtlasDB (admin)`
 
     btn.addEventListener('click', async () => {
@@ -384,7 +390,8 @@
       const pageInfo=extractThreadInfo(document.location.href)
       if(!pageInfo)return
       btn.disabled = true
-      btn.textContent = 'Queueing…'
+      btn.setAttribute('aria-busy','true')
+      btn.title = 'Queueing AtlasDB refresh…'
 
       const source = pageInfo.site === 'lewdcorner' ? 'lc' : 'f95'
 
@@ -403,7 +410,8 @@
         console.error('[Atlas Queue Refresh]', err)
       } finally {
         btn.disabled = false
-        btn.textContent = BUTTON_TEXT
+        btn.removeAttribute('aria-busy')
+        btn.title = 'Refresh AtlasDB thread listing'
       }
     })
 
@@ -452,13 +460,112 @@
       panel.append(heading,actions)
       document.body.appendChild(panel)
     }
-    for(const key of ['primary','secondary','border','text','accent','muted']){
-      const value=userSettings.thread_palette?.[key]
+    panel.title=threadPalette?'Atlas theme':'Atlas theme unavailable; sync with the desktop app.'
+    for(const key of ['primary','secondary','border','text','accent']){
+      const value=threadPalette?.[key]
       const property='--atlas-panel-'+key
       const safe=typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)?value:''
       if(panel.style.getPropertyValue(property)!==safe)panel.style.setProperty(property,safe)
     }
     return panel.querySelector('.atlas-panel-actions')
+  }
+
+  // Fetch only the palette; a slow/failed library sync must not wipe it.
+  const fetchThreadPalette=async()=>{
+    if(!floatThreadActions||!globalThis.atlasOpenThreadTarget(document.location.href))return
+    const epoch=++paletteEpoch
+    try{
+      const response=await api.runtime.sendMessage({action:'get_thread_palette'})
+      if(epoch===paletteEpoch&&response?.palette){threadPalette=response.palette;renderOpenThreadButton()}
+    }catch{}
+  }
+
+  // Keep feedback in the existing Atlas corner panel where available; inline
+  // mode uses the same lightweight status card without moving the toolbar.
+  const showPickerStatus=(state,message)=>{
+    let status=document.getElementById('atlas-download-status')
+    if(!status){
+      status=document.createElement('div')
+      status.id='atlas-download-status'
+      status.setAttribute('role','status')
+      status.setAttribute('aria-live','polite')
+      document.body.appendChild(status)
+    }
+    const panel=document.getElementById('atlas-thread-panel')
+    const parent=panel||document.body
+    if(status.parentElement!==parent)parent.append(status)
+    status.dataset.state=state
+    const icon=document.createElement('span')
+    icon.className='atlas-picker-icon'
+    icon.textContent=state==='queued'||state==='already_queued'?'✓':state==='pending'?'…':state==='error'?'!':''
+    const label=document.createElement('span')
+    label.textContent=message
+    const logo=document.createElement('img')
+    logo.src=logoUrl;logo.alt=''
+    status.replaceChildren(logo,icon,label)
+    status.hidden=false
+    clearTimeout(status._hide)
+    if(state!=='selecting'&&state!=='pending')status._hide=setTimeout(()=>{status.hidden=true},5000)
+  }
+
+  const setArmedThread=target=>{
+    armedThread=target
+    document.body.classList.toggle('atlas-pick-link',Boolean(target))
+    const button=document.getElementById('atlas-download-thread')
+    if(button){
+      button.textContent=target?'Cancel':'Download in Atlas'
+      button.setAttribute('aria-pressed',String(Boolean(target)))
+    }
+  }
+
+  // Only the user's next deliberate, trusted link click on this same thread
+  // is intercepted. No passive link monitoring, synthetic page clicks or
+  // automatic retries of an uncertain mutation.
+  const pickDownloadLink=async event=>{
+    if(!armedThread||downloadPending||!event.isTrusted||event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return
+    const anchor=event.target?.closest?.('a[href]')
+    if(!anchor||anchor.closest('#atlas-thread-actions,#atlas-thread-panel,#atlas-download-status'))return
+    const current=globalThis.atlasOpenThreadTarget(document.location.href)
+    if(!current||current.url!==armedThread){setArmedThread(null);return}
+    event.preventDefault();event.stopImmediatePropagation()
+    const mirror=anchor.href
+    setArmedThread(null)
+    downloadPending=true
+    const button=document.getElementById('atlas-download-thread')
+    if(button){button.disabled=true;button.setAttribute('aria-busy','true')}
+    showPickerStatus('pending','Preparing mirror in Atlas… Check Atlas if a resolver opens.')
+    try{
+      const result=await api.runtime.sendMessage({action:'download_atlas_link',thread:current.url,mirror})
+      const claimsQueued=['queued','already_queued'].includes(result?.state)
+      const committed=claimsQueued&&Number.isSafeInteger(result.id)&&result.id>0
+      showPickerStatus(committed?result.state:result?.state==='needs_input'||result?.state==='needs_choice'?'notice':'error',
+        committed?result.message||'Queued in Atlas.':claimsQueued?'Atlas did not confirm a queued download.':result?.message||'Atlas could not confirm this link.')
+    }catch{showPickerStatus('error','Could not confirm this link. Check Downloads in Atlas.')}
+    finally{
+      downloadPending=false
+      const live=document.getElementById('atlas-download-thread')
+      if(live){live.disabled=false;live.removeAttribute('aria-busy')}
+    }
+  }
+
+  const ensureDownloadButton=actions=>{
+    let btn=document.getElementById('atlas-download-thread')
+    if(!btn){
+      btn=document.createElement('button')
+      btn.type='button';btn.id='atlas-download-thread';btn.textContent='Download in Atlas'
+      btn.title='Select one mirror link on this thread'
+      btn.setAttribute('aria-pressed','false')
+      btn.addEventListener('click',event=>{
+        if(!event.isTrusted||downloadPending)return
+        if(armedThread){setArmedThread(null);showPickerStatus('notice','Selection canceled.');return}
+        const current=globalThis.atlasOpenThreadTarget(document.location.href)
+        if(!current)return
+        setArmedThread(current.url)
+        showPickerStatus('selecting','Select a mirror link · Esc to cancel')
+      })
+    }
+    if(btn.parentElement!==actions||actions.children[1]!==btn)actions.insertBefore(btn,actions.children[1]||null)
+    btn.disabled=downloadPending
   }
 
   const renderOpenThreadButton=()=>{
@@ -469,7 +576,8 @@
       if(hidden!==official||!hideOfficialF95Library)hidden.classList.remove('atlas-hidden-official-library')
     }
     if(official&&hideOfficialF95Library)official.classList.add('atlas-hidden-official-library')
-    if(!thread){previous?.remove();document.getElementById('atlas-thread-panel')?.remove();return}
+    if(armedThread&&thread?.url!==armedThread)setArmedThread(null)
+    if(!thread){document.getElementById('atlas-thread-actions')?.remove();document.getElementById('atlas-thread-panel')?.remove();return}
     const area=floatThreadActions?floatingThreadArea():
       official?.parentElement||document.querySelector('.block-outer-opposite')||document.querySelector('.p-title-pageAction')||
       document.querySelector('.p-title-value')?.parentElement||document.querySelector('.p-title')
@@ -477,7 +585,9 @@
     const btn=previous||document.createElement('a')
     if(!previous){
       btn.id='atlas-open-thread'
-      btn.className='button atlas-open-thread'
+      // Do not inherit XenForo's site-specific button min-height, padding or
+      // gradients: both forums get exactly the same controls.
+      btn.className='atlas-open-thread'
       btn.textContent='Open in Atlas'
       btn.href='atlas-library://launch'
       btn.title='Open this thread in your Atlas desktop library or Browse'
@@ -496,11 +606,21 @@
         }
       })
     }
-    // Both forums put the native thread actions in this toolbar; lead the
-    // row consistently instead of appending on sites without a library button.
-    if(area.firstElementChild!==btn)area.prepend(btn)
+    // One isolated flex group moves intact between native toolbar and panel.
+    let actions=document.getElementById('atlas-thread-actions')
+    if(!actions){
+      actions=document.createElement('div')
+      actions.id='atlas-thread-actions';actions.setAttribute('role','group')
+      actions.setAttribute('aria-label','Atlas thread actions')
+    }
+    if(actions.firstElementChild!==btn)actions.prepend(btn)
+    ensureDownloadButton(actions)
+    if(area.firstElementChild!==actions)area.prepend(actions)
     const refresh=document.getElementById('atlas-queue-btn')
     if(refresh)placeQueueRefreshButton(refresh)
+    const status=document.getElementById('atlas-download-status')
+    const statusParent=floatThreadActions?document.getElementById('atlas-thread-panel'):document.body
+    if(status&&statusParent&&status.parentElement!==statusParent)statusParent.append(status)
     if(!floatThreadActions)document.getElementById('atlas-thread-panel')?.remove()
   }
 
@@ -515,6 +635,10 @@
     } catch {}
     renderOpenThreadButton()
     const dataReady=fetchAtlasData()
+    fetchThreadPalette()
+    document.addEventListener('click',pickDownloadLink,true)
+    document.addEventListener('keydown',event=>{if(event.isTrusted&&event.key==='Escape'&&armedThread){setArmedThread(null);showPickerStatus('notice','Selection canceled.')}})
+    window.addEventListener('focus',fetchThreadPalette)
 
     // MutationObserver to render badges dynamically when user navigates or loads AJAX content
     const observer = new MutationObserver(() => {
@@ -523,6 +647,8 @@
       addQueueRefreshButton()
     })
     observer.observe(document.body, { childList: true, subtree: true })
+    // The optional admin control is also independent of the library snapshot.
+    addQueueRefreshButton()
 
     // React when the popup checkbox changes without requiring a full reload
     if (api?.storage?.onChanged) {
@@ -534,7 +660,7 @@
         if(area==='local'&&changes.floatThreadActions){
           floatThreadActions=changes.floatThreadActions.newValue===true
           renderOpenThreadButton()
-          if(floatThreadActions)fetchAtlasData()
+          if(floatThreadActions)fetchThreadPalette()
         }
         if (area === 'local' && changes.showQueueRefresh) {
           addQueueRefreshButton()
@@ -561,7 +687,7 @@
     if (api?.runtime?.onMessage) {
       api.runtime.onMessage.addListener((msg) => {
         if (msg && msg.action === 'refresh') {
-          fetchAtlasData().then(()=>{renderBadges();renderOpenThreadButton()})
+          fetchAtlasData().then(()=>{renderBadges();renderOpenThreadButton()});fetchThreadPalette()
         }
       })
     }

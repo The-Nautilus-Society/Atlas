@@ -74,38 +74,57 @@
 .atlas-toast.error {
   background: #dc2626;
 }
-/* Separate from the site's own library action; hiding it is reversible. */
-#atlas-open-thread, #atlas-queue-btn {
+/* A single isolated flex group avoids the incompatible native XenForo button
+   sizing on F95 and LC. None of these controls inherit the site's .button. */
+#atlas-thread-actions {
   display: inline-flex !important;
-  align-items: center;
-  box-sizing: border-box;
-  height: 26px;
+  flex: none !important;
+  align-items: center !important;
+  vertical-align: middle !important;
+  margin: 0 6px 0 0 !important;
+  padding: 0 !important;
+  gap: 0 !important;
   line-height: 1 !important;
-  padding: 3px 9px !important;
-  font-size: 12px !important;
-  font-weight: 600;
-  vertical-align: middle;
 }
-#atlas-open-thread {
-  margin: 0 6px 0 0 !important;
-  border-radius: 4px !important;
-  white-space: nowrap;
-  background: #0e7490 !important;
-  border-color: #155e75 !important;
+#atlas-thread-actions #atlas-open-thread,
+#atlas-thread-actions #atlas-download-thread,
+#atlas-queue-btn {
+  appearance: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  max-height: 26px !important;
+  flex: none !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 0 8px !important;
+  line-height: 1 !important;
+  font: 600 12px/1 system-ui, sans-serif !important;
   color: #fff !important;
+  background: #0e7490 !important;
+  border: 1px solid #155e75 !important;
+  border-radius: 0 !important;
+  text-decoration: none !important;
+  white-space: nowrap !important;
+  vertical-align: middle !important;
+  cursor: pointer;
 }
-#atlas-open-thread:hover { background: #155e75 !important; }
-#atlas-open-thread:focus-visible { outline: 2px solid #0e7490; outline-offset: 2px; }
-/* The optional maintainer action is adjacent, but never a nested control. */
-#atlas-open-thread.atlas-has-refresh { border-radius: 4px 0 0 4px !important; margin-right: 0 !important; }
-#atlas-open-thread.atlas-has-refresh + #atlas-queue-btn {
-  margin: 0 6px 0 0 !important;
-  border-left: 0;
-  border-radius: 0 4px 4px 0;
-  background: #155e75;
-}
-#atlas-open-thread.atlas-has-refresh + #atlas-queue-btn:hover:not(:disabled) { background: #0e7490; }
-#atlas-queue-btn:focus-visible { outline: 2px solid #0e7490; outline-offset: 2px; }
+#atlas-thread-actions #atlas-open-thread { border-radius: 4px 0 0 4px !important; }
+#atlas-thread-actions #atlas-download-thread { border-left: 0 !important; border-radius: 0 4px 4px 0 !important; }
+#atlas-thread-actions #atlas-download-thread.atlas-has-refresh { border-radius: 0 !important; }
+#atlas-thread-actions #atlas-queue-btn { border-left: 0 !important; border-radius: 0 4px 4px 0 !important; }
+#atlas-queue-btn { width: 26px !important; padding: 0 !important; font-size: 16px !important; }
+#atlas-thread-actions > :is(a,button):hover:not(:disabled) { filter: brightness(1.15); }
+#atlas-thread-actions > :is(a,button):focus-visible { outline: 2px solid #0e7490; outline-offset: 2px; }
+#atlas-thread-actions > button:disabled { opacity: .6; cursor: wait; }
+#atlas-thread-actions #atlas-download-thread[aria-pressed="true"] { background: #155e75 !important; }
+#atlas-queue-btn[aria-busy="true"] { animation: atlas-pulse .7s ease-in-out infinite alternate; }
+.atlas-pick-link a[href]:not(#atlas-open-thread) { cursor: crosshair !important; }
+.atlas-pick-link a[href]:not(#atlas-open-thread):hover { outline: 2px solid #2c8ea9 !important; outline-offset: 2px; }
+@keyframes atlas-pulse { from { opacity: .45; } to { opacity: 1; } }
 .atlas-hidden-official-library { display: none !important; }
 
 /* Optional fixed panel: only validated solid Atlas colors enter these variables. */
@@ -135,11 +154,38 @@
 }
 #atlas-thread-panel .atlas-panel-heading img { width: 22px; height: 22px; object-fit: contain; }
 #atlas-thread-panel .atlas-panel-actions { display: flex; flex-wrap: wrap; align-items: center; }
-#atlas-thread-panel #atlas-open-thread, #atlas-thread-panel #atlas-queue-btn {
-  margin: 0 !important;
+#atlas-thread-panel #atlas-thread-actions { margin: 0 !important; max-width: 100%; flex-wrap: wrap; }
+#atlas-thread-panel #atlas-thread-actions > :is(a,button) {
   background: var(--atlas-panel-secondary, #242629) !important;
   border-color: var(--atlas-panel-accent, #2c8ea9) !important;
   color: var(--atlas-panel-text, #d2d2d2) !important;
 }
-#atlas-thread-panel #atlas-open-thread:hover, #atlas-thread-panel #atlas-queue-btn:hover:not(:disabled) { filter: brightness(1.18); }
-body:has(#atlas-thread-panel) .atlas-toast { bottom: 126px; }
+#atlas-thread-panel #atlas-thread-actions > :is(a,button):focus-visible { outline-color: var(--atlas-panel-accent,#2c8ea9); }
+#atlas-thread-panel #atlas-download-thread[aria-pressed="true"] { outline: 2px solid var(--atlas-panel-accent,#2c8ea9); outline-offset: 1px; }
+body:has(#atlas-thread-panel) .atlas-toast { bottom: 150px; }
+#atlas-download-status {
+  position: fixed; right: 18px; bottom: 18px; z-index: 100000;
+  display: flex; align-items: center; gap: 7px;
+  max-width: min(340px, calc(100vw - 36px));
+  border: 1px solid #51535a; border-radius: 8px;
+  padding: 9px 12px; font: 12px/1.4 system-ui,sans-serif;
+  background: #19191c; color: #d2d2d2; box-shadow: 0 4px 18px #0005;
+}
+#atlas-download-status[hidden] { display: none !important; }
+#atlas-download-status img { width: 20px; height: 20px; object-fit: contain; flex: none; }
+#atlas-thread-panel #atlas-download-status {
+  position: static; margin-top: 8px; max-width: 100%; padding: 6px;
+  background: var(--atlas-panel-secondary,#242629); color: var(--atlas-panel-text,#d2d2d2);
+  border-color: var(--atlas-panel-border,#51535a); box-shadow: none;
+}
+#atlas-thread-panel #atlas-download-status img { display: none; }
+#atlas-download-status .atlas-picker-icon:empty { display: none; }
+#atlas-download-status:is([data-state="queued"],[data-state="already_queued"]) .atlas-picker-icon {
+  color: #4ade80; font-size: 18px; font-weight: 700;
+  animation: atlas-check .3s ease-out;
+}
+#atlas-download-status[data-state="error"] .atlas-picker-icon { color: #f87171; font-weight: 700; }
+@keyframes atlas-check { from { transform: scale(.5); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  #atlas-download-status .atlas-picker-icon,#atlas-queue-btn[aria-busy="true"] { animation: none !important; }
+}

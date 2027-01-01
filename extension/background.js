@@ -328,6 +328,52 @@ if (menus) {
 // Handle messages from content.js (proxy RPC requests cleanly to prevent
 // cross-origin issues or special permission popups)
 api.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if(request?.action==='download_atlas_link'){
+    const own=sender.id===api.runtime.id&&sender.tab&&(sender.frameId==null||sender.frameId===0)
+    const origin=own&&globalThis.atlasOpenThreadTarget(sender.tab.url)
+    const requested=globalThis.atlasOpenThreadTarget(request.thread)
+    if(!origin||!requested||origin.url!==requested.url||typeof request.mirror!=='string'||request.mirror.length>4096){
+      sendResponse({state:'error',message:'Unsupported Atlas download request.'});return false
+    }
+    const transfer=async()=>{
+      await loadToken()
+      const token=rpcToken
+      if(!token)return {state:'error',message:'Pair the extension in Atlas Settings first.'}
+      const headers={'X-Atlas-Token':token,'Content-Type':'application/json'}
+      const call=async(path,options)=>fetch(rpcURL+path,{headers,redirect:'error',credentials:'omit',signal:AbortSignal.timeout(10000),...options})
+      try{
+        const res=await call('/api/downloads/picked',{method:'POST',body:JSON.stringify({thread:origin.url,mirror:request.mirror})})
+        if(res.status===401)return {state:'error',message:'Re-pair the extension in Atlas Settings.'}
+        const receipt=await res.json()
+        if(res.status!==202)return receipt.state?receipt:{state:'error',message:'Update Atlas to use link selection.'}
+        if(typeof receipt.id!=='string'||!/^[-a-f0-9]{36}$/i.test(receipt.id))return {state:'error',message:'Atlas did not confirm this request.'}
+        // Poll the receipt, never repeat the POST: a lost response may still
+        // have queued the file. Browser gates can need the user's attention.
+        for(let attempt=0;attempt<130;attempt++){
+          if(rpcToken!==token)return {state:'error',message:'Atlas pairing changed. Check Downloads.'}
+          const status=await call('/api/downloads/picked?id='+encodeURIComponent(receipt.id),{})
+          if(status.status===401)return {state:'error',message:'Atlas pairing changed. Check Downloads.'}
+          const result=await status.json()
+          if(result.state!=='pending')return result
+          await sleep(2000)
+        }
+        return {state:'needs_input',message:'Still processing in Atlas. Check the resolver or Downloads.'}
+      }catch{return {state:'error',message:'Could not confirm the link. Start Atlas or check Downloads before retrying.'}}
+    }
+    withUserAction(transfer).then(sendResponse,()=>sendResponse({state:'error',message:'Could not confirm the link. Check Atlas Downloads.'}))
+    return true
+  }
+  if(request?.action==='get_thread_palette'){
+    if(sender.id!==api.runtime.id||!sender.tab||(sender.frameId!=null&&sender.frameId!==0)||!globalThis.atlasOpenThreadTarget(sender.tab.url)){
+      sendResponse({palette:null});return false
+    }
+    // Theme sync must not wait for or fail with the potentially large library
+    // snapshot. This narrow paired request is independent of /api/games.
+    rpcCall('GET','/api/settings?appearance=1',null)
+      .then(async res=>sendResponse({palette:res?(await res.json()).thread_palette:null}))
+      .catch(()=>sendResponse({palette:null}))
+    return true
+  }
   if (request?.action === 'open_atlas_thread') {
     const popupUrl = api.runtime.getURL('popup/popup.html')
     const ownSender = sender.id === api.runtime.id || (!sender.id && sender.url === popupUrl)
@@ -370,7 +416,7 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request && request.action === 'get_data') {
     Promise.all([
       rpcCall('GET', '/api/games', null),
-      rpcCall('GET', request.includePalette===true?'/api/settings?appearance=1':'/api/settings', null),
+      rpcCall('GET', '/api/settings', null),
     ])
       .then(async ([resG, resS]) => {
         const games = resG ? await resG.json() : []

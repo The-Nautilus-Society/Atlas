@@ -698,6 +698,8 @@ const scheduleRunner = () => {
 // ── Public actions ───────────────────────────────────────────────────────────
 
 const enqueue = async (payload) => {
+  // A paired browser action can arrive while cold-update backup is preparing.
+  if (updateMaintenance) return { success:false,error:"Atlas is preparing an update. Try again after restart." };
   const result = await downloadsDb.enqueueDownload(payload);
   if (result.success) {
     emit("download-added", result.item);

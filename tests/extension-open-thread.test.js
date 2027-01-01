@@ -82,7 +82,8 @@ test.each([['Open in F95zone Library','p-title-pageAction'],['F95Zone Library','
     window.eval(runtimeScript('content.js'))
     await ready;await new Promise(resolve=>setTimeout(resolve,0))
     const official=window.document.getElementById('official'),btn=window.document.getElementById('atlas-open-thread')
-    expect(btn.nextElementSibling).toBe(official)
+    expect(btn.parentElement.nextElementSibling).toBe(official)
+    expect(btn.nextElementSibling.id).toBe('atlas-download-thread')
     expect(btn.textContent).toBe('Open in Atlas')
     const style=window.document.createElement('style')
     style.textContent='#official { background: #b91c1c; color: #fff; }'+runtimeScript('styles/overlay.css')
@@ -127,7 +128,8 @@ test('thread toolbar attaches before the library sync finishes and follows late 
     toolbar.insertAdjacentHTML('afterbegin','<a class="button" id="official">Open in F95zone Library</a>')
     await new Promise(resolve=>setTimeout(resolve,0))
     const official=window.document.getElementById('official')
-    expect(toolbar.firstElementChild.id).toBe('atlas-open-thread')
+    expect(toolbar.firstElementChild.id).toBe('atlas-thread-actions')
+    expect(toolbar.firstElementChild.firstElementChild.id).toBe('atlas-open-thread')
     expect(toolbar.firstElementChild.nextElementSibling).toBe(official)
     expect(official.classList.contains('atlas-hidden-official-library')).toBe(true)
     finish({games:[],settings:{},connection:'connected'})
@@ -145,7 +147,7 @@ test.each([['f95',forumThread,'<a id="official" class="button">Open in F95zone L
   window.MutationObserver=class extends NativeMutationObserver{constructor(callback){super(callback);observers.push(this)}}
   try{
     window.chrome={
-      runtime:{getURL:file=>file,onMessage:{addListener:()=>{}},sendMessage:async message=>{messages.push(message);return message.action==='get_data'?{games:[],connection:'connected',settings:{thread_palette:{primary:'#132435',secondary:'#243546',border:'#567890',text:'#eeeeee',accent:'#aabbcc',muted:'url(https://invalid.test/)'}}}:{ok:true,data:{}}}},
+      runtime:{getURL:file=>file,onMessage:{addListener:()=>{}},sendMessage:async message=>{messages.push(message);return message.action==='get_data'?{games:[],connection:'connected',settings:{}}:message.action==='get_thread_palette'?{palette:{primary:'#132435',secondary:'#243546',border:'#567890',text:'#eeeeee',accent:'#aabbcc',muted:'url(https://invalid.test/)'}}:{ok:true,data:{}}}},
       storage:{local:{get:async()=>({showQueueRefresh:enabled,floatThreadActions:floating})},onChanged:{addListener:fn=>{storageChanged=fn}}},
     }
     window.eval(runtimeScript('compat.js'))
@@ -153,21 +155,28 @@ test.each([['f95',forumThread,'<a id="official" class="button">Open in F95zone L
     window.eval(runtimeScript('content.js'))
     await ready;await new Promise(resolve=>setTimeout(resolve,0))
     const open=window.document.getElementById('atlas-open-thread'),refresh=window.document.getElementById('atlas-queue-btn')
-    expect(window.document.querySelector('.block-outer-opposite').firstElementChild).toBe(open)
-    expect(open.nextElementSibling).toBe(refresh)
-    expect(refresh.nextElementSibling.id).toBe(source==='lc'?'ignore':'official')
-    expect(open.classList.contains('atlas-has-refresh')).toBe(true)
-    const style=window.document.createElement('style');style.textContent=runtimeScript('styles/overlay.css');window.document.head.appendChild(style)
+    const group=open.parentElement,download=window.document.getElementById('atlas-download-thread')
+    const toolbar=group.parentElement
+    expect(window.document.querySelector('.block-outer-opposite').firstElementChild).toBe(group)
+    expect(open.nextElementSibling).toBe(download)
+    expect(download.nextElementSibling).toBe(refresh)
+    expect(group.nextElementSibling.id).toBe(source==='lc'?'ignore':'official')
+    expect(download.classList.contains('atlas-has-refresh')).toBe(true)
+    expect(refresh.textContent).toBe('↻')
+    expect(refresh.getAttribute('aria-label')).toBe('Refresh AtlasDB')
+    const style=window.document.createElement('style');style.textContent='.button {min-height:48px!important;padding:20px!important}'+runtimeScript('styles/overlay.css');window.document.head.appendChild(style)
     expect(window.getComputedStyle(open).height).toBe(window.getComputedStyle(refresh).height)
+    expect(window.getComputedStyle(open).minHeight).toBe('26px')
+    expect(window.getComputedStyle(download).height).toBe('26px')
+    expect(window.getComputedStyle(refresh).width).toBe('26px')
     expect(window.getComputedStyle(refresh).marginLeft).toBe('0px')
-    expect(window.getComputedStyle(open).marginRight).toBe('0px')
-    expect(window.getComputedStyle(refresh).marginRight).toBe('6px')
-    const toolbar=open.parentElement
+    expect(window.getComputedStyle(group).marginRight).toBe('6px')
     toolbar.insertAdjacentHTML('afterbegin','<button id="late-action">New forum action</button>')
     await new Promise(resolve=>setTimeout(resolve,0))
-    expect(toolbar.firstElementChild).toBe(open)
-    expect(open.nextElementSibling).toBe(refresh)
-    expect(refresh.nextElementSibling.id).toBe('late-action')
+    expect(toolbar.firstElementChild).toBe(group)
+    expect(open.nextElementSibling).toBe(download)
+    expect(download.nextElementSibling).toBe(refresh)
+    expect(group.nextElementSibling.id).toBe('late-action')
     storageChanged({hideOfficialF95Library:{newValue:true}},'local')
     expect(toolbar.querySelectorAll('.atlas-hidden-official-library')).toHaveLength(source==='f95'?1:0)
     expect(window.document.querySelectorAll('#atlas-queue-btn')).toHaveLength(1)
@@ -179,23 +188,24 @@ test.each([['f95',forumThread,'<a id="official" class="button">Open in F95zone L
     await new Promise(resolve=>setTimeout(resolve,0))
     const panel=window.document.getElementById('atlas-thread-panel')
     expect(panel).toBeTruthy()
-    expect(messages.filter(message=>message.action==='get_data')).toEqual([{action:'get_data'},{action:'get_data',includePalette:true}])
+    expect(messages.filter(message=>message.action==='get_data')).toEqual([{action:'get_data'}])
+    expect(messages.filter(message=>message.action==='get_thread_palette')).toEqual([{action:'get_thread_palette'}])
     expect(panel.contains(open)).toBe(true)
-    expect(open.nextElementSibling).toBe(refresh)
+    expect(download.nextElementSibling).toBe(refresh)
     expect(window.getComputedStyle(panel).position).toBe('fixed')
     expect(panel.style.getPropertyValue('--atlas-panel-primary')).toBe('#132435')
     expect(panel.style.getPropertyValue('--atlas-panel-muted')).toBe('')
     floating=false;storageChanged({floatThreadActions:{newValue:false}},'local')
     await new Promise(resolve=>setTimeout(resolve,0))
     expect(window.document.getElementById('atlas-thread-panel')).toBeNull()
-    expect(toolbar.firstElementChild).toBe(open)
-    expect(open.nextElementSibling).toBe(refresh)
+    expect(toolbar.firstElementChild).toBe(group)
+    expect(download.nextElementSibling).toBe(refresh)
     enabled=false;storageChanged({showQueueRefresh:{newValue:false}},'local')
     await new Promise(resolve=>setTimeout(resolve,0))
     expect(window.document.getElementById('atlas-queue-btn')).toBeNull()
-    expect(open.classList.contains('atlas-has-refresh')).toBe(false)
-    expect(window.getComputedStyle(open).marginRight).toBe('6px')
-    expect(toolbar.firstElementChild).toBe(open)
+    expect(download.classList.contains('atlas-has-refresh')).toBe(false)
+    expect(window.getComputedStyle(group).marginRight).toBe('6px')
+    expect(toolbar.firstElementChild).toBe(group)
     expect(window.document.getElementById('atlas-open-thread')).toBe(open)
   }finally{for(const observer of observers)observer.disconnect();window.close()}
 })
@@ -261,4 +271,108 @@ test('unpacked extension checks paired status and reloads only once per newer bu
   expect(await opened).toEqual({ok:true})
   await worker.alarm()
   expect(reload).toHaveBeenCalledTimes(3)
+})
+
+test('background download selection requires own top-level exact thread and polls rather than reposting',async()=>{
+  let receive
+  const calls=[]
+  const results=[{status:202,body:{id:'12345678-1234-1234-1234-123456789abc',state:'pending'}},{status:200,body:{state:'pending'}},{status:200,body:{state:'queued',id:17,message:'Queued in Atlas.'}}]
+  const context=vm.createContext({URL,console,AbortSignal,setTimeout:fn=>fn(),chrome:{
+    runtime:{id:'fixture-extension',getURL:file=>'chrome-extension://fixture-extension/'+file,onMessage:{addListener:fn=>{receive=fn}},onInstalled:{addListener:()=>{}}},
+    storage:{local:{get:async()=>({rpcToken:'paired-test-token'})},onChanged:{addListener:()=>{}}},
+  },fetch:async(url,opts)=>{calls.push({url,opts});const r=results.shift();return {status:r.status,ok:r.status<400,json:async()=>r.body}}})
+  vm.runInContext(runtimeScript('compat.js'),context);vm.runInContext(runtimeScript('background.js'),context)
+  const send=(sender,thread=canonical)=>new Promise(resolve=>receive({action:'download_atlas_link',thread,mirror:'https://pixeldrain.com/u/Fixture'},sender,resolve))
+  const own={id:'fixture-extension',tab:{url:forumThread},frameId:0}
+  expect(await send({...own,frameId:1})).toMatchObject({state:'error'})
+  expect(await send({...own,id:'other-extension'})).toMatchObject({state:'error'})
+  expect(await send(own,'https://lewdcorner.com/threads/34/')).toMatchObject({state:'error'})
+  expect(await send({id:'fixture-extension'})).toMatchObject({state:'error'})
+  expect(calls).toHaveLength(0)
+  expect(await send(own)).toEqual({state:'queued',id:17,message:'Queued in Atlas.'})
+  expect(calls).toHaveLength(3)
+  expect(calls[0].url).toBe('http://127.0.0.1:57096/api/downloads/picked')
+  expect(JSON.parse(calls[0].opts.body)).toEqual({thread:canonical,mirror:'https://pixeldrain.com/u/Fixture'})
+  expect(calls[0].opts.method).toBe('POST')
+  expect(calls.slice(1).every(c=>!c.opts.method&&c.url.includes('?id=12345678-1234-1234-1234-123456789abc'))).toBe(true)
+  expect(calls.every(c=>c.opts.credentials==='omit'&&c.opts.redirect==='error'&&c.opts.headers['X-Atlas-Token']==='paired-test-token')).toBe(true)
+})
+
+test('two trusted clicks arm and pick exactly one mirror, Esc cancels and unconfirmed response is not green',async()=>{
+  const dom=new JSDOM('<body><div class="block-outer-opposite"><button>Other</button></div><a id="mirror" href="https://pixeldrain.com/u/Fixture">Mirror</a></body>',{url:forumThread,runScripts:'outside-only'})
+  const w=dom.window, messages=[], originals=w.EventTarget.prototype.addEventListener
+  let arm,pick,key,capturedResult={state:'queued',id:8,message:'Queued in Atlas.'}
+  w.EventTarget.prototype.addEventListener=function(type,fn,...rest){
+    if(this.id==='atlas-download-thread'&&type==='click')arm=fn
+    if(this===w.document&&type==='click'&&rest[0]===true)pick=fn
+    if(this===w.document&&type==='keydown')key=fn
+    return originals.call(this,type,fn,...rest)
+  }
+  const observers=[],NativeMutationObserver=w.MutationObserver
+  w.MutationObserver=class extends NativeMutationObserver{constructor(cb){super(cb);observers.push(this)}}
+  try{
+    w.chrome={runtime:{getURL:x=>x,onMessage:{addListener:()=>{}},sendMessage:async m=>{
+      messages.push(m);return m.action==='download_atlas_link'?capturedResult:{games:[],settings:{},connection:'connected'}
+    }},storage:{local:{get:async()=>({})},onChanged:{addListener:()=>{}}}}
+    w.eval(runtimeScript('compat.js'));const ready=new Promise(r=>w.addEventListener('load',r,{once:true}));w.eval(runtimeScript('content.js'));await ready;await new Promise(r=>setTimeout(r,0))
+    const button=w.document.getElementById('atlas-download-thread'),mirror=w.document.getElementById('mirror')
+    // Synthetic page events must never arm the picker or consume a link.
+    button.click()
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+    const click={isTrusted:true,button:0,target:mirror,preventDefault:vi.fn(),stopImmediatePropagation:vi.fn()}
+    await pick(click);expect(click.preventDefault).not.toHaveBeenCalled()
+    arm({isTrusted:true});expect(button.getAttribute('aria-pressed')).toBe('true')
+    await pick({...click,isTrusted:false});expect(click.preventDefault).not.toHaveBeenCalled()
+    key({isTrusted:true,key:'Escape'});expect(button.getAttribute('aria-pressed')).toBe('false')
+    await pick(click);expect(click.preventDefault).not.toHaveBeenCalled()
+    arm({isTrusted:true});await pick(click)
+    expect(click.preventDefault).toHaveBeenCalledOnce()
+    expect(messages.filter(m=>m.action==='download_atlas_link')).toEqual([{action:'download_atlas_link',thread:canonical,mirror:'https://pixeldrain.com/u/Fixture'}])
+    expect(w.document.getElementById('atlas-download-status').dataset.state).toBe('queued')
+    capturedResult={state:'queued',message:'Unconfirmed'} // backend lacks real row id
+    arm({isTrusted:true});await pick(click)
+    expect(w.document.getElementById('atlas-download-status').dataset.state).toBe('error')
+    expect(w.document.getElementById('atlas-download-status').textContent).not.toContain('✓')
+    arm({isTrusted:true});capturedResult={state:'needs_choice',message:'Choose a file.'};await pick(click)
+    expect(w.document.getElementById('atlas-download-status').dataset.state).toBe('notice')
+  }finally{for(const o of observers)o.disconnect();w.close()}
+})
+
+test('floating theme loads independently when the library request is still pending',async()=>{
+  const dom=new JSDOM('<body><div class="block-outer-opposite"></div></body>',{url:forumThread,runScripts:'outside-only'})
+  const w=dom.window,messages=[],observers=[],NativeMutationObserver=w.MutationObserver
+  w.MutationObserver=class extends NativeMutationObserver{constructor(cb){super(cb);observers.push(this)}}
+  try{
+    let finish
+    w.chrome={runtime:{getURL:x=>x,onMessage:{addListener:()=>{}},sendMessage:m=>{
+      messages.push(m)
+      if(m.action==='get_data')return new Promise(r=>{finish=r})
+      if(m.action==='get_thread_palette')return Promise.resolve({palette:{primary:'#223344',accent:'#acbdce'}})
+      return Promise.resolve({})
+    }},storage:{local:{get:async()=>({floatThreadActions:true,showQueueRefresh:true})},onChanged:{addListener:()=>{}}}}
+    w.eval(runtimeScript('compat.js'));const ready=new Promise(r=>w.addEventListener('load',r,{once:true}));w.eval(runtimeScript('content.js'));await ready;await new Promise(r=>setTimeout(r,0))
+    const panel=w.document.getElementById('atlas-thread-panel')
+    expect(panel.querySelector('#atlas-queue-btn')).toBeTruthy()
+    expect(panel.style.getPropertyValue('--atlas-panel-primary')).toBe('#223344')
+    expect(messages.some(m=>m.action==='get_thread_palette')).toBe(true)
+    finish({games:[],connection:'offline',settings:{}})
+    await new Promise(r=>setTimeout(r,0))
+    expect(panel.style.getPropertyValue('--atlas-panel-accent')).toBe('#acbdce')
+  }finally{for(const o of observers)o.disconnect();w.close()}
+})
+
+test('paired palette fetch uses only the lightweight settings route and recognized content sender',async()=>{
+  let receive
+  const calls=[]
+  const context=vm.createContext({URL,console,setTimeout,chrome:{
+    runtime:{id:'fixture-extension',getURL:file=>'chrome-extension://fixture-extension/'+file,onMessage:{addListener:fn=>{receive=fn}},onInstalled:{addListener:()=>{}}},
+    storage:{local:{get:async()=>({rpcToken:'paired-test-token'})},onChanged:{addListener:()=>{}}},
+  },fetch:async(url,opts)=>{calls.push({url,opts});return {ok:true,json:async()=>({thread_palette:{accent:'#708e36'}})}}})
+  vm.runInContext(runtimeScript('compat.js'),context);vm.runInContext(runtimeScript('background.js'),context)
+  const send=sender=>new Promise(resolve=>receive({action:'get_thread_palette'},sender,resolve))
+  expect(await send({id:'fixture-extension',tab:{url:'https://invalid.test/'},frameId:0})).toEqual({palette:null})
+  expect(await send({id:'fixture-extension',tab:{url:forumThread},frameId:0})).toEqual({palette:{accent:'#708e36'}})
+  expect(calls).toHaveLength(1)
+  expect(calls[0].url).toBe('http://127.0.0.1:57096/api/settings?appearance=1')
+  expect(calls[0].opts.headers['X-Atlas-Token']).toBe('paired-test-token')
 })
