@@ -46,6 +46,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   saveHomeIncomingPreset: (preset) => ipcRenderer.invoke("save-home-incoming-preset",preset),
   recordQueueEvent: (event) => ipcRenderer.invoke("record-queue-event",event),
   getTitleMods: (input) => ipcRenderer.invoke("title-mods-get",input),
+  listModsCatalog: () => ipcRenderer.invoke("mods-catalog-list"),
+  saveCatalogMod: (input) => ipcRenderer.invoke("mods-catalog-save",input),
+  getModFilterRecordIds: (input) => ipcRenderer.invoke("mods-library-filter",input),
   saveTitleMod: (input) => ipcRenderer.invoke("title-mods-save",input),
   markVersionMod: (input) => ipcRenderer.invoke("title-mods-mark",input),
   onTitleModsChanged: (callback) => {

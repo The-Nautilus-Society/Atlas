@@ -413,7 +413,7 @@ const App = () => {
 
   const {
     activeFilters, handleFilterChange,
-    filteredGames: localFilteredGames, installedGameCount, uninstalledGameCount,
+    filteredGames: localFilteredGames, installedGameCount, uninstalledGameCount, modFilterStatus,
   } = useFilters(games, includeUninstalledRef, fetchGames, setSelectedGame, { collectionIdsByRecord })
 
   const mainLibraryView = libraryMode === 'local' && libraryView === 'grid'
@@ -736,6 +736,8 @@ const App = () => {
     (activeFilters?.category?.length || 0) > 0 ||
     (activeFilters?.engine?.length || 0) > 0 ||
     (activeFilters?.status?.length || 0) > 0 ||
+    activeFilters?.modId ||
+    (activeFilters?.modState && activeFilters.modState !== 'any') ||
     activeFilters?.lastSeen,
   )
   // The collection currently being viewed, if the filter holds exactly one.
@@ -3051,6 +3053,7 @@ const App = () => {
               activeFilters={activeFilters}
               isCatalogMode={libraryMode === 'catalog'}
               isWishlistMode={libraryMode === 'wishlist'}
+              modFilterStatus={modFilterStatus}
               isFavoritesMode={favoritesActive}
               userSavedFilters={userSavedFilters}
               mode="inline"
@@ -3458,6 +3461,7 @@ const App = () => {
             activeFilters={activeFilters}
             isCatalogMode={libraryMode === 'catalog'}
             isWishlistMode={libraryMode === 'wishlist'}
+              modFilterStatus={modFilterStatus}
             isFavoritesMode={favoritesActive}
             userSavedFilters={userSavedFilters}
             mode="inline"
@@ -3486,6 +3490,7 @@ const App = () => {
             activeFilters={activeFilters}
             isCatalogMode={libraryMode === 'catalog'}
             isWishlistMode={libraryMode === 'wishlist'}
+              modFilterStatus={modFilterStatus}
             isFavoritesMode={favoritesActive}
             userSavedFilters={userSavedFilters}
             mode="overlay"

@@ -1735,7 +1735,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           fitHeightPanels={Object.keys(panelPrefs).filter(id => panelPrefs[id]?.fitHeight === true)}
           defaultDisabledPanels={defaultHidden}
           panels={{
-            mods: canManageLocalTitle && game.record_id ? <ModsPanel key={`${game.record_id}:${actionVersion?.version_id??''}`} recordId={game.record_id} version={actionVersion} hideHeading={hideHeading('mods')}/> : null,
+            mods: canManageLocalTitle && game.record_id ? <ModsPanel key={`${game.record_id}:${actionVersion?.version_id??''}`} recordId={game.record_id} version={actionVersion} chooseInstalledVersion hideHeading={hideHeading('mods')}/> : null,
             description: hasDescription(game) ? <DescriptionPanel game={game} hideHeading={hideHeading('description')} showFull={panelPrefs.description?.showFull === true}/> : null,
             cover: coverSrc ? <ResolvedCoverPanel game={game} src={coverSrc} hideHeading={hideHeading('cover')}/> : null,
             videos: videoPreviews.length > 0 ? (

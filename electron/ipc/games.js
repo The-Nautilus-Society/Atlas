@@ -6,7 +6,7 @@ const {getDraftRecommendationKeys}=require('../db/catalogRecommendations')
 const {recordQueueEvent} = require('../db/queueEvents')
 const {getHomeActivity} = require('../db/homeActivity')
 const {getHomeOverview,readHomeIncoming} = require('../db/homeOverview')
-const {readTitleMods,saveTitleMod,setVersionMod}=require('../db/modTracking')
+const {readTitleMods,saveTitleMod,setVersionMod,listModCatalog,readModFilterRecordIds,saveCatalogMod}=require('../db/modTracking')
 const {broadcastModTrackingChanged}=require('./modTrackingEvents')
 const dbModule = require('../db')
 
@@ -488,6 +488,20 @@ function registerGamesHandlers(ctx) {
 
   // Local mod catalog plus the exact selected installation token; no network.
   ipcMain.handle('title-mods-get',async(_, {recordId,versionId}={})=>readTitleMods(dbModule.db,recordId,versionId))
+  // Library filter choices are reusable local catalog entries, not site searches.
+  ipcMain.handle('mods-catalog-list',()=>listModCatalog(dbModule.db))
+  // Settings only creates/edits reusable metadata. Never attaches a title or
+  // changes any installed mark, per-game URL or files.
+  ipcMain.handle('mods-catalog-save',async(_,input)=>{
+    try {
+      const result=await saveCatalogMod(dbModule.db,input)
+      if(result.success)broadcastModTrackingChanged()
+      return result
+    }catch(error){return {success:false,error:error.message}}
+  })
+  // Filter before rendering/pagination, using actual installed marks rather than
+  // an owned Steam path or a renderer-reported installation state.
+  ipcMain.handle('mods-library-filter',(_,args)=>readModFilterRecordIds(dbModule.db,args))
   // The same catalog mod can be reused on multiple titles. Unlink tracking only.
   ipcMain.handle('title-mods-save',async(_,input={})=>{
     try {

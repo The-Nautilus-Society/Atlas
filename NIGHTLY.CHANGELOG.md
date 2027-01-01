@@ -8,6 +8,12 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Manage reusable mods in a dedicated searchable Settings > Mods page. Global metadata edits share across titles, without changing their individual URLs or installed-version tracking (#614 follow-up).
+
+- Search the reusable mod catalog in Add mod and filter local Library titles by a specific mod, linked/listed mods, genuinely installed-version marks, or listings with no installed-version marks (#614 follow-up).
+
+- Mods on the detail page can be marked for any physically installed game version, defaulting to the latest installed build; Properties retains its selected-version scope. Reusable mods support independent global and per-title instructions links without modifying files or previous installation marks (#614 follow-up).
+
 - Split named and decimal Episode changelog releases into individual cards while retaining body notes and comparing only unambiguous version formats (#596).
 - Check maintenance before staging an exact changelog update and discard only its unchanged, unscheduled workspace after rejected activation, avoiding repeated large leftover payloads while preserving pending or interrupted updates (#630).
 - Keep tag-based Update Queue ranking complete across all linked F95Zone and LewdCorner threads, and release Home’s temporary download-tracking set if the initial list request fails.
