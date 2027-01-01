@@ -144,3 +144,56 @@ test('selected signed version stages and schedules exactly that version, not an 
   expect(fs.readFileSync(path.join(f.install,'data/data.db'),'utf8')).toBe('private db')
   expect(fs.readFileSync(path.join(f.other,'Atlas.exe'),'utf8')).toBe('old')
 }))
+
+
+test('rejected exact stages delete only their own unchanged, unscheduled workspace', async () => fixture(async f => {
+  const o=f.options, context={supported:true,currentVersion:o.currentVersion,branch:o.nextChannel,baseline:o.baseline}
+  const unrelated=path.join(f.install,'.atlas-update-unrelated')
+  fs.mkdirSync(unrelated)
+  fs.writeFileSync(path.join(unrelated,'keep'),'unrelated')
+  const pending=path.join(f.install,'.atlas-update-pending.json')
+  let staged, stageCalls=0
+  const input={context,version:f.version,isCurrent:()=>true,verify:async()=>{},confirm:async()=>true,
+    stage:async()=>{stageCalls++;staged=await stageWindowsRelease(o);return staged},
+    activate:async()=>({success:false,error:'busy'})}
+  const workspaceNames=()=>fs.readdirSync(f.install).filter(n=>n.startsWith('.atlas-update-'))
+  let preflightCalls=0
+  const preflight=()=>{if(++preflightCalls===2)throw Error('maintenance busy')}
+  expect(await installSelectedRelease({...input,preflight})).toMatchObject({success:false,error:'maintenance busy'})
+  expect(stageCalls).toBe(0)
+  expect(await installSelectedRelease(input)).toMatchObject({success:false,error:'busy'})
+  expect(workspaceNames()).toEqual([path.basename(unrelated)])
+  expect(await installSelectedRelease({...input,activate:async()=>{throw Error('activation failed')}})).toMatchObject({success:false,error:'activation failed'})
+  expect(workspaceNames()).toEqual([path.basename(unrelated)])
+  expect(await installSelectedRelease({...input,isCurrent:()=>!staged||!fs.existsSync(staged.workspace)})).toMatchObject({success:false,error:expect.stringContaining('changed')})
+  expect(workspaceNames()).toEqual([path.basename(unrelated)])
+  // Unexpected content or a pending marker is never deleted, including a
+  // failure after the request was successfully scheduled.
+  await installSelectedRelease({...input,activate:async()=>{fs.writeFileSync(path.join(staged.workspace,'rollback','keep'),'backup');return {success:false}}})
+  expect(fs.readFileSync(path.join(staged.workspace,'rollback','keep'),'utf8')).toBe('backup')
+  await installSelectedRelease({...input,activate:async()=>{
+    const payload=path.join(staged.workspace,'payload')
+    fs.renameSync(payload,path.join(f.root,'preserved-payload'))
+    fs.symlinkSync(f.other,payload,'junction')
+    return {success:false}
+  }})
+  expect(fs.lstatSync(path.join(staged.workspace,'payload')).isSymbolicLink()).toBe(true)
+  expect(fs.readFileSync(path.join(f.other,'Atlas.exe'),'utf8')).toBe('old')
+  await installSelectedRelease({...input,activate:async()=>{
+    fs.writeFileSync(path.join(staged.workspace,'payload','Atlas.exe'),'modified')
+    return {success:false}
+  }})
+  expect(fs.readFileSync(path.join(staged.workspace,'payload','Atlas.exe'),'utf8')).toBe('modified')
+  await installSelectedRelease({...input,activate:async()=>({success:true})})
+  expect(fs.existsSync(staged.workspace)).toBe(true)
+  await installSelectedRelease({...input,activate:async()=>{
+    scheduleRequest({install:f.install,workspace:staged.workspace,currentVersion:o.currentVersion,nextVersion:staged.version,baseline:o.baseline,key:o.publicKey})
+    throw Error('restart failed')
+  }})
+  expect(fs.existsSync(pending)).toBe(true)
+  expect(readRequest(f.install,o.publicKey).workspace).toBe(staged.workspace)
+  expect(fs.existsSync(staged.workspace)).toBe(true)
+  expect(fs.readFileSync(path.join(unrelated,'keep'),'utf8')).toBe('unrelated')
+  expect(fs.readFileSync(path.join(f.install,'data','data.db'),'utf8')).toBe('private db')
+  expect(fs.readFileSync(path.join(f.other,'Atlas.exe'),'utf8')).toBe('old')
+}))

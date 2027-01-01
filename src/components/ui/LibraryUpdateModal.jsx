@@ -14,14 +14,16 @@
 // on the detail page, and a scope flag threaded through it to serve both would
 // be a shared component with two personalities.
 
+import { useEffect, useRef, useState } from 'react'
+import ContextMenu from './ContextMenu.jsx'
 import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 
 const ACTIONS = [
   {
     id: 'changelogs',
     icon: 'fa-list',
-    title: 'Refresh F95 changelogs',
-    body: 'Refresh the saved changelogs for F95-linked library titles in the background. Requires sign-in; can be stopped.',
+    title: 'Fetch missing F95 changelogs',
+    body: 'Checks only F95-linked titles without a saved check. Right-click or press Shift+F10 for Force check all. Requires sign-in; can be stopped.',
   },
   {
     id: 'metadata',
@@ -55,10 +57,23 @@ const ACTIONS = [
 export default function LibraryUpdateModal({
   open,
   updateCount = 0,
-  onChoose,   // (id: 'metadata' | 'client' | 'games') => void
+  onChoose,   // (id: 'changelogs' | 'changelogs-all' | 'metadata' | 'client' | 'games') => void
   onClose,
 }) {
-  useEscapeKey(onClose, open)
+  const [point, setPoint] = useState(null)
+  const changelogButton = useRef(null)
+  const menuContainer = useRef(null)
+  const closeMenu = () => { setPoint(null); changelogButton.current?.focus() }
+  useEscapeKey(onClose, open && !point)
+  useEffect(() => {
+    if (!open) setPoint(null)
+    else if (point) menuContainer.current?.querySelector('[role="menu"] button')?.focus()
+  }, [open, point])
+  const openForceMenu = event => {
+    event.preventDefault()
+    const rect = event.currentTarget.getBoundingClientRect()
+    setPoint({ x: event.clientX || rect.left, y: event.clientY || rect.bottom })
+  }
 
   if (!open) return null
 
@@ -88,7 +103,14 @@ export default function LibraryUpdateModal({
                 key={action.id}
                 type="button"
                 disabled={disabled}
-                onClick={() => onChoose?.(action.id)}
+                ref={action.id === 'changelogs' ? changelogButton : undefined}
+                title={action.id === 'changelogs' ? 'Right-click or Shift+F10 for Force check all' : undefined}
+                aria-haspopup={action.id === 'changelogs' ? 'menu' : undefined}
+                onContextMenu={action.id === 'changelogs' ? openForceMenu : undefined}
+                onKeyDown={action.id === 'changelogs' ? event => {
+                  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openForceMenu(event)
+                } : undefined}
+                onClick={() => { setPoint(null); onChoose?.(action.id) }}
                 // Cards rather than a radio list: these are three destinations,
                 // not three settings, and a list that needs a separate confirm
                 // button asks for two clicks where one will do. Left-aligned
@@ -127,6 +149,10 @@ export default function LibraryUpdateModal({
           })}
         </div>
 
+        {point && <div ref={menuContainer}>
+          <ContextMenu open x={point.x} y={point.y} onClose={closeMenu}
+            items={[{ label: 'Force check all (including cached)', icon: 'fa-rotate', onSelect: () => { setPoint(null); onChoose?.('changelogs-all') } }]} />
+        </div>}
         <div className="px-5 pb-5 flex justify-end">
           <button
             type="button"

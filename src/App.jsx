@@ -1957,6 +1957,7 @@ const App = () => {
     }
     if (choice === 'games') startQueue('update','update-personal')
     if (choice === 'changelogs') refreshF95Changelogs()
+    if (choice === 'changelogs-all') refreshF95Changelogs({ includeCached: true })
   }, [checkAppUpdate, refreshF95Changelogs,startQueue])
 
   const confirmLibraryRefresh = useCallback(async (mode) => {

@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Split named and decimal Episode changelog releases into individual cards while retaining body notes and comparing only unambiguous version formats (#596).
+- Check maintenance before staging an exact changelog update and discard only its unchanged, unscheduled workspace after rejected activation, avoiding repeated large leftover payloads while preserving pending or interrupted updates (#630).
+- Keep tag-based Update Queue ranking complete across all linked F95Zone and LewdCorner threads, and release Home’s temporary download-tracking set if the initial list request fails.
+
 - Add per-release Install this version actions in the client changelog for verified newer same-channel Windows x64 releases, including non-latest builds. Confirm the exact release, download its signed package, back up and restart with the existing safe updater; archived releases and unverified downgrades remain unavailable (#630).
 
 - Scroll fitted Preview panels from their empty grid gaps and background as well as their thumbnails, while preserving normal detail-page scrolling outside the panel.
@@ -26,6 +30,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 - Add a visual Update Queue from Queues and Update all games: review each title on its normal detail page with a docked mirror chooser, previous/skip navigation and editable personal-priority presets with rated/favorite tags as final default tie-break. Existing downloads require explicit selection; leaving the queue restores the previous view (#628).
 
 - Open Home from the Atlas logo instead of a separate navigation button, polish the dashboard with responsive compact statistics and a measured live download-speed graph, fill incoming-title rows with additional genuine recommendations, and remember the incoming recommendation preset independently across restarts (#631).
+
+- Bulk F95 changelog refresh now fetches missing checks only by default, including cached empty checks in the skipped count. Right-click Force check all re-fetches every linked thread; automatic new-version and per-title refreshes still work as before (#596).
 
 - Add an optional Mods detail panel and a collapsed Mods section in Properties > Versions with reusable global mod IDs, shared types and links, and explicit per-installed-version mod version and notes. Discover named mod thread listings from existing authenticated F95 thread snapshots without extra requests; discovery never implies installation. Removing tracking never removes mod files (#614).
 

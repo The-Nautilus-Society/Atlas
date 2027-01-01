@@ -224,6 +224,17 @@ function readChangelog(threadId) {
   ));
 }
 
+// Cache presence, including an authenticated empty changelog, is enough for
+// a missing-only bulk job. Transfer only IDs, not potentially large histories.
+function listCachedChangelogIds() {
+  const db = require("../db/index").db;
+  if (!db) return Promise.reject(new Error("Local changelog cache unavailable"));
+  return new Promise((resolve, reject) => db.all(
+    "SELECT f95_id FROM f95_changelog_cache",
+    (err, rows) => err ? reject(err) : resolve(rows.map(row => String(row.f95_id))),
+  ));
+}
+
 // Keep the authenticated post snapshot, not the session-bound download URLs.
 async function saveChangelog({ threadId, changelog, version, fetchedAt }) {
   const db = require("../db/index").db;
@@ -385,6 +396,8 @@ async function fetchUpdateLinks(threadId, reuseSession, background) {
 function registerUpdateLinkHandlers() {
   // Read a saved plain-text history without making a network request.
   ipcMain.handle("f95-changelog-cache-get", (_event, { threadId } = {}) => readChangelog(threadId));
+  // Bulk missing-only refresh checks row presence, not changelog content.
+  ipcMain.handle("f95-changelog-cache-ids", () => listCachedChangelogIds());
 
   ipcMain.handle("update-links-get", async (event, { threadId, force = false, reuseSession = false, background = false } = {}) => {
     try {

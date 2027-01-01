@@ -34,7 +34,7 @@ export default function HomeDownloads({onDownloads}) {
       }),
     ]
     api.downloadsList?.({includeFinished:false}).then(result=>{
-      if(!active || !result?.success)return
+      if(!active || !result?.success){touched=null;return}
       const items=result.items||[]
       const running=items.filter(item=>item.state==='downloading')
       running.forEach(item=>{if(!touched?.has(item.id))bytes.set(item.id,Number(item.receivedBytes)||0)})

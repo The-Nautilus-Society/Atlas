@@ -1505,6 +1505,34 @@ async function recommendationPreview(){
     })
     await check('Actual visual Update Queue',visualUpdateQueue)
     await check('Actual draft preview',recommendationPreview,()=>settings)
+    await check('Actual bulk changelog default skips cached empty rows and force is contextual',async()=>{
+      await close()
+      assert.equal(spawnSync('python',['qa/seed_browse_fixture.py',root,'--changelog-bulk'],{stdio:'inherit'}).status,0)
+      await launch()
+      await eventually(async()=>(await api(main,'getCatalogIndexStatus')).ready,'Index not ready')
+      assert.equal((await api(main,'getCachedF95Changelog',{threadId:'900006'})).changelog,'')
+      const ids=await api(main,'listCachedF95ChangelogIds')
+      const games=await api(main,'getGames',{includeUninstalled:true,options:{skipPathValidation:true}})
+      const linked=[...new Set(games.map(game=>String(game.f95_id||game.f95Id||'')).filter(id=>/^[1-9]\d*$/.test(id)))]
+      assert(linked.includes('900006') && linked.every(id=>ids.includes(id)))
+      // No credentials exist in this disposable app; the real forced action
+      // stops at the account check, before an HTTP thread request.
+      assert(!(await api(main,'listAccounts')).some(a=>a.site==='f95'&&a.connected))
+      const openUpdates=()=>nav('Updates').click()
+      await openUpdates()
+      const normal=main.getByText('Fetch missing F95 changelogs',{exact:true})
+      await normal.waitFor()
+      assert.equal(await main.getByText('Force check all (including cached)',{exact:true}).count(),0)
+      await normal.click()
+      await main.getByText(new RegExp(linked.length+'/'+linked.length+' checked · '+linked.length+' cached skipped')).first().waitFor()
+      await openUpdates()
+      await normal.click({button:'right'})
+      const force=main.getByRole('menu').getByRole('button',{name:'Force check all (including cached)'})
+      await force.waitFor()
+      await shot(main,'changelogs-force-menu')
+      await force.click()
+      await main.getByText(/Sign in to F95zone in Settings to continue/).first().waitFor()
+    })
   }catch(error){
     results.push({name:'Harness',status:'FAIL',error:error.stack});console.error(error.stack)
   }finally{

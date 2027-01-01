@@ -428,6 +428,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   hostsQuota: (params) => ipcRenderer.invoke("hosts-quota", params),
   hostsMegaSelfTest: () => ipcRenderer.invoke("hosts-mega-selftest"),
   getCachedF95Changelog: (params) => ipcRenderer.invoke("f95-changelog-cache-get", params),
+  listCachedF95ChangelogIds: () => ipcRenderer.invoke("f95-changelog-cache-ids"),
   updateLinksGet: (params) => ipcRenderer.invoke("update-links-get", params),
   updateLinksClearCache: (params) => ipcRenderer.invoke("update-links-clear-cache", params),
   // Clears Chromium's HTTP disk cache, the "web" cache of streamed remote

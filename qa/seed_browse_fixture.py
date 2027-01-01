@@ -9,6 +9,13 @@ db = root / "application" / "data" / "data.db"
 assert root.name == "atlas-browse-disposable-qa"
 assert (root / "application" / "portable.txt").is_file()
 assert db.is_file()
+if "--changelog-bulk" in sys.argv:
+    # End-of-run cache-presence fixture, including a positively checked empty
+    # history. It never initiates a network request or needs credentials.
+    with sqlite3.connect(db) as connection:
+        connection.execute("INSERT INTO f95_zone_data(f95_id,atlas_id) VALUES(900006,2)")
+        connection.execute("INSERT OR IGNORE INTO f95_changelog_cache(f95_id,changelog,version,fetched_at) SELECT CAST(f95_id AS TEXT),'','',1700000000000 FROM f95_zone_data")
+    sys.exit(0)
 if "--update-queue" in sys.argv:
     with sqlite3.connect(db) as connection:
         connection.execute("UPDATE atlas_data SET version='3.0' WHERE atlas_id=2")

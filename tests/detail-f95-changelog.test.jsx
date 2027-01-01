@@ -139,3 +139,44 @@ test('date-based notes cannot disappear when an installed build has a year-like 
   fireEvent.change(screen.getByRole('combobox', { name: 'Changelog filter' }), { target: { value: 'installed' } })
   expect([...container.querySelectorAll('summary')].map(el => el.textContent)).toEqual(['v2027', '2020-12-27'])
 })
+
+
+test('decimal and named Episode releases start their own cards only at paragraph boundaries', () => {
+  const headings = [
+    'Episode 7 - Season Final', 'Episode 6 - Season Final Part 1',
+    'Episode 5 - Steam Halloween Side Story', 'Episode 5 Realities',
+    'Episode 4.3 Steam', 'Episode 4.2 Steam', 'Episode 4.1 Steam', 'Episode 4 Steam',
+    'Episode 4', 'Episode 3.5', 'Episode 3 Full', 'Episode 3 Early access',
+    'Episode 2.1 - Helen Full Release!', 'Episode 2', 'Episode 1',
+  ]
+  const notes = headings.map((_,i) => [
+    'Fixture note '+i,
+    ...(i === 0 ? ['', 'Episode 7 adds a new menu.', '', 'Episode 6 - fixed earlier notes', 'Episode 5 Realities', 'A separate paragraph belongs to this same card.'] : []),
+  ])
+  const history = headings.flatMap((heading,i) => [heading,...notes[i],'']).join('\n')
+  const game = { title: 'Example', changelog: history,
+    versions: [{version:'Episode 3.5',version_id:1,isInstalled:true}] }
+  const {container} = render(<TitleChangelog game={game}/>)
+  const cards = () => [...container.querySelectorAll('details')]
+  const titles = () => cards().map(card=>card.querySelector('summary').textContent)
+  expect(titles()).toEqual(headings)
+  for(let i=0;i<headings.length;i++)
+    for(const line of notes[i].filter(Boolean))
+      expect(cards()[i].textContent).toContain(line)
+  fireEvent.change(screen.getByRole('combobox',{name:'Changelog filter'}),{target:{value:'installed'}})
+  // Decimal plain releases compare safely, but titles/Steam/early access
+  // have separate meanings; do not hide those on a plain Episode baseline.
+  expect(titles()).toEqual(headings.filter(heading=>!['Episode 3.5','Episode 2','Episode 1'].includes(heading)))
+  fireEvent.change(screen.getByRole('combobox',{name:'Changelog filter'}),{target:{value:'all'}})
+  expect(titles()).toEqual(headings)
+})
+
+test('an incomparable decorated Episode baseline keeps even plain older releases visible', () => {
+  const game = { title: 'Example',
+    changelog: 'Episode 5 Realities\nRelease note\n\nEpisode 4.3 Steam\nStore note\n\nEpisode 4.3\nPlain version note\n\nEpisode 4.2\nEarlier note',
+    versions:[{version:'Episode 4.3 Steam',version_id:1,isInstalled:true}] }
+  const {container}=render(<TitleChangelog game={game}/>)
+  const titles=()=>[...container.querySelectorAll('summary')].map(el=>el.textContent)
+  fireEvent.change(screen.getByRole('combobox',{name:'Changelog filter'}),{target:{value:'installed'}})
+  expect(titles()).toEqual(['Episode 5 Realities','Episode 4.3 Steam','Episode 4.3','Episode 4.2'])
+})

@@ -9,6 +9,7 @@ test('a large library dedupes thread IDs, runs sequentially, and stops after the
   let finish
   const toast = { warning: vi.fn(), info: vi.fn() }
   window.electronAPI = {
+    listCachedF95ChangelogIds: vi.fn(async () => []),
     getGames: vi.fn(async () => Array.from({ length: 5000 }, (_, i) => ({ f95_id: (i % 2500) + 1, title: 'Example' }))),
     updateLinksGet: vi.fn(() => new Promise(resolve => { finish = resolve })),
   }
@@ -27,6 +28,7 @@ test('a large library dedupes thread IDs, runs sequentially, and stops after the
 test('rate limited refresh stops without starting the next title', async () => {
   const toast = { warning: vi.fn(), info: vi.fn() }
   window.electronAPI = {
+    listCachedF95ChangelogIds: vi.fn(async () => []),
     getGames: vi.fn(async () => [{ f95_id: 1 }, { f95_id: 2 }]),
     updateLinksGet: vi.fn(async () => ({ ok: false, code: 'RATE_LIMITED' })),
   }
@@ -82,6 +84,7 @@ test('new update detected during manual batch waits for it and inherits the requ
   const toast = { warning: vi.fn(), info: vi.fn() }
   let finish
   window.electronAPI = {
+    listCachedF95ChangelogIds: vi.fn(async () => []),
     getGames: vi.fn(async () => [{ f95_id: 1 }]),
     listAccounts: vi.fn(async () => [{ site: 'f95', connected: true }]),
     getCachedF95Changelog: vi.fn(async () => null),
@@ -109,4 +112,76 @@ test('background challenge stops batch without starting next thread', async () =
   await act(async () => { await result.current.refreshDetected([1, 2].map(threadId => ({ threadId, version: 'v2' }))) })
   expect(window.electronAPI.updateLinksGet).toHaveBeenCalledTimes(1)
   expect(toast.warning.mock.calls[0][1].message).toContain('requires verification')
+})
+
+test('default bulk refresh reads cached IDs once and skips both populated and blank cached rows', async () => {
+  const toast = { warning: vi.fn(), info: vi.fn() }
+  window.electronAPI = {
+    getGames: vi.fn(async () => [{ f95_id: 1 }, { f95_id: 2 }, { f95_id: 2 }, { f95_id: 3 }]),
+    listCachedF95ChangelogIds: vi.fn(async () => ['1', '2']),
+    updateLinksGet: vi.fn(async () => ({ ok: false, code: 'RATE_LIMITED' })),
+  }
+  const { result } = renderHook(() => useF95ChangelogRefresh(toast))
+  await act(async () => { await result.current.refresh() })
+  expect(window.electronAPI.listCachedF95ChangelogIds).toHaveBeenCalledTimes(1)
+  expect(window.electronAPI.updateLinksGet.mock.calls.map(([params]) => params.threadId)).toEqual(['3'])
+  expect(toast.warning.mock.calls[0][1].message).toContain('2 cached skipped')
+})
+
+test('explicit refresh all ignores cache snapshot and fetches even cached titles', async () => {
+  const toast = { warning: vi.fn(), info: vi.fn() }
+  window.electronAPI = {
+    getGames: vi.fn(async () => [{ f95_id: 1 }]),
+    listCachedF95ChangelogIds: vi.fn(async () => ['1']),
+    updateLinksGet: vi.fn(async () => ({ ok: true, changelogSaved: true, changelog: '' })),
+  }
+  const { result } = renderHook(() => useF95ChangelogRefresh(toast))
+  await act(async () => { await result.current.refresh({ includeCached: true }) })
+  expect(window.electronAPI.listCachedF95ChangelogIds).not.toHaveBeenCalled()
+  expect(window.electronAPI.updateLinksGet).toHaveBeenCalledWith({ threadId: '1', force: true, reuseSession: false })
+  expect(toast.info.mock.calls[0][1].message).toContain('1 without changelog')
+})
+
+test('all cached titles finish without any thread requests, even for large libraries', async () => {
+  const toast = { warning: vi.fn(), info: vi.fn() }
+  window.electronAPI = {
+    getGames: vi.fn(async () => Array.from({length: 5000}, (_, i) => ({ f95_id: i + 1 }))),
+    listCachedF95ChangelogIds: vi.fn(async () => Array.from({length: 5000}, (_, i) => String(i + 1))),
+    updateLinksGet: vi.fn(async () => ({ ok: false, code: 'RATE_LIMITED' })),
+  }
+  const { result } = renderHook(() => useF95ChangelogRefresh(toast))
+  await act(async () => { await result.current.refresh() })
+  expect(window.electronAPI.updateLinksGet).not.toHaveBeenCalled()
+  expect(toast.info.mock.calls[0][1].message).toContain('5000 cached skipped')
+})
+
+
+test('stopping while reading local cache prevents any fetch', async () => {
+  const toast = { warning: vi.fn(), info: vi.fn() }
+  let finish
+  window.electronAPI = {
+    getGames: vi.fn(async () => [{ f95_id: 1 }]),
+    listCachedF95ChangelogIds: vi.fn(() => new Promise(resolve => { finish = resolve })),
+    updateLinksGet: vi.fn(),
+  }
+  const { result } = renderHook(() => useF95ChangelogRefresh(toast))
+  let run
+  await act(async () => { run = result.current.refresh() })
+  act(() => result.current.stop())
+  await act(async () => { finish([]); await run })
+  expect(window.electronAPI.updateLinksGet).not.toHaveBeenCalled()
+  expect(toast.info.mock.calls[0][1].message).toContain('Stopped.')
+})
+
+test('cache read failure never silently re-fetches the entire library', async () => {
+  const toast = { warning: vi.fn(), info: vi.fn() }
+  window.electronAPI = {
+    getGames: vi.fn(async () => [{ f95_id: 1 }]),
+    listCachedF95ChangelogIds: vi.fn(async () => { throw Error('cache read failed') }),
+    updateLinksGet: vi.fn(),
+  }
+  const { result } = renderHook(() => useF95ChangelogRefresh(toast))
+  await act(async () => { await result.current.refresh() })
+  expect(window.electronAPI.updateLinksGet).not.toHaveBeenCalled()
+  expect(toast.warning.mock.calls[0][1].message).toContain('No threads were fetched')
 })

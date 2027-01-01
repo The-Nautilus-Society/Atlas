@@ -48,6 +48,7 @@ export default function useF95ChangelogRefresh(toast) {
     const run = { stop: false }
     activeRun.current = run
     let threads
+    let cachedSkipped = 0
     try {
       if (automatic) {
         const accounts = await window.electronAPI.listAccounts()
@@ -62,24 +63,34 @@ export default function useF95ChangelogRefresh(toast) {
         setProgress({ text: 'Reading library for F95 changelogs…', progress: 0, total: 0, canCancel: true })
         const games = await window.electronAPI.getGames({ includeUninstalled: true, options: { skipPathValidation: true } })
         threads = libraryThreads(games)
+        if (!run.stop && threads.size && candidates?.includeCached !== true) {
+          const ids = await window.electronAPI.listCachedF95ChangelogIds()
+          if (!Array.isArray(ids)) throw new Error("Local cache unavailable")
+          const cached = new Set(ids)
+          for (const id of threads.keys()) {
+            if (cached.has(id)) { threads.delete(id); cachedSkipped += 1 }
+          }
+        }
       }
     } catch {
       activeRun.current = null
       setProgress(null)
       if (automatic) pendingUpdates.current.clear()
-      toast.warning('F95 changelog refresh', { message: automatic ? 'Could not check F95 sign-in status.' : 'Could not read the library.', duration: 8000, history: true })
+      toast.warning('F95 changelog refresh', { message: automatic ? 'Could not check F95 sign-in status.' : 'Could not read the library or local changelog cache. No threads were fetched.', duration: 8000, history: true })
       return
     }
 
-    const total = threads.size
-    let checked = 0
+    const total = threads.size + cachedSkipped
+    let checked = cachedSkipped
     let saved = 0
     let reuseSession = false
     let message = total ? '' : 'No F95-linked games in your library.'
     const empty = []
     const failures = []
-    const text = automatic ? 'Refreshing changelogs for updated titles…' : 'Refreshing F95 changelogs…'
-    if (total && !run.stop) setProgress({ text, progress: 0, total, canCancel: true })
+    const text = automatic ? 'Refreshing changelogs for updated titles…'
+      : candidates?.includeCached === true ? 'Refreshing all F95 changelogs…' : 'Fetching missing F95 changelogs…'
+    const report = () => setProgress({ text: text + (cachedSkipped ? ' · ' + cachedSkipped + ' cached skipped' : ''), progress: checked, total, canCancel: true })
+    if (threads.size && !run.stop) report()
 
     for (const [threadId, entry] of threads) {
       if (run.stop) break
@@ -90,7 +101,8 @@ export default function useF95ChangelogRefresh(toast) {
         if (run.stop) break
         if (cached && (cached.version === entry.version || cached.fetchedAt >= entry.detectedAt)) {
           checked += 1
-          setProgress({ text, progress: checked, total, canCancel: true })
+          cachedSkipped += 1
+          report()
           continue
         }
       }
@@ -124,14 +136,14 @@ export default function useF95ChangelogRefresh(toast) {
       }
       if (message || run.stop) break
 
-      setProgress({ text, progress: checked, total, canCancel: true })
+      report()
     }
 
     activeRun.current = null
     setProgress(null)
     if (run.stop && checked < total) message = 'Stopped.'
     if (run.stop || message) pendingUpdates.current.clear()
-    const summary = total ? checked + '/' + total + ' checked · ' + saved + ' saved · ' + empty.length + ' without changelog · ' + failures.length + ' failed' : ''
+    const summary = total ? checked + '/' + total + ' checked · ' + cachedSkipped + ' cached skipped · ' + saved + ' saved · ' + empty.length + ' without changelog · ' + failures.length + ' failed' : ''
     const details = [summary, message]
     if (empty.length) details.push('Without changelog: ' + empty.slice(0, MAX_REPORTED_TITLES).join(', '))
     if (failures.length) details.push(...failures.slice(0, MAX_REPORTED_TITLES))
