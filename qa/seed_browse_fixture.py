@@ -81,6 +81,7 @@ with sqlite3.connect(db) as connection:
         (102,"1.5",str(game_path),str(fake_exe)),
         (103,"1.0",str(root / "missing"),""),
     ])
+    connection.execute("UPDATE versions SET folder_size=107374182400 WHERE record_id=102")
     # Recorded but uninstalled Steam season must appear in the version chooser.
     connection.execute("INSERT INTO versions (record_id,version,game_path,exec_path,source,source_app_id) VALUES (?,?,?,?,?,?)",
                        (102,"QA Steam Season",str(root / "missing-steam"),"","steam","900099"))

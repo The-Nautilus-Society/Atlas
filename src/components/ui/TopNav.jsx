@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { getNavItems, parseIconParts, navItemIsActive } from './navItems.js'
 import { useTheme } from '../../theme/ThemeProvider.jsx'
 import ImporterSourceMenu from '../importer/ImporterSourceMenu.jsx'
+import QueueMenu from './QueueMenu.jsx'
+import { builtInRecommendationPresets } from '../../utils/recommendationPresets.js'
 
 // Visible text labels (used in 'iconsAndText' and 'text' display modes) /
 // tooltip text (always, via title/aria-label regardless of display mode).
@@ -28,7 +30,7 @@ const LABELS = {
 // Updates, List, Favorites, Collections (icon-only by default, like the
 // help/list/theme icon cluster in the reference design's top-right corner
 // — but see navDisplayMode for how this can include text too).
-const LEFT_ORDER = ['Library', 'Browse', 'Add', 'Settings', 'Filters', 'Downloads']
+const LEFT_ORDER = ['Library', 'Browse', 'Queues', 'Add', 'Settings', 'Filters', 'Downloads']
 const RIGHT_ORDER = ['Updates', 'List', 'Favorites', 'Collections']
 
 const orderItems = (items, order) =>
@@ -57,6 +59,7 @@ const TopNav = ({
   onToggleSearchSidebar, onOpenCollections, showGameList, libraryMode = 'local', group = 'left',
   forceIconsOnly = false, browseAvailable, favoritesActive = false, collectionsActive = false,
   onOpenDownloads, downloadsActive = false,
+  queuesActive = false, onStartQueue, recommendationPresets = builtInRecommendationPresets,
 }) => {
   const { navDisplayMode } = useTheme()
   const [selected, setSelected] = useState(null)
@@ -85,7 +88,7 @@ const TopNav = ({
   return (
     <div className="flex items-center gap-1 h-full -webkit-app-region-no-drag">
       {groupItems.map((item) => {
-        const isActive = navItemIsActive(item.name, { libraryMode, favoritesActive, collectionsActive, downloadsActive, selected })
+        const isActive = navItemIsActive(item.name, { libraryMode, favoritesActive, collectionsActive, downloadsActive, queuesActive, selected })
         const buttonContent = (
           <>
             {showIcon && (
@@ -107,6 +110,12 @@ const TopNav = ({
         const buttonClassName = `group btn-shadow btn-glow flex items-center justify-center gap-1.5 rounded-buttonTheme transition-colors ${
           showText ? 'h-8 px-2.5' : 'w-8 h-8'
         } ${isActive ? 'nav-glow bg-tertiary text-accent active' : 'text-text hover:bg-tertiary'}`
+        if (item.name === 'Queues') {
+          return <QueueMenu key={item.name} placement="topnav" browseAvailable={browseAvailable} presets={recommendationPresets} onSelect={onStartQueue}>
+            {({toggle,buttonProps})=><button type="button" className={buttonClassName} title="Queues" data-tour="Queues"
+              {...buttonProps} onClick={toggle}>{buttonContent}</button>}
+          </QueueMenu>
+        }
         if (item.name === 'Add') {
           return (
             <ImporterSourceMenu key={item.name} placement="topnav" onSelect={openImporterSource}>

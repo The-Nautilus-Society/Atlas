@@ -16,7 +16,7 @@ describe('Downloads button in the top nav', () => {
     const match = topNav().match(/const LEFT_ORDER = \[([^\]]*)\]/)
     expect(match).not.toBeNull()
     const names = match[1].split(',').map((name) => name.trim().replace(/'/g, '')).filter(Boolean)
-    expect(names).toEqual(['Library', 'Browse', 'Add', 'Settings', 'Filters', 'Downloads'])
+    expect(names).toEqual(['Library', 'Browse', 'Queues', 'Add', 'Settings', 'Filters', 'Downloads'])
   })
 
   it('exposes a Downloads item that opens the Downloads view', () => {

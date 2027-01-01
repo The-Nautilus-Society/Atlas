@@ -600,7 +600,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   useEffect(() => {
     const modalOpen = versionPickerOpen || advancedOpen || changelogOpen || ratingModalOpen || refreshModalOpen || installSourceModalOpen || playPickerOpen || externalLinksModalOpen || linuxLaunchOpen || Boolean(folderError) || Boolean(dialog)
     const onKey = (event) => {
-      if (navigation && !navigation.discovery && !navigation.busy) {
+      if (navigation && !navigation.discovery && !navigation.queueMode && !navigation.busy) {
         const direction = detailKeyDirection(event, { blocked: navigationBlocked || modalOpen || lightboxIndex !== null || editingLayout || wishlistBusy || blacklistBusy })
         if (direction) {
           event.preventDefault()
@@ -858,6 +858,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       })
       if (result?.success === false) throw new Error(result.error || 'Could not launch the game.')
       if (result?.warning) showAlert('Launch notice', result.warning)
+      navigation?.recordAction?.('play')
       // If the process already exited (crash, instant-close launcher stub), the
       // main process has told us so — don't claim RUNNING after the fact.
       if (closedDuringLaunchRef.current) return
@@ -1161,6 +1162,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       }
       const nextWishlisted = result.isWishlisted !== false
       setIsWishlisted(nextWishlisted)
+      if (nextWishlisted) navigation?.recordAction?.('wishlist')
       await onWishlistChanged?.({ ...result, isWishlisted: nextWishlisted }, game, ...(navigation?.discovery ? [navigation.sessionId] : []))
     } catch (err) {
       console.error('Failed to update wishlist:', err)
@@ -1181,6 +1183,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       if (navigation?.discovery && !await navigation.validate()) return
       const result = await window.electronAPI.addBlacklistEntry?.(game)
       if (!result?.success) throw new Error(result?.error || 'Blacklist update failed')
+      navigation?.recordAction?.('blacklist')
       onBlacklisted?.(result, game, ...(navigation?.discovery ? [navigation.sessionId] : []))
     } catch (err) {
       console.error('Failed to blacklist game:', err)
@@ -1215,6 +1218,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       const result = await window.electronAPI.setGameFavorite?.(game.record_id, nextFavorite)
       if (!result?.success) throw new Error(result?.error || 'Favorite update failed')
       setIsFavorite(result.isFavorite === true)
+      if (result.isFavorite === true) navigation?.recordAction?.('favorite')
       onRefresh?.(game.record_id)
     } catch (err) {
       setIsFavorite(!nextFavorite)

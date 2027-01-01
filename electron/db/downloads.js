@@ -225,6 +225,12 @@ const initializeDownloads = async () => {
   await run(`ALTER TABLE downloads ADD COLUMN build_label TEXT`).catch(() => {});
   for (const sql of DOWNLOADS_INDEXES) await run(sql);
   await run(DOWNLOADS_META_DDL);
+  // The trigger is installed only after legacy downloads columns are present.
+  const {QUEUE_EVENTS_DDL,QUEUE_EVENTS_INDEX,QUEUE_DOWNLOAD_INDEX,COMPLETION_TRIGGER} = require('./queueEvents');
+  await run(QUEUE_EVENTS_DDL);
+  await run(QUEUE_EVENTS_INDEX);
+  await run(QUEUE_DOWNLOAD_INDEX);
+  await run(COMPLETION_TRIGGER);
   const orderMarker = await get(`SELECT value FROM downloads_meta WHERE key = ?`, [COMPLETED_ORDER_KEY]);
   if (!orderMarker) {
     // Legacy Completed rows were stored oldest-first; number them newest-first

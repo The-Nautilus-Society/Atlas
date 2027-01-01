@@ -57,7 +57,7 @@ const formatBytes = (value) => {
   return `${scaled.toFixed(index === 0 ? 0 : scaled >= 10 ? 1 : 2)} ${units[index]}`
 }
 
-export default function UpdateModal({ game, open, onClose, onQueued, session = null }) {
+export default function UpdateModal({ game, open, onClose, onQueued, session = null, queueContext = null }) {
   // Loading, error and links live per tab, so a failed fetch on one tab does not clear the other.
   const [bySource, setBySource] = useState(freshEntries)
   const [activeSource, setActiveSource] = useState('f95')
@@ -182,6 +182,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
   // themselves. Atlas reads the destination and queues it.
   const queueDownload = async (link, url, host, stale = () => false) => {
     const queued = await window.electronAPI.downloadsEnqueue?.({
+        ...(queueContext ? {queueContext} : {}),
         // Every browse row already knows whether it is in the library:
         // local_record_id is projected as localRecordId in all four branches of
         // the catalog union, resolved from the atlas / f95 / lewdcorner / steam

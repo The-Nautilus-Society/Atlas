@@ -824,6 +824,9 @@ const initializeDatabase = (dataDir) => {
     // Download queue. Created here with the rest of the schema so the manager
     // can assume it exists; see db/downloads.js for the state machine.
     db.run(require('./downloads').DOWNLOADS_DDL);
+    db.run(require('./queueEvents').QUEUE_EVENTS_DDL);
+    db.run(require('./queueEvents').QUEUE_EVENTS_INDEX);
+    db.run(require('./queueEvents').QUEUE_DOWNLOAD_INDEX);
     for (const indexSql of require('./downloads').DOWNLOADS_INDEXES) db.run(indexSql);
     db.run(`ALTER TABLE games ADD COLUMN launch_program TEXT;`, () => {});
     db.run(`ALTER TABLE games ADD COLUMN launch_arguments TEXT;`, () => {});

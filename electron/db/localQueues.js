@@ -1,0 +1,86 @@
+'use strict'
+
+const { readLocalVersionScope } = require('./catalogLibraryScope')
+const { effectiveTitlePlaystate } = require('./playstates')
+const { buildRatingAverageSql } = require('./ratingCategories')
+
+const all = (db, sql, params = []) => new Promise((resolve, reject) =>
+  db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || [])))
+const clamp = n => Math.max(0, Math.min(1, n))
+const number = n => Number.isFinite(Number(n)) ? Number(n) : 0
+
+// Use actual held versions, not ownership rows or path strings. Explicitly
+// finished/dropped titles do not belong in Play; Cleanup includes them for review.
+function localQueueCandidate(row, versions, installed, mode, w, now = Date.now()) {
+  if (!installed.length) return null
+  const state = effectiveTitlePlaystate(row.playstate, versions)
+  const played = number(row.total_playtime) > 0 || number(row.last_played_r) > 0 ||
+    versions.some(v => number(v.version_playtime) > 0 || number(v.last_played) > 0) ||
+    ['played', 'finished', 'dropped', 'on_hold'].includes(state)
+  const rating = number(row.personal_rating)
+  const favorite = Boolean(row.is_favorite)
+  const status = String(row.status || '').toLowerCase()
+  // Local ratings are on 0–10; missing or explicit zero means not rated.
+  const ratingSignal = rating > 0 ? (rating - 5.5) / 4.5 : 0
+  if (mode === 'play') {
+    if (state === 'finished' || state === 'dropped') return null
+    return w.playFavorite * Number(favorite) + w.playRating * ratingSignal +
+      w.playUnplayed * Number(!played) + w.playResume * Number(played) +
+      w.playPlanned * Number(state === 'planned') + w.playCompleted * Number(status === 'completed')
+  }
+  // Old releases only: sparse popularity data is not evidence about newer titles.
+  const date = Date.parse(row.release_date)
+  const established = Number.isFinite(date) && now - date >= 180 * 86400000
+  const weakLow = (value, scale) => established && value !== null && value !== '' &&
+    Number.isFinite(Number(value)) && Number(value) >= 0 ? 1 - clamp(Math.log1p(Number(value)) / Math.log1p(scale)) : 0
+  const folders = new Map()
+  for (const version of installed) {
+    const key = version.game_path || version.version_id
+    folders.set(key, Math.max(folders.get(key) || 0, number(version.folder_size)))
+  }
+  const bytes = [...folders.values()].reduce((sum,size)=>sum+size,0)
+  // Log scale gives large libraries a meaningful spread without one huge title
+  // drowning out every other criterion. No recursive disk scans in the queue.
+  const size = clamp(Math.log1p(bytes / (1024 ** 3)) / Math.log1p(100))
+  const onlineRating = number(row.online_rating ?? row.lc_rating)
+  const onlineLow = established && onlineRating > 0 && onlineRating <= 5 ? clamp((3 - onlineRating) / 2) : 0
+  return w.cleanupStorage * size + w.cleanupAbandoned * Number(status === 'abandoned') +
+    w.cleanupUnplayed * Number(!played) + w.cleanupDropped * Number(state === 'dropped') -
+    w.cleanupRating * ratingSignal - w.cleanupFavorite * Number(favorite) +
+    w.cleanupLowLikes * (row.likes == null ? weakLow(row.lc_likes,20) : weakLow(row.likes,100)) +
+    w.cleanupLowViews * (row.views == null ? weakLow(row.lc_views,5000) : weakLow(row.views,50000)) +
+    w.cleanupOnlineRating * onlineLow
+}
+
+// Initial rank reads only local metadata, then hydrates one chosen record at a
+// time. On each next card, recheck installation and eligibility before showing it.
+async function getLocalQueue(db, {mode, weights, hydrateKeys, excludedKeys = []}) {
+  if (!['play','cleanup'].includes(mode)) return {candidateKeys: [], total: 0}
+  const exact = Array.isArray(hydrateKeys)
+  const valid = keys => (Array.isArray(keys) ? keys : []).filter(key => /^\d+$/.test(String(key))).map(Number)
+  const ids = exact ? valid(hydrateKeys).slice(0,1) : null
+  if (exact && !ids.length) return {candidateKeys: [], total: 0}
+  const excluded = new Set(valid(excludedKeys))
+  const rows = await all(db, `SELECT g.record_id,g.playstate,g.is_favorite,g.total_playtime,g.last_played_r,
+      COALESCE(o.status,a.status) AS status,COALESCE(o.release_date,a.release_date) AS release_date,
+      (${buildRatingAverageSql('r')}) AS personal_rating,
+      MAX(f.likes) AS likes,MAX(f.views) AS views,MAX(f.rating) AS online_rating,
+      MAX(lc.likes) AS lc_likes,MAX(lc.views) AS lc_views,MAX(lc.rating) AS lc_rating
+    FROM games g LEFT JOIN atlas_mappings m ON g.record_id=m.record_id
+    LEFT JOIN atlas_data a ON m.atlas_id=a.atlas_id
+    LEFT JOIN f95_zone_mappings fm ON fm.record_id=g.record_id
+    LEFT JOIN f95_zone_data f ON f.atlas_id=m.atlas_id OR f.f95_id=fm.f95_id
+    LEFT JOIN lewdcorner_mappings lm ON lm.record_id=g.record_id
+    LEFT JOIN lewdcorner_data lc ON lc.atlas_id=m.atlas_id OR lc.lc_id=lm.lc_id
+    LEFT JOIN game_metadata_overrides o ON o.record_id=g.record_id
+    LEFT JOIN game_personal_ratings r ON r.record_id=g.record_id
+    ${exact ? 'WHERE g.record_id=?' : ''} GROUP BY g.record_id`, ids || [])
+  const candidates = rows.filter(row => !excluded.has(row.record_id))
+  const {versionsByRecord, installedVersionsByRecord} = await readLocalVersionScope(db,candidates.map(row=>row.record_id),!exact && !excluded.size)
+  const ranked = candidates.map(row => ({id:row.record_id,score:localQueueCandidate(row,
+    versionsByRecord.get(row.record_id) || [], installedVersionsByRecord.get(row.record_id) || [],mode,weights)}))
+    .filter(row=>row.score !== null).sort((a,b)=>b.score-a.score || a.id-b.id)
+  return {candidateKeys:ranked.map(row=>String(row.id)).slice(0,50),total:ranked.length}
+}
+
+module.exports = {getLocalQueue,localQueueCandidate}

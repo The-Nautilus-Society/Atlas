@@ -1,9 +1,10 @@
 import schema from '../../electron/config/recommendationPresets.json'
 
 export const recommendationFields = schema.fields
-const defaults = Object.fromEntries(schema.fields.map(field => [field.key, field.default]))
+export const presetMode = preset => preset?.mode || 'discovery'
+export const presetsForMode = (presets, mode = 'discovery') => presets.filter(preset => presetMode(preset) === mode)
 export const builtInRecommendationPresets = schema.presets.map(preset => ({
-  ...preset, weights: {...defaults,...preset.weights},
+  ...preset, weights: {...Object.fromEntries(schema.fields.filter(field => (field.mode || 'discovery') === presetMode(preset)).map(field => [field.key,field.default])),...preset.weights},
 }))
 
 // Main already validates saved weights. Older builds or test fixtures may
@@ -18,4 +19,4 @@ export function readRecommendationPresets(value) {
 
 // Use the same fallback as main when a previously saved profile was deleted.
 export const availableRecommendationPreset = (presets,id) =>
-  presets.find(preset => preset.id === id)?.id || 'balanced'
+  presetsForMode(presets).find(preset => preset.id === id)?.id || 'balanced'
