@@ -152,8 +152,20 @@ async function visualUpdateQueue(){
   await dock.getByRole('button',{name:'Stop checking'}).click()
   await main.getByRole('button',{name:'Done',exact:true}).click()
   await visible('QA Installed Current')
+  // At the legal minimum, the long queue list must remain above the fixed
+  // footer and be scrollable/focusable all the way to its final preset.
+  await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('index.html'));w.setSize(...w.getMinimumSize())})
+  await main.getByRole('button',{name:'Queues',exact:true}).waitFor()
   await nav('Queues').click()
-  await main.getByRole('menuitem',{name:/Original Title Order/}).click()
+  const menu=main.getByRole('menu',{name:'Queues',exact:true})
+  await eventually(async()=>await menu.evaluate(el=>{
+    const footer=document.querySelector('.fixed.bottom-0.w-full.z-50')
+    return footer&&el.getBoundingClientRect().bottom<=footer.getBoundingClientRect().top&&el.scrollHeight>el.clientHeight
+  }),'Long Queue menu overlaps the fixed footer or cannot scroll')
+  const original=menu.getByRole('menuitem',{name:/Original Title Order/})
+  await main.keyboard.press('End')
+  assert(await original.evaluate(el=>document.activeElement===el))
+  await original.click()
   await title('QA Installed Current').waitFor()
   await dock.getByText(/Game 1 of 2/).waitFor()
   await dock.getByRole('button',{name:'Stop checking'}).click()
