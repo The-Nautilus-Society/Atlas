@@ -5298,57 +5298,20 @@ ipcMain.handle("downloads-install", async (event, { id, version, onComplete, kee
       ...(promotion ? { recordId } : {}),
     });
 
-    // The game is in the library now, so a wishlist entry for it is stale.
-    // Best-effort and after the install has actually succeeded — dropping a
-    // wishlist entry for an install that then failed would quietly lose
-    // something the user put there deliberately.
-    //
-    // ── Why the row is LOOKED UP rather than the key recomputed ─────────────
-    //
-    // The obvious version of this passes the promotion's ids straight to
-    // removeWishlistEntry(), which runs them back through
-    // normalizeWishlistEntry() to rebuild an identity_key and DELETEs on it.
-    // That is wrong, and silently so.
-    //
-    // promotion.identity comes from getCatalogEntryByRef(), whose SIBLING_IDS
-    // subqueries fill in every provider id sharing the entry's atlas_id. So a
-    // game wishlisted from a LewdCorner or Atlas row — stored under
-    // `atlas:30956`, per the key ladder in normalizeWishlistEntry — comes back
-    // here carrying an f95Id it did not have when it was added. The ladder
-    // prefers f95Id, so the rebuilt key is `f95:44821`, the DELETE matches no
-    // row, and the entry stays on the wishlist forever with nothing logged.
-    //
-    // getWishlistEntry() is the right tool because it matches on identity_key OR
-    // any of the four ids, hydrating through the same joins the wishlist page
-    // uses. Whatever it returns IS the row the user is looking at, and its
-    // identity_key is the one that will actually delete. That also settles the
-    // question the other way round: if it finds nothing, nothing is deleted,
-    // rather than a near-miss key removing some other entry.
+    // Only a completed installation clears matching wishlist flags. Use all
+    // exact provider aliases and the actual linked record, including installs
+    // into an existing but previously uninstalled library title.
     let wishlistRemoved = false;
-    if (promotion) {
-      try {
-        const { getWishlistEntry, removeWishlistEntry } = require("../db/wishlist");
-        const identity = {
-          atlas_id: promotion.identity?.atlasId ?? null,
-          f95_id: promotion.identity?.f95Id ?? null,
-          lc_id: promotion.identity?.lcId ?? null,
-          steam_id: promotion.identity?.steamId ?? null,
-          title: promotion.identity?.title || item.title,
-          creator: promotion.identity?.creator || item.creator,
-        };
-        const existing = await getWishlistEntry(identity);
-        if (existing?.identity_key) {
-          const removal = await removeWishlistEntry({ identity_key: existing.identity_key });
-          wishlistRemoved = removal?.removed === true;
-          console.log("[downloads-install] wishlist cleared", JSON.stringify({
-            downloadId: id,
-            identityKey: existing.identity_key,
-            removed: wishlistRemoved,
-          }));
-        }
-      } catch (err) {
-        console.warn("Could not clear the wishlist entry after install:", err.message);
-      }
+    try {
+      const {clearInstalledWishlist}=require("../db/wishlistQueue");
+      wishlistRemoved=await clearInstalledWishlist(require("../db").db,id,{
+        atlas_id:promotion?.identity?.atlasId,
+        f95_id:promotion?.identity?.f95Id,
+        lc_id:promotion?.identity?.lcId,
+        steam_id:promotion?.identity?.steamId,
+      });
+    } catch(err) {
+      console.warn("Could not clear the wishlist entry after install:",err.message);
     }
     // 5. The archive has been consumed. Deleting is the default - these are
     // multi-gigabyte files and keeping them silently fills a disk - but the

@@ -48,7 +48,10 @@ test('draft preview debounces and rejects stale responses without saving (#632)'
   window.electronAPI={...originalApi,getConfig:async()=>({Recommendations:{presets:JSON.stringify(builtInRecommendationPresets)}}),getRecommendationPreview:preview,saveRecommendationPresets:save}
   render(<Recommendations/>)
   await waitFor(()=>expect(preview).toHaveBeenCalledTimes(1))
-  fireEvent.change(screen.getByRole('spinbutton',{name:'Favorites'}),{target:{value:'2'}})
+  const weights=screen.getByRole('spinbutton',{name:'Favorites'})
+  const previewPanel=screen.getByRole('region',{name:'Live recommendation preview'})
+  expect(weights.compareDocumentPosition(previewPanel)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  fireEvent.change(weights,{target:{value:'2'}})
   fireEvent.change(screen.getByRole('spinbutton',{name:'Favorites'}),{target:{value:'3'}})
   await waitFor(()=>expect(preview).toHaveBeenCalledTimes(2))
   expect(pending[1].payload).toMatchObject({mode:'discovery',weights:{favoriteWeight:3}})

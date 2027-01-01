@@ -57,7 +57,7 @@ const formatBytes = (value) => {
   return `${scaled.toFixed(index === 0 ? 0 : scaled >= 10 ? 1 : 2)} ${units[index]}`
 }
 
-export default function UpdateModal({ game, open, onClose, onQueued, session = null, queueContext = null, docked = false }) {
+export default function UpdateModal({ game, open, onClose, onQueued, session = null, queueContext = null, docked = false, wishlist = false }) {
   // Loading, error and links live per tab, so a failed fetch on one tab does not clear the other.
   const [bySource, setBySource] = useState(freshEntries)
   const [activeSource, setActiveSource] = useState('f95')
@@ -184,7 +184,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
   const queueDownload = async (link, url, host, stale = () => false) => {
     // A gate may take minutes; never enqueue a title updated during the wait.
     if(session?.validate&&!await session.validate()){
-      if(!stale())setActiveError('This title no longer has an available update. Skip or check again.')
+      if(!stale())setActiveError(wishlist?'This title is no longer eligible for download. Skip or check again.':'This title no longer has an available update. Skip or check again.')
       return
     }
     if(stale())return
@@ -232,7 +232,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
         // string rather than null, so testing it here was wrong — the main
         // process normalises the id and downgrades this to 'add' when there is no
         // library record, which keeps that rule in one place.
-        onComplete: 'replace',
+        onComplete: wishlist ? 'add' : 'replace',
       })
       // Closed while the enqueue was in flight: the item is queued, but a run
       // the user already stopped must not be stepped forward by it.
@@ -332,7 +332,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
         if (event.target === event.currentTarget) onClose?.()
       }}
     >
-      <div aria-label={docked?"Update Queue":undefined} role={docked?"region":undefined}
+      <div aria-label={docked?(wishlist?'Wishlist Download Queue':'Update Queue'):undefined} role={docked?"region":undefined}
         className={`w-full max-w-xl ${docked?"max-h-[40vh] pointer-events-auto shadow-lg":"max-h-[85vh] sm:max-h-[80vh] shadow-2xl"} flex flex-col rounded-lg border border-border bg-primary overflow-hidden`}>
         <div className="px-4 py-3 border-b border-border flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -342,7 +342,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
                 fetched links. min-w-0 + truncate on the h2 keeps a long title
                 from pushing the icon off the row. */}
             <div className="flex items-center gap-2 min-w-0">
-              <h2 className="text-base text-text truncate">Update {title}</h2>
+              <h2 className="text-base text-text truncate">{wishlist?'Download':'Update'} {title}</h2>
               {/* Only when there is somewhere to go. A button that silently does
                   nothing is worse than no button - the same reasoning as the
                   "Open thread" fallback in the empty state below. */}

@@ -10,6 +10,9 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 - Add opt-in metadata tag rules in Tags settings: combine exact metadata conditions with AND/OR, review affected unique Library and Browse titles before saving, and display generated tags separately from manual/source tags. Rules are reversible and inferred storefront content ratings do not count as verified censorship (#637).
 
+- Add a Wishlist Download Queue under Queues to review uninstalled wishlisted titles with the existing floating mirror chooser, skipping installed, already queued or inaccessible titles. Wishlist flags remain until successful installation, including matched provider aliases.
+- Place recommendation weight controls first (left on wide windows, above on narrow windows) and the live preview second (#632).
+
 - Add a dedicated Tags settings page with searchable canonical tag identities, source-scoped aliases, crown-selected personal leader spelling, reusable tag descriptions and ratings/favorites. Reviewed exact defaults and separate size categories use a local read-only baseline; preview semantic changes, choose conflicting preferences explicitly and undo without rewriting provider tags or discarding personal notes. Catalog, library filters/search and recommendations share normalized identities; a display-only leader change does not rebuild the tag index (#636).
 
 - Add ten clarified provider tag definitions and improve nine existing factual glossary explanations without merging tag identities or changing personal descriptions (#601 follow-up).

@@ -216,6 +216,7 @@ const App = () => {
   // chooser closes the moment a choice is made and the run outlives it.
   const [updateAllOpen, setUpdateAllOpen] = useState(false)
   const [updateQueuePreset,setUpdateQueuePreset]=useState('update-personal')
+  const [wishlistDownloadQueue,setWishlistDownloadQueue]=useState(false)
   const updateQueueOriginRef=useRef(null)
   const updateQueueDockRef=useRef(null)
   // Temporary queue review changes only the detail pane, not saved history.
@@ -240,6 +241,9 @@ const App = () => {
   const loadUpdateQueueGame=useCallback(async id=>normalizeGameForRenderer(await window.electronAPI.getGame(id)),[])
   const loadUpdateQueueCandidates=useCallback(rows=>window.electronAPI.getUpdateQueueCandidates(rows?.map(game=>game.record_id??game.recordId??game.localRecordId)),[])
   const loadUpdateQueue=useCallback(preset=>window.electronAPI.getUpdateQueue(preset),[])
+  const loadWishlistDownloadQueue=useCallback(()=>window.electronAPI.getWishlistDownloadQueue(),[])
+  const loadWishlistDownloadGame=useCallback(async id=>normalizeGameForRenderer(await window.electronAPI.getWishlistDownloadGame(id)),[])
+  const validateWishlistDownload=useCallback(game=>window.electronAPI.validateWishlistDownloadGame(game.record_id),[])
   useEffect(()=>{
     const origin=updateQueueOriginRef.current
     if(origin?.currentRecordId!=null&&String(selectedGame?.record_id)!==String(origin.currentRecordId)){
@@ -981,7 +985,7 @@ const App = () => {
   const updateModalDiscoveryRef = useRef(null)
   const openUpdateModal = useCallback((game) => {
     if (!game) return
-    if(updateQueueOriginRef.current){document.querySelector('[aria-label="Update Queue"]')?.querySelector('button:not(:disabled)')?.focus();return}
+    if(updateQueueOriginRef.current){document.querySelector('[aria-label="Update Queue"], [aria-label="Wishlist Download Queue"]')?.querySelector('button:not(:disabled)')?.focus();return}
     const session = detailGalleryRef.current
     updateModalDiscoveryRef.current = session?.kind === 'discovery' && session.mode === 'discovery' && detailGalleryKey(session.game) === detailGalleryKey(game) ? {query:session.query,event:queueEventContext(session)} : null
     setUpdateModalGame(game)
@@ -1337,7 +1341,8 @@ const App = () => {
   // launched there, but Library filters never accidentally restrict Discovery.
   const startQueue = useCallback((mode,preset) => {
     if(updateQueueOriginRef.current||detailGalleryRef.current?.busy)return
-    if(mode==='update'){
+    if(mode==='update'||mode==='wishlist-download'){
+      setWishlistDownloadQueue(mode==='wishlist-download')
       const choices=presetsForMode(recommendationPresets,'update')
       updateQueueOriginRef.current={game:selectedGame,gallery:detailGalleryRef.current,scroll:detailScrollRef.current?.scrollTop||0,libraryScroll:libraryScrollTopRef.current||0}
       setDetailGallery(null)
@@ -3420,7 +3425,7 @@ const App = () => {
           )}
           </div>
           {updateAllOpen&&<div ref={updateQueueDockRef} data-testid="update-queue-overlay" className="absolute inset-x-0 bottom-0 z-40 pointer-events-none px-3 py-2">
-            <UpdateAllSession open preset={updateQueuePreset} loadQueue={loadUpdateQueue} loadGame={loadUpdateQueueGame} loadCandidates={loadUpdateQueueCandidates} onCurrent={showUpdateQueueGame} onClose={closeUpdateQueue}/>
+            <UpdateAllSession open wishlist={wishlistDownloadQueue} preset={updateQueuePreset} loadQueue={wishlistDownloadQueue?loadWishlistDownloadQueue:loadUpdateQueue} loadGame={wishlistDownloadQueue?loadWishlistDownloadGame:loadUpdateQueueGame} loadCandidates={wishlistDownloadQueue?null:loadUpdateQueueCandidates} validateGame={wishlistDownloadQueue?validateWishlistDownload:null} onCurrent={showUpdateQueueGame} onClose={closeUpdateQueue}/>
           </div>}
           {/* Page-fetch indicator. This has to render as a SIBLING of the grid,
               not inside the empty-state branch: once the first page resolves,

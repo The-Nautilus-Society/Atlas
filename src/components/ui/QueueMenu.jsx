@@ -15,6 +15,7 @@ export default function QueueMenu({children,placement,presets,browseAvailable,on
     mode === 'discovery' && !browseAvailable ? [] : presetsForMode(presets,mode).map(preset => ({
       id:preset.id,label:preset.name,group,icon,description:preset.description || group,
     })))
+  items.unshift({id:'queue:wishlist-download',label:'Wishlist Download Queue',group:'Wishlist',icon:'fas fa-download',description:'Review uninstalled wishlisted titles'})
   return <ActionMenu placement={placement === 'sidebar' ? 'sidebarTop' : placement} items={items} label="Queues" fitViewport
-    onSelect={id=>{const preset=presets.find(p=>p.id===id); if (preset) onSelect?.(presetMode(preset),id)}}>{children}</ActionMenu>
+    onSelect={id=>{if(id==='queue:wishlist-download'){onSelect?.('wishlist-download');return}const preset=presets.find(p=>p.id===id); if (preset) onSelect?.(presetMode(preset),id)}}>{children}</ActionMenu>
 }

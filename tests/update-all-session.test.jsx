@@ -224,10 +224,11 @@ test('the walkthrough preserves the backend preset order without resorting it by
   render(<UpdateAllSession open preset="update-favorites" loadQueue={loadQueue} onCurrent={onCurrent}/>)
   await screen.findByText('Update Beta')
   expect(loadQueue).toHaveBeenCalledExactlyOnceWith('update-favorites')
-  expect(onCurrent.mock.lastCall[0]).toMatchObject({record_id:2})
+  // The detail observer runs in an effect, after the visible heading renders.
+  await waitFor(()=>expect(onCurrent).toHaveBeenLastCalledWith(expect.objectContaining({record_id:2})))
   fireEvent.click(screen.getByText('Skip'))
   await screen.findByText('Update Alpha')
-  expect(onCurrent.mock.lastCall[0]).toMatchObject({record_id:1})
+  await waitFor(()=>expect(onCurrent).toHaveBeenLastCalledWith(expect.objectContaining({record_id:1})))
 })
 
 test('authoritative startup membership excludes missing records and includes overlooked older installs',async()=>{
@@ -261,4 +262,45 @@ test('failed eligibility check does not fall back to optimistic membership and c
   fireEvent.click(screen.getByRole('button',{name:'Retry'}))
   await screen.findByText('Update Alpha')
   expect(loadQueue).toHaveBeenCalledTimes(2)
+})
+
+test('wishlist uses the same visual chooser without update eligibility or automatic enqueue',async()=>{
+  const rows=[{record_id:'wishlist:1',title:'First sample',f95_id:1},{record_id:'wishlist:2',title:'Second sample',f95_id:2}]
+  const onClose=vi.fn(),onCurrent=vi.fn(),validateGame=vi.fn(async()=>true)
+  window.electronAPI.downloadsEnqueue=vi.fn()
+  render(<FixtureSession open wishlist games={rows} loadGame={async id=>rows.find(g=>g.record_id===id)} validateGame={validateGame} onCurrent={onCurrent} onClose={onClose}/>)
+  await screen.findByText('Download First sample')
+  expect(screen.getByRole('region',{name:'Wishlist Download Queue'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Skip',exact:true}))
+  await screen.findByText('Download Second sample')
+  fireEvent.click(screen.getByRole('button',{name:'Previous'}))
+  await screen.findByText('Download First sample')
+  fireEvent.click(screen.getByRole('button',{name:'Stop checking'}))
+  await screen.findByText('Stopped reviewing wishlist')
+  expect(window.electronAPI.downloadsEnqueue).not.toHaveBeenCalled()
+  expect(validateGame).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Done'}))
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+test('wishlist mirror selection rechecks eligibility, adds a new install and leaves wishlist flags alone',async()=>{
+  const row={record_id:'wishlist:3',title:'Sample',f95_id:3,catalog_ref:'catalog:3',localRecordId:30}
+  const validateGame=vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  window.electronAPI.updateLinksGet.mockResolvedValue({ok:true,threadId:3,links:[{
+    url:'https://pixel.example.invalid/sample',host:'pixeldrain.com',group:'Sample build',label:'Download',platforms:[]}]})
+  window.electronAPI.downloadsResolveMasked=vi.fn().mockResolvedValue({ok:true,url:'https://example.invalid/file',host:'pixeldrain.com'})
+  window.electronAPI.downloadsEnqueue=vi.fn().mockResolvedValue({success:true,item:{}})
+  window.electronAPI.removeWishlistEntry=vi.fn()
+  render(<FixtureSession open wishlist games={[row]} loadGame={async()=>row} validateGame={validateGame}/>)
+  const mirror=await screen.findByText('pixeldrain.com')
+  expect(window.electronAPI.downloadsEnqueue).not.toHaveBeenCalled()
+  fireEvent.click(mirror)
+  await screen.findByText('This title is no longer eligible for download. Skip or check again.')
+  expect(window.electronAPI.downloadsEnqueue).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Try again'}))
+  fireEvent.click(await screen.findByText('pixeldrain.com'))
+  await waitFor(()=>expect(window.electronAPI.downloadsEnqueue).toHaveBeenCalledOnce())
+  expect(window.electronAPI.downloadsEnqueue.mock.calls[0][0]).toMatchObject({recordId:30,catalogRef:'catalog:3',onComplete:'add'})
+  expect(window.electronAPI.removeWishlistEntry).not.toHaveBeenCalled()
+  await screen.findByText('Finished reviewing wishlist')
 })

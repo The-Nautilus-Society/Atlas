@@ -90,8 +90,7 @@ export default function Recommendations({onOpenTags}) {
       </select>
     </label>
     {current.description && <p className="text-muted">{current.description}</p>}
-    <div className="grid grid-cols-1 md:grid-cols-[minmax(210px,0.85fr)_minmax(0,1fr)] gap-3 items-start">
-      <RecommendationPreview mode={presetMode(current)} weights={draft}/>
+    <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(210px,0.85fr)] gap-3 items-start">
       <div className="space-y-4 min-w-0">
     {groups.filter(([id])=>recommendationFields.some(field=>field.group===id && (field.mode || 'discovery')===presetMode(current))).map(([id,label])=><section key={id} className="border border-border rounded p-3 space-y-2">
       <h3 className="font-semibold">{label}</h3>
@@ -119,6 +118,7 @@ export default function Recommendations({onOpenTags}) {
     </div>
     {message && <p role="status" className="text-sm">{message}</p>}
       </div>
+      <RecommendationPreview mode={presetMode(current)} weights={draft}/>
     </div>
     </>
   </div>
