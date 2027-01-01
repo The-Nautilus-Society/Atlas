@@ -43,10 +43,20 @@ export function detailKeyDirection(event, { blocked = false } = {}) {
 // Rank a small window of catalog keys at a time. The active card is hydrated
 // from live data; queued keys are not cached metadata, and no action uses a
 // changing absolute offset when a wishlist/blacklist shrinks the result set.
-export function createDiscoverySession(query, recommendedOrder = false, recommendationPreset = null) {
-  return { recommendedOrder, recommendationPreset, kind: 'discovery', query, seen: new Set(), unavailable: new Set(),
+export function createDiscoverySession(query, recommendedOrder = false, recommendationPreset = null, mode = 'discovery', standalone = false) {
+  return { mode, standalone, eventSession: crypto.randomUUID(), recommendedOrder, recommendationPreset, kind: 'discovery', query, seen: new Set(), unavailable: new Set(),
     queue: [], ranked: false, game: null, index: 0, total: 0 }
 }
+
+// Local records keep their own identity, never a fake catalog card.
+const queueKey = (session, row) => session.mode === 'play' || session.mode === 'cleanup'
+  ? (row?.record_id == null ? null : String(row.record_id)) : row?.catalogKey
+
+export const queueEventContext = session => session?.game ? {
+  sessionId:session.eventSession,mode:session.mode || 'discovery',
+  preset:session.recommendationPreset || 'browse',
+  titleKey:session.mode === 'play' || session.mode === 'cleanup' ? 'local:'+queueKey(session,session.game) : queueKey(session,session.game),
+} : null
 
 export async function loadDiscoveryStep(session, fetchPage) {
   let queue = session.queue.filter(key => !session.seen.has(key))
@@ -54,7 +64,7 @@ export async function loadDiscoveryStep(session, fetchPage) {
   let ranked = session.ranked
   let total = session.total
   const complete = row => ({ ...session, queue, unavailable, ranked, busy: false, advancePending: false,
-    game: row ? { ...normalizeGameForRenderer(row), isCatalogEntry: true, isMetadataOnly: true } : null,
+    game: row ? { ...normalizeGameForRenderer(row), ...(session.mode === 'play' || session.mode === 'cleanup' ? {} : {isCatalogEntry: true, isMetadataOnly: true}) } : null,
     index: session.seen.size, total })
   const rowsOf = result => Array.isArray(result) ? result : result?.games || []
 
@@ -66,13 +76,13 @@ export async function loadDiscoveryStep(session, fetchPage) {
       ranked = true
       const rows = rowsOf(result)
       // A cold catalog index still uses the original Browse-order fallback.
-      const candidates = Array.isArray(result?.candidateKeys) ? result.candidateKeys : rows.map(game => game?.catalogKey)
+      const candidates = Array.isArray(result?.candidateKeys) ? result.candidateKeys : rows.map(game => queueKey(session,game))
       queue = [...new Set(candidates)].filter(key => key && !session.seen.has(key) && !unavailable.has(key))
       total = session.seen.size + (Number(result?.total) || queue.length)
       if (!queue.length) return complete(null)
       // The index path already hydrated the first candidate against live data
       // in this request. Never re-use the other cards from a fallback page.
-      const first = rows.find(game => game?.catalogKey === queue[0])
+      const first = rows.find(game => queueKey(session,game) === queue[0])
       if (first) {
         queue.shift()
         return complete(first)
@@ -84,7 +94,7 @@ export async function loadDiscoveryStep(session, fetchPage) {
     const key = queue.shift()
     const result = await fetchPage({ ...session.query, offset: 0, limit: 50, includeTotal: false,
       options: { hydrateKeys: [key] } })
-    const row = rowsOf(result).find(game => game?.catalogKey === key)
+    const row = rowsOf(result).find(game => queueKey(session,game) === key)
     if (row) return complete(row)
     unavailable.add(key)
     total = Math.max(session.seen.size, total - 1)
@@ -94,9 +104,9 @@ export async function loadDiscoveryStep(session, fetchPage) {
 // Re-evaluate the actual current title with all of the original filters,
 // including provider access and acquisition, before a persistent decision.
 export async function discoveryCandidateEligible(session, fetchPage) {
-  const key = session.game?.catalogKey
+  const key = queueKey(session,session.game)
   if (!key) return false
   const result = await fetchPage({ ...session.query, offset: 0, limit: 50, includeTotal: false,
     options: { hydrateKeys: [key] } })
-  return (Array.isArray(result) ? result : result?.games || []).some(game => game.catalogKey === key)
+  return (Array.isArray(result) ? result : result?.games || []).some(game => queueKey(session,game) === key)
 }

@@ -75,6 +75,12 @@ export function getNavItems({
       },
     } : null,
     {
+      name: 'Queues',
+      group: 'main',
+      viewBox: '0 0 24 24',
+      path: ['<path d="M4 4h16v3H4zM4 10h10v3H4zM4 16h10v3H4zM16 10l6 5-6 5z"/>'],
+    },
+    {
       name: 'Favorites',
       group: 'main',
       path: [
@@ -158,7 +164,9 @@ export function getNavItems({
 // (detail metadata clicks) switch modes without a rail click, and a stale
 // flag kept both lit at once. Everything else follows the click flag;
 // List is a view toggle, not a destination, so it never highlights.
-export function navItemIsActive(itemName, { libraryMode = 'local', favoritesActive = false, collectionsActive = false, downloadsActive = false, selected = null } = {}) {
+export function navItemIsActive(itemName, { libraryMode = 'local', favoritesActive = false, collectionsActive = false, downloadsActive = false, queuesActive = false, selected = null } = {}) {
+  if (itemName === 'Queues') return queuesActive
+  if (queuesActive && ['Library','Browse','Favorites','Collections','Downloads'].includes(itemName)) return false
   if (itemName === 'Downloads') return downloadsActive
   // Downloads is a full view over the library, so the destination buttons
   // must go dark while it is current even though libraryMode stays 'local'.

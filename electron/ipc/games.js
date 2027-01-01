@@ -1,6 +1,9 @@
 'use strict'
 
 const { resolveRecommendationWeights } = require('../config/recommendationPresets')
+const {getLocalQueue} = require('../db/localQueues')
+const {recordQueueEvent} = require('../db/queueEvents')
+const dbModule = require('../db')
 
 const { readBrowseBlacklist, editBrowseBlacklist, applyBrowseBlacklist } = require('../config/browseBlacklistRules')
 const { writeConfigAtomic } = require('../config/writeConfigAtomic')
@@ -534,6 +537,24 @@ function registerGamesHandlers(ctx) {
     return await withMedia(games)
   })
 
+  // Local queue candidates use real installed paths even when Browse is opted
+  // out. Hydrate a single chosen record, not artwork for the entire library.
+  ipcMain.handle('get-local-queue', async (_, args = {}) => {
+    if (!['play','cleanup'].includes(args.mode)) return {candidateKeys:[],games:[],total:0}
+    const weights = resolveRecommendationWeights(ctx.appConfig?.Recommendations?.presets,args.preset,args.mode)
+    const result = await getLocalQueue(dbModule.db,{mode:args.mode,weights,
+      hydrateKeys:args.hydrateKeys,excludedKeys:args.excludedKeys})
+    const id = Number(result.candidateKeys[0])
+    const game = id ? await getGame(id,getAssetBasePath(),process.defaultApp,getMediaStorageMode()) : null
+    return {...result,games:game ? [await withMedia(game)] : []}
+  })
+
+  // Tags for dashboard history are fixed identifiers, not arbitrary telemetry.
+  ipcMain.handle('record-queue-event', async (_,event) => ({
+    success:await recordQueueEvent(dbModule.db,event),
+  }))
+
+  // The direct launcher still uses the same source access and acquisition filters.
   ipcMain.handle('get-catalog-games', async (event, args = {}) => {
     if (!BROWSE_MODE_ENABLED) {
       return { games: [], offset: 0, hasMore: false, total: 0 }

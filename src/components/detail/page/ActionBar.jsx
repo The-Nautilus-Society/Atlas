@@ -497,17 +497,24 @@ export default function ActionBar({
         </div>
       </div>
       {compact && personalRatingsError && <div className="px-4 pb-1 text-xs text-danger" role="alert">{personalRatingsError}</div>}
-      {navigation?.discovery && (
-        <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-xs border-t border-border/50" aria-label="Discovery Queue actions">
-          <span className="mr-2 text-muted tabular-nums" aria-live="polite">Discovery {navigation.index + 1} / {navigation.total}</span>
+      {(navigation?.discovery || navigation?.queueMode) && (
+        <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-xs border-t border-border/50" aria-label={navigation.discovery ? "Discovery Queue actions" : navigation.queueMode === 'play' ? "Play Queue actions" : "Cleanup Review actions"}>
+          <span className="mr-2 text-muted tabular-nums" aria-live="polite">{navigation.discovery ? 'Discovery' : navigation.queueMode === 'play' ? 'Play' : 'Cleanup'} {navigation.index + 1} / {navigation.total}</span>
           {navigation.advancePending ? (
             <button type="button" disabled={navigation.busy} onClick={navigation.onRetry} className="rounded px-3 py-1 bg-button hover:bg-buttonHover disabled:opacity-40 text-text">{navigation.busy ? 'Loading next…' : 'Retry Next'}</button>
-          ) : (
+          ) : navigation.discovery ? (
             <>
               <button type="button" disabled={navigationBlocked || navigation.busy || !discoveryActions?.canWishlist} onClick={discoveryActions?.wishlist} className="rounded px-3 py-1 bg-accent hover:bg-accentHover text-white disabled:opacity-40">Wishlist</button>
               <button type="button" disabled={navigationBlocked || navigation.busy || !discoveryActions?.canDownload} onClick={discoveryActions?.download} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40" title={discoveryActions?.canDownload ? 'Choose a build and mirror' : 'No downloadable thread is linked'}>Download</button>
               <button type="button" disabled={navigationBlocked || navigation.busy} onClick={navigation.onSkip} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">Skip</button>
               <button type="button" disabled={navigationBlocked || navigation.busy || !discoveryActions?.canBlacklist} onClick={discoveryActions?.blacklist} className="rounded px-3 py-1 bg-danger text-white disabled:opacity-40" title="Hide title from Browse; undo in Settings > Blacklist">Blacklist</button>
+            </>
+          ) : (
+            <>
+              {navigation.queueMode === 'cleanup' && <span className="text-muted">Review only · use the existing title actions to manage files.</span>}
+              {navigation.queueMode === 'play' && <button type="button" disabled={navigationBlocked || navigation.busy || !canLaunch} onClick={onLaunch} className="rounded px-3 py-1 bg-accent text-white disabled:opacity-40">Play</button>}
+              <button type="button" disabled={navigationBlocked || navigation.busy} onClick={navigation.onKeep} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">{navigation.queueMode === 'cleanup' ? 'Keep & next' : 'Next'}</button>
+              <button type="button" disabled={navigationBlocked || navigation.busy} onClick={navigation.onSkip} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">Skip</button>
             </>
           )}
           <button type="button" onClick={navigation.onExit} className="rounded px-3 py-1 border border-border hover:bg-secondary text-text">Exit Queue</button>

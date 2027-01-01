@@ -93,6 +93,56 @@ const validateCatalogVersion = (versions, row, paths) => {
   })
 }
 
+// Local queues need exact installed paths but not provider aliases or catalog rows.
+const readLocalVersionScope = async (db, recordIds, complete = false) => {
+  const versionsByRecord = new Map()
+  const installedVersionsByRecord = new Map()
+  if (recordIds.length) {
+    const rows = await all(db, `SELECT v.record_id, v.rowid AS version_id, v.version,
+      v.game_path, v.exec_path, v.source, v.source_app_id, v.playstate, v.folder_size, v.version_playtime, v.last_played, g.selected_version_id
+      FROM versions v JOIN games g ON g.record_id = v.record_id
+      WHERE v.record_id IN (SELECT value FROM json_each(?))
+      ORDER BY v.date_added DESC, v.rowid DESC`, [JSON.stringify(recordIds)])
+    for (const row of rows) {
+      if (!versionsByRecord.has(row.record_id)) versionsByRecord.set(row.record_id, [])
+      versionsByRecord.get(row.record_id).push(row)
+    }
+    let cache = pathValidationByDb.get(db)
+    if (!cache) pathValidationByDb.set(db, cache = new Map())
+    // Prune deleted versions on a complete snapshot; narrow page
+    // hydration must not evict unrelated records.
+    if (complete) {
+      for (const [recordId, versions] of cache) {
+        const liveIds = new Set((versionsByRecord.get(recordId) || []).map(row => row.version_id))
+        for (const versionId of versions.keys()) {
+          if (!liveIds.has(versionId)) versions.delete(versionId)
+        }
+        if (!versions.size) cache.delete(recordId)
+      }
+    }
+    // Capture each record's map before yielding. Invalidating it during a
+    // scan leaves the old map detached rather than resurrecting stale results.
+    const scanCaches = new Map()
+    for (const recordId of versionsByRecord.keys()) {
+      if (!cache.has(recordId)) cache.set(recordId, new Map())
+      scanCaches.set(recordId, cache.get(recordId))
+    }
+    const paths = new Map()
+    // Bound concurrent filesystem probes; repeated requests never hold the
+    // main process in thousands of synchronous network-drive stat calls.
+    for (let i = 0; i < rows.length; i += 32) {
+      const checked = await Promise.all(rows.slice(i, i + 32).map(row =>
+        validateCatalogVersion(scanCaches.get(row.record_id), row, paths)))
+      for (const row of checked.filter(Boolean)) {
+        if (!installedVersionsByRecord.has(row.record_id)) installedVersionsByRecord.set(row.record_id, [])
+        installedVersionsByRecord.get(row.record_id).push(row)
+      }
+    }
+  }
+
+  return {versionsByRecord, installedVersionsByRecord}
+}
+
 // Read only the local records and referenced paths; never copy catalog data or
 // persist path state. Check actual paths (including the executable, if set)
 // rather than the presence of a saved path or a Steam/GOG ownership row.
@@ -174,53 +224,10 @@ const readCatalogLibraryScope = async (db, { validate = true, keys = null, index
     }
   }
 
-  const versionsByRecord = new Map()
-  const installedVersionsByRecord = new Map()
   const recordIds = includeUnmapped
     ? (await all(db, 'SELECT record_id FROM games')).map(row => row.record_id)
     : [...new Set([...recordsByKey.values()].flatMap((ids) => [...ids]))]
-  if (validate && recordIds.length) {
-    const rows = await all(db, `SELECT v.record_id, v.rowid AS version_id, v.version,
-      v.game_path, v.exec_path, v.source, v.source_app_id, g.selected_version_id
-      FROM versions v JOIN games g ON g.record_id = v.record_id
-      WHERE v.record_id IN (SELECT value FROM json_each(?))
-      ORDER BY v.date_added DESC, v.rowid DESC`, [JSON.stringify(recordIds)])
-    for (const row of rows) {
-      if (!versionsByRecord.has(row.record_id)) versionsByRecord.set(row.record_id, [])
-      versionsByRecord.get(row.record_id).push(row)
-    }
-    let cache = pathValidationByDb.get(db)
-    if (!cache) pathValidationByDb.set(db, cache = new Map())
-    // Prune deleted versions on a complete snapshot; narrow page
-    // hydration must not evict unrelated records.
-    if (!wanted) {
-      for (const [recordId, versions] of cache) {
-        const liveIds = new Set((versionsByRecord.get(recordId) || []).map(row => row.version_id))
-        for (const versionId of versions.keys()) {
-          if (!liveIds.has(versionId)) versions.delete(versionId)
-        }
-        if (!versions.size) cache.delete(recordId)
-      }
-    }
-    // Capture each record's map before yielding. Invalidating it during a
-    // scan leaves the old map detached rather than resurrecting stale results.
-    const scanCaches = new Map()
-    for (const recordId of versionsByRecord.keys()) {
-      if (!cache.has(recordId)) cache.set(recordId, new Map())
-      scanCaches.set(recordId, cache.get(recordId))
-    }
-    const paths = new Map()
-    // Bound concurrent filesystem probes; repeated requests never hold the
-    // main process in thousands of synchronous network-drive stat calls.
-    for (let i = 0; i < rows.length; i += 32) {
-      const checked = await Promise.all(rows.slice(i, i + 32).map(row =>
-        validateCatalogVersion(scanCaches.get(row.record_id), row, paths)))
-      for (const row of checked.filter(Boolean)) {
-        if (!installedVersionsByRecord.has(row.record_id)) installedVersionsByRecord.set(row.record_id, [])
-        installedVersionsByRecord.get(row.record_id).push(row)
-      }
-    }
-  }
+  const {versionsByRecord, installedVersionsByRecord} = await readLocalVersionScope(db, validate ? recordIds : [], validate && !wanted)
 
   const installedByKey = new Map()
   const totalVersionsByKey = new Map()
@@ -283,4 +290,4 @@ const applyCatalogLibraryScope = (game, scope) => {
   }
 }
 
-module.exports = { needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope, catalogScopePredicate, applyCatalogLibraryScope, invalidateCatalogPathValidation }
+module.exports = { readLocalVersionScope, needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope, catalogScopePredicate, applyCatalogLibraryScope, invalidateCatalogPathValidation }

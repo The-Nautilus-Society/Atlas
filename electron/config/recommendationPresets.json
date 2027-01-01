@@ -134,6 +134,156 @@
       "step": 0.05,
       "group": "signal",
       "description": "Boost newer releases, fading over 180 days."
+    },
+    {
+      "key": "playFavorite",
+      "label": "Favorites first",
+      "default": 2,
+      "max": 6,
+      "step": 0.1,
+      "group": "play",
+      "description": "Favor games you have marked as favorites.",
+      "mode": "play"
+    },
+    {
+      "key": "playRating",
+      "label": "Personal rating",
+      "default": 2,
+      "max": 6,
+      "step": 0.1,
+      "group": "play",
+      "description": "Boost high local ratings; unrated titles are neutral.",
+      "mode": "play"
+    },
+    {
+      "key": "playUnplayed",
+      "label": "Unplayed",
+      "default": 2,
+      "max": 6,
+      "step": 0.1,
+      "group": "play",
+      "description": "Prioritize titles with no recorded playtime.",
+      "mode": "play"
+    },
+    {
+      "key": "playResume",
+      "label": "In-progress titles",
+      "default": 1,
+      "max": 6,
+      "step": 0.1,
+      "group": "play",
+      "description": "Boost played or on-hold titles that are not finished.",
+      "mode": "play"
+    },
+    {
+      "key": "playPlanned",
+      "label": "Planned",
+      "default": 1,
+      "max": 6,
+      "step": 0.1,
+      "group": "play",
+      "description": "Boost titles you explicitly plan to play.",
+      "mode": "play"
+    },
+    {
+      "key": "playCompleted",
+      "label": "Completed releases",
+      "default": 0.75,
+      "max": 4,
+      "step": 0.1,
+      "group": "play",
+      "description": "Boost titles whose development is complete.",
+      "mode": "play"
+    },
+    {
+      "key": "cleanupStorage",
+      "label": "Installed storage",
+      "default": 2,
+      "max": 6,
+      "step": 0.1,
+      "group": "cleanup",
+      "description": "Prioritize larger recorded installed sizes; unknown sizes are neutral.",
+      "mode": "cleanup"
+    },
+    {
+      "key": "cleanupAbandoned",
+      "label": "Abandoned releases",
+      "default": 1.5,
+      "max": 6,
+      "step": 0.1,
+      "group": "cleanup",
+      "description": "Prioritize titles marked abandoned by their source.",
+      "mode": "cleanup"
+    },
+    {
+      "key": "cleanupUnplayed",
+      "label": "Unplayed",
+      "default": 1,
+      "max": 6,
+      "step": 0.1,
+      "group": "cleanup",
+      "description": "Prioritize titles with no recorded playtime or progress.",
+      "mode": "cleanup"
+    },
+    {
+      "key": "cleanupDropped",
+      "label": "Dropped",
+      "default": 2,
+      "max": 6,
+      "step": 0.1,
+      "group": "cleanup",
+      "description": "Prioritize explicitly dropped titles.",
+      "mode": "cleanup"
+    },
+    {
+      "key": "cleanupRating",
+      "label": "Low personal rating",
+      "default": 3,
+      "max": 6,
+      "step": 0.1,
+      "group": "cleanup",
+      "description": "Prioritize low local ratings. Unrated titles are neutral; high ratings lower the score.",
+      "mode": "cleanup"
+    },
+    {
+      "key": "cleanupFavorite",
+      "label": "Protect favorites",
+      "default": 4,
+      "max": 6,
+      "step": 0.1,
+      "group": "cleanup",
+      "description": "Reduce priority for favorited titles. This is a review queue, not automatic deletion.",
+      "mode": "cleanup"
+    },
+    {
+      "key": "cleanupLowLikes",
+      "label": "Low online likes",
+      "default": 0.25,
+      "max": 2,
+      "step": 0.1,
+      "group": "cleanup",
+      "description": "Weak signal from known likes on established releases only. Missing/new data is neutral.",
+      "mode": "cleanup"
+    },
+    {
+      "key": "cleanupLowViews",
+      "label": "Low online views",
+      "default": 0.15,
+      "max": 2,
+      "step": 0.1,
+      "group": "cleanup",
+      "description": "Weak signal from known views on established releases only. Missing/new data is neutral.",
+      "mode": "cleanup"
+    },
+    {
+      "key": "cleanupOnlineRating",
+      "label": "Low online rating (unverified vote count)",
+      "default": 0,
+      "max": 0.5,
+      "step": 0.1,
+      "group": "cleanup",
+      "description": "Optional weak signal only; source averages lack verified review counts. Never used for ordinary recommendations.",
+      "mode": "cleanup"
     }
   ],
   "presets": [
@@ -211,6 +361,65 @@
         "recencyWeight": 1.5,
         "likesWeight": 0.25,
         "commonTagWeight": 0.2
+      }
+    },
+    {
+      "id": "play-backlog",
+      "name": "Backlog First",
+      "mode": "play",
+      "description": "Find promising installed titles you have not started.",
+      "weights": {}
+    },
+    {
+      "id": "play-continue",
+      "name": "Continue Playing",
+      "mode": "play",
+      "description": "Return to unfinished titles you started.",
+      "weights": {
+        "playResume": 5,
+        "playUnplayed": 0.25,
+        "playPlanned": 0.5
+      }
+    },
+    {
+      "id": "play-favorites",
+      "name": "Favorite Backlog",
+      "mode": "play",
+      "description": "Play favorites and highly rated unfinished titles first.",
+      "weights": {
+        "playFavorite": 5,
+        "playRating": 4,
+        "playUnplayed": 1
+      }
+    },
+    {
+      "id": "cleanup-balanced",
+      "name": "Cleanup Review",
+      "mode": "cleanup",
+      "description": "Balance space, play history and ratings; favorites are protected by the score.",
+      "weights": {}
+    },
+    {
+      "id": "cleanup-space",
+      "name": "Reclaim Space",
+      "mode": "cleanup",
+      "description": "Review large unused installations first.",
+      "weights": {
+        "cleanupStorage": 6,
+        "cleanupUnplayed": 2,
+        "cleanupFavorite": 6
+      }
+    },
+    {
+      "id": "cleanup-low-rated",
+      "name": "Low Rated & Dropped",
+      "mode": "cleanup",
+      "description": "Review poorly rated and dropped titles first.",
+      "weights": {
+        "cleanupStorage": 0.5,
+        "cleanupRating": 6,
+        "cleanupDropped": 5,
+        "cleanupFavorite": 6
       }
     }
   ]

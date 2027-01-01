@@ -2,15 +2,18 @@ import { startTransition, useState } from 'react'
 import { getNavItems, parseIconParts, navItemIsActive } from './navItems.js'
 import { useTheme } from '../../theme/ThemeProvider.jsx'
 import ImporterSourceMenu from '../importer/ImporterSourceMenu.jsx'
+import QueueMenu from './QueueMenu.jsx'
+import { builtInRecommendationPresets } from '../../utils/recommendationPresets.js'
 
 // Only view-switching destinations keep the accent bar after the pointer leaves.
-const VIEW_TABS = ['Library', 'Browse', 'Favorites', 'Collections', 'Downloads']
+const VIEW_TABS = ['Library', 'Browse', 'Queues', 'Favorites', 'Collections', 'Downloads']
 
 const Sidebar = ({
   onToggleGameList, onCheckDbUpdates, onGoHome, onBrowseCatalog, onOpenWishlist,
   onToggleSearchSidebar, onOpenCollections, showGameList, libraryMode = 'local',
   browseAvailable, favoritesActive = false, collectionsActive = false,
   onOpenDownloads, downloadsActive = false,
+  queuesActive = false, onStartQueue, recommendationPresets = builtInRecommendationPresets,
 }) => {
   const { navDisplayMode } = useTheme()
   const [selected, setSelected] = useState('Library')
@@ -56,7 +59,7 @@ const Sidebar = ({
     <div className="w-navSize bg-primary flex flex-col items-center min-w-[60px] py-[1px] fixed top-[70px] bottom-[40px] z-50">
       {railItems.map((item) => {
         if (item.spacer) return <div key="spacer" className="flex-1" />
-        const isActive = navItemIsActive(item.name, { libraryMode, favoritesActive, collectionsActive, downloadsActive, selected })
+        const isActive = navItemIsActive(item.name, { libraryMode, favoritesActive, collectionsActive, downloadsActive, queuesActive, selected })
         const isViewTab = VIEW_TABS.includes(item.name)
         const buttonContent = (
           <>
@@ -85,6 +88,12 @@ const Sidebar = ({
         const buttonClassName = `btn-shadow btn-glow w-full flex flex-col items-center justify-center gap-1 relative cursor-pointer group ${
           showText ? 'h-[56px] py-1.5' : 'h-[56px]'
         } ${isActive ? 'active' : ''}`
+        if (item.name === 'Queues') {
+          return <QueueMenu key={item.name} placement="sidebar" browseAvailable={browseAvailable} presets={recommendationPresets} onSelect={onStartQueue}>
+            {({toggle,buttonProps})=><button type="button" className={buttonClassName} title="Queues" data-tour="Queues"
+              {...buttonProps} onClick={toggle} onMouseEnter={()=>setHoveredItem(item.name)} onMouseLeave={()=>setHoveredItem(null)}>{buttonContent}</button>}
+          </QueueMenu>
+        }
         if (item.name === 'Add') {
           return (
             <ImporterSourceMenu key={item.name} placement="sidebar" onSelect={openImporterSource}>

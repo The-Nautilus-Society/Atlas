@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { builtInRecommendationPresets, recommendationFields, readRecommendationPresets } from '../../utils/recommendationPresets.js'
+import { builtInRecommendationPresets, recommendationFields, readRecommendationPresets, presetMode, presetsForMode } from '../../utils/recommendationPresets.js'
 
-const groups = [['seed','Learn from your library'],['match','Similarity'],['signal','Other signals']]
+const groups = [['seed','Learn from your library'],['match','Similarity'],['signal','Other signals'],['play','Play queue priorities'],['cleanup','Cleanup review priorities']]
 const button = 'px-3 py-1.5 rounded border border-border bg-button hover:bg-buttonHover disabled:opacity-40'
 const input = 'rounded border border-border bg-tertiary text-text px-2 py-1.5'
 
@@ -48,17 +48,17 @@ export default function Recommendations() {
   }
 
   return <div className="space-y-4 text-text">
-    <p className="text-muted">Tune the Recommended Browse sort and Discovery Queue. Your filters still apply; acquired and wishlisted titles stay excluded from Discovery. Related Titles keeps its own similarity ranking.</p>
+    <p className="text-muted">Tune Recommended Browse, Discovery, Play and Cleanup queues. Discovery still excludes acquired and wishlisted titles. Play focuses on unfinished installed titles; Cleanup only ranks candidates for manual review. Related Titles keeps its own similarity ranking.</p>
     <label className="flex items-center gap-3">Weight preset
       <select aria-label="Weight preset" className={input+' flex-1'} value={selected} disabled={busy} onChange={event=>{
         const next=presets.find(preset=>preset.id===event.target.value)
         setSelected(next.id); setDraft(next.weights); setMessage('')
       }}>
-        {presets.map(preset=><option key={preset.id} value={preset.id}>{preset.name}</option>)}
+        {[['discovery','Discovery / Browse'],['play','Play Queue'],['cleanup','Cleanup Review']].map(([mode,label])=><optgroup key={mode} label={label}>{presetsForMode(presets,mode).map(preset=><option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>)}
       </select>
     </label>
     {current.description && <p className="text-muted">{current.description}</p>}
-    {groups.map(([id,label])=><section key={id} className="border border-border rounded p-3 space-y-2">
+    {groups.filter(([id])=>recommendationFields.some(field=>field.group===id && (field.mode || 'discovery')===presetMode(current))).map(([id,label])=><section key={id} className="border border-border rounded p-3 space-y-2">
       <h3 className="font-semibold">{label}</h3>
       {recommendationFields.filter(field=>field.group===id).map(field=><label key={field.key} className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3">
         <span><span className="font-medium">{field.label}</span><span className="block text-xs text-muted">{field.description}</span></span>
@@ -71,15 +71,15 @@ export default function Recommendations() {
     </section>)}
     <div className="flex gap-2 flex-wrap">
       <button className={button} disabled={busy||!dirty} onClick={()=>save(presets.map(preset=>preset.id===selected ? {...preset,weights:draft}:preset),selected)}>Save changes</button>
-      <button className={button} disabled={busy} onClick={()=>setDraft((factory || builtInRecommendationPresets[0]).weights)}>Reset to default</button>
-      {!factory && <button className={button} disabled={busy} onClick={()=>save(presets.filter(preset=>preset.id!==selected),'balanced')}>Delete preset</button>}
+      <button className={button} disabled={busy} onClick={()=>setDraft((factory || presetsForMode(builtInRecommendationPresets,presetMode(current))[0]).weights)}>Reset to default</button>
+      {!factory && <button className={button} disabled={busy} onClick={()=>save(presets.filter(preset=>preset.id!==selected),presetsForMode(builtInRecommendationPresets,presetMode(current))[0].id)}>Delete preset</button>}
     </div>
     <div className="flex gap-2 items-center">
       <input aria-label="New preset name" placeholder="Name your preset" maxLength={40} className={input+' flex-1 min-w-0'} value={name} onChange={event=>setName(event.target.value)}/>
       <button className={button} disabled={busy||!name.trim()||presets.length>=builtInRecommendationPresets.length+12||presets.some(preset=>preset.name.toLowerCase()===name.trim().toLowerCase())}
         onClick={()=>{
           const id='custom-'+Date.now()+'-'+presets.length
-          save([...presets,{id,name:name.trim(),weights:draft}],id)
+          save([...presets,{id,name:name.trim(),mode:presetMode(current),weights:draft}],id)
         }}>Save as preset</button>
     </div>
     {message && <p role="status" className="text-sm">{message}</p>}

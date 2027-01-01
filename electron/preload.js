@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return ipcRenderer.invoke("get-games", { offset, limit, options });
   },
   getCatalogGames: (args = {}) => ipcRenderer.invoke("get-catalog-games", args),
+  getLocalQueue: (args = {}) => ipcRenderer.invoke("get-local-queue",args),
+  recordQueueEvent: (event) => ipcRenderer.invoke("record-queue-event",event),
   getCatalogCount: (args = {}) => ipcRenderer.invoke("get-catalog-count", args),
   getCatalogEntry: (ref) => ipcRenderer.invoke("get-catalog-entry", ref),
   addWishlistEntry: (entry) => ipcRenderer.invoke("wishlist-add", entry),

@@ -17,12 +17,14 @@ const megaHashcashPool = require("../downloads/hosts/megaHashcashPool");
 const appLog = require("../appLog");
 
 const downloadsDb = require("../db/downloads");
+const {recordQueueEvent} = require("../db/queueEvents");
+const dbModule = require("../db");
 const manager = require("../downloads/downloadManager");
 const credentialStore = require("../downloads/credentialStore");
 const { getPlugin, listPlugins, pluginFor } = require("../downloads/hosts");
 const { resolveMaskedLink, RESOLVER_PARTITION } = require("../downloads/maskedResolver");
 const { toLocalRecordId } = require("../downloads/recordId");
-const { toCatalogRef } = require("../library/catalogRef");
+const { toCatalogRef, parseCatalogRef } = require("../library/catalogRef");
 const accountStore = require("../accounts/accountStore");
 // Forum bases per site, shared with the LC link handler. The masked-resolve
 // path needs the right base for cookies, so it reads the same table rather
@@ -451,6 +453,14 @@ function registerDownloadsHandlers(ctx = {}) {
         // need to know how to recognise a catalog id.
         onComplete: localRecordId ? payload.onComplete : "add",
       });
+      // This runs after enqueue commits even if the chooser/session closes
+      // while the request is in flight. Logging must not turn a queued item
+      // into an apparent failed enqueue and prompt a duplicate download.
+      const parsedRef = payload.queueContext && parseCatalogRef(catalogRef);
+      if (result?.success && result.item?.id && parsedRef && payload.queueContext.titleKey === parsedRef.kind+":"+parsedRef.id) {
+        await recordQueueEvent(dbModule.db,{...payload.queueContext,action:'download_requested'},result.item.id)
+          .catch(err=>console.warn('Queue download history:',err.message))
+      }
       await broadcastSummary();
       return result;
     } catch (err) {

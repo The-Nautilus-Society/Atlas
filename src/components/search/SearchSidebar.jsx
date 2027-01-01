@@ -6,7 +6,7 @@ import SearchScopePicker from './SearchScopePicker.jsx'
 import { PLAYSTATE_OPTIONS } from '../../utils/playstates.js'
 import { VERSION_SOURCE_OPTIONS } from '../../utils/versionSources.js'
 import { rankTagMatches } from '../../utils/tagSearch.js'
-import { builtInRecommendationPresets, availableRecommendationPreset } from '../../utils/recommendationPresets.js'
+import { builtInRecommendationPresets, availableRecommendationPreset, presetsForMode } from '../../utils/recommendationPresets.js'
 
 // Collapsible accordion section — keeps the long filter list scannable so
 // the panel isn't one endless scroll (matches the grouped/accordion layout
@@ -633,7 +633,7 @@ const SearchSidebar = ({
                   <select aria-label="Recommendation preset" className="mt-1 w-full p-2 bg-tertiary text-text border border-border rounded"
                     value={availableRecommendationPreset(recommendationPresets,selectedFilters.recommendationPreset)}
                     onChange={event=>setSort({browseSort:'recommended',recommendationPreset:event.target.value})}>
-                    {recommendationPresets.map(preset=><option key={preset.id} value={preset.id}>{preset.name}</option>)}
+                    {presetsForMode(recommendationPresets).map(preset=><option key={preset.id} value={preset.id}>{preset.name}</option>)}
                   </select>
                 </label>}
               </div>

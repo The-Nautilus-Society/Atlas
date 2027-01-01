@@ -1,4 +1,4 @@
-import { builtInRecommendationPresets, readRecommendationPresets, availableRecommendationPreset } from './utils/recommendationPresets.js'
+import { builtInRecommendationPresets, readRecommendationPresets, availableRecommendationPreset, presetsForMode } from './utils/recommendationPresets.js'
 import { Component, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import ContextMenu from './components/ui/ContextMenu.jsx'
 import { buildGameContextMenu } from './components/library/gameContextMenu.js'
@@ -58,7 +58,7 @@ import {
   buildWishlistPayload, canToggleWishlist, isGameInstalled,
 } from './utils/wishlistPayload.js'
 import { shouldRefetchCatalog } from './utils/wishlistRefresh.js'
-import { createDetailGallery, detailGalleryKey, loadDetailNeighbor, createDiscoverySession, loadDiscoveryStep, discoveryCandidateEligible } from './utils/detailGalleryNavigation.js'
+import { createDetailGallery, detailGalleryKey, loadDetailNeighbor, createDiscoverySession, loadDiscoveryStep, discoveryCandidateEligible, queueEventContext } from './utils/detailGalleryNavigation.js'
 import { formatPercent, formatProgressNumber, sanitizePercentText } from './utils/formatPercent.js'
 import { BROWSE_MODE_ENABLED } from './features.js'
 import {
@@ -393,7 +393,10 @@ const App = () => {
   const relatedOriginGalleryRef = useRef(null)
 
   const recordNavigation = useCallback((view, game = null, identity = {}) => {
-    if (view !== 'detail') viewUnderDetailIsLiveRef.current = true
+    if (view !== 'detail') {
+      viewUnderDetailIsLiveRef.current = true
+      setDetailGallery(null)
+    }
     setViewHistory((previous) => {
       const snapshot = { view, game, relatedOrigin: identity.relatedOrigin === true,
         savedFilterId: identity.savedFilterId ?? activeSavedFilterId,
@@ -407,7 +410,7 @@ const App = () => {
       }
       return pushSnapshot(previous, snapshot)
     })
-  }, [activeSavedFilterId, activeFilters])
+  }, [activeSavedFilterId, activeFilters, setDetailGallery])
 
   const applySnapshot = useCallback((snapshot, canBrowse = browseAvailableRef.current) => {
     if (!snapshot) return
@@ -909,7 +912,7 @@ const App = () => {
   const openUpdateModal = useCallback((game) => {
     if (!game) return
     const session = detailGalleryRef.current
-    updateModalDiscoveryRef.current = session?.kind === 'discovery' && detailGalleryKey(session.game) === detailGalleryKey(game) ? session.query : null
+    updateModalDiscoveryRef.current = session?.kind === 'discovery' && session.mode === 'discovery' && detailGalleryKey(session.game) === detailGalleryKey(game) ? {query:session.query,event:queueEventContext(session)} : null
     setUpdateModalGame(game)
   }, [])
 
@@ -1210,34 +1213,46 @@ const App = () => {
     }
   }, [selectGame, setDetailGallery, toast])
 
+  // A standalone queue is an overlay on the originating view, not a Browse
+  // filter change. Local queues do not require the public catalog to be enabled.
+  const fetchQueuePage = useCallback((session,args) => session.mode === 'discovery'
+    ? window.electronAPI.getCatalogGames(args)
+    : window.electronAPI.getLocalQueue({mode:session.mode,preset:session.recommendationPreset,
+      hydrateKeys:args.options?.hydrateKeys,excludedKeys:args.options?.discoveryExcludedKeys}),[])
+  const recordQueueAction = useCallback((session,action) => {
+    const context = queueEventContext(session)
+    if (context) window.electronAPI.recordQueueEvent?.({...context,action})?.catch(error=>console.warn('Queue activity could not be recorded:',error.message))
+  },[])
+
   // Advance through a bounded key window, rechecking the next candidate live.
   // Its result and any action completion are invalid once the session exits.
   const showDiscoveryStep = useCallback(async (session, starting = false) => {
     const pending = { ...session, busy: true, advancePending: !starting }
     setDetailGallery(pending)
     try {
-      const next = await loadDiscoveryStep(pending, args => window.electronAPI.getCatalogGames(args))
-      if (detailGalleryRef.current !== pending || libraryModeRef.current !== 'catalog' || !browseAvailableRef.current) return
-      if (starting && catalogParamsKey(catalogSearchRef.current, catalogQueryFiltersRef.current) !== catalogParamsKey(session.query.search, session.query.filters)) {
+      const next = await loadDiscoveryStep(pending, args => fetchQueuePage(pending,args))
+      if (detailGalleryRef.current !== pending || session.mode === 'discovery' && (!browseAvailableRef.current || !session.standalone && libraryModeRef.current !== 'catalog')) return
+      if (starting && !session.standalone && catalogParamsKey(catalogSearchRef.current, catalogQueryFiltersRef.current) !== catalogParamsKey(session.query.search, session.query.filters)) {
         setDetailGallery(null)
         return
       }
       if (!next.game) {
         setDetailGallery(null)
         if (!starting) handleDetailBack()
-        toast.success('Discovery Queue complete', { history: true, message: `${session.seen.size} titles reviewed.` })
+        toast.success(session.mode === 'play' ? 'Play Queue complete' : session.mode === 'cleanup' ? 'Cleanup Review complete' : 'Discovery Queue complete', { history: true, message: `${session.seen.size} titles reviewed.` })
         return
       }
       setDetailGallery(next)
-      selectGame(next.game, true, !starting)
+      recordQueueAction(next,'view')
+      selectGame(next.game, true, !starting || starting && session.replaceDetail)
     } catch (error) {
       if (detailGalleryRef.current !== pending) return
       // A successful decision must never be repeated merely because fetching
       // its successor failed. Leave a Retry Next control, not action buttons.
       setDetailGallery(starting ? null : { ...pending, busy: false })
-      toast.error('Could not load Discovery title', { history: true, message: error.message })
+      toast.error('Could not load queue title', { history: true, message: error.message })
     }
-  }, [setDetailGallery, selectGame, handleDetailBack, toast])
+  }, [setDetailGallery, selectGame, handleDetailBack, toast, fetchQueuePage, recordQueueAction])
 
   const [discoveryOrder, setDiscoveryOrder] = useState('browse')
   const startDiscovery = useCallback(() => {
@@ -1247,34 +1262,46 @@ const App = () => {
     showDiscoveryStep(createDiscoverySession({search: catalogSearch, filters: catalogQueryFilters}, Boolean(preset), preset), true)
   }, [libraryMode, activeFilters.installState, showDiscoveryStep, catalogSearch, catalogQueryFilters, discoveryOrder, recommendationPresets])
 
-  // Called only after a successful persistent decision or an explicit Skip.
-  // The seen Set is session-only; no database record is written for skipping.
-  const advanceDiscovery = useCallback((game, sessionId) => {
+  // Sidebar launches from the current view. Browse filters are retained when
+  // launched there, but Library filters never accidentally restrict Discovery.
+  const startQueue = useCallback((mode,preset) => {
+    if (detailGalleryRef.current?.busy || mode === 'discovery' && !browseAvailable) return
+    const query = mode === 'discovery'
+      ? libraryMode === 'catalog' ? {search:catalogSearch,filters:{...catalogQueryFilters,installState:'discovery',updateAvailable:false}}
+        : {search:{},filters:{installState:'discovery'}}
+      : {}
+    showDiscoveryStep({...createDiscoverySession(query, true, preset, mode, true),replaceDetail:Boolean(selectedGame)},true)
+  },[browseAvailable,libraryMode,catalogSearch,catalogQueryFilters,selectedGame,showDiscoveryStep])
+
+  // Called after a successful persistent decision or explicit Skip/Keep.
+  const advanceDiscovery = useCallback((game, sessionId, action = null) => {
     const session = detailGalleryRef.current
     if (!session || session.kind !== 'discovery' || session.busy || session.advancePending || session.query !== sessionId ||
-        detailGalleryKey(session.game) !== detailGalleryKey(game) || session.seen.has(session.game?.catalogKey)) return false
+        detailGalleryKey(session.game) !== detailGalleryKey(game) || session.seen.has(detailGalleryKey(session.game))) return false
     const seen = new Set(session.seen)
-    seen.add(session.game.catalogKey)
+    seen.add(detailGalleryKey(session.game))
+    if (action) recordQueueAction(session,action)
     showDiscoveryStep({ ...session, seen })
     return true
-  }, [showDiscoveryStep])
+  }, [showDiscoveryStep,recordQueueAction])
 
   const validateDiscovery = useCallback(async (game, sessionId) => {
     const session = detailGalleryRef.current
     if (!session || session.kind !== 'discovery' || session.busy || session.advancePending || session.query !== sessionId ||
         detailGalleryKey(session.game) !== detailGalleryKey(game)) return false
-    if (!browseAvailableRef.current) return false
-    const valid = await discoveryCandidateEligible(session, args => window.electronAPI.getCatalogGames(args))
+    if (session.mode === 'discovery' && !browseAvailableRef.current) return false
+    const valid = await discoveryCandidateEligible(session, args => fetchQueuePage(session,args))
     if (detailGalleryRef.current !== session) return false
     if (!valid) {
       toast.info('Discovery title no longer matches', { history: true, message: 'Moving to the next eligible title.' })
       advanceDiscovery(game, sessionId)
     }
     return valid
-  }, [advanceDiscovery, toast])
+  }, [advanceDiscovery, toast, fetchQueuePage])
 
   useEffect(() => {
-    if ((libraryMode !== 'catalog' || !browseAvailable) && detailGalleryRef.current?.kind === 'discovery') setDetailGallery(null)
+    const session = detailGalleryRef.current
+    if (session?.kind === 'discovery' && session.mode === 'discovery' && (!browseAvailable || !session.standalone && libraryMode !== 'catalog')) setDetailGallery(null)
   }, [libraryMode, browseAvailable, setDetailGallery])
 
   // Opens the rating modal for a title chosen from a context menu in the grid or
@@ -2771,6 +2798,9 @@ const App = () => {
                     collectionsActive={collectionsActive}
                     browseAvailable={browseAvailable}
                     onOpenDownloads={openDownloads}
+                    onStartQueue={startQueue}
+                    queuesActive={detailGallery?.kind === 'discovery'}
+                    recommendationPresets={recommendationPresets}
                     downloadsActive={libraryView === 'downloads'}
                   />
                 </div>
@@ -2804,6 +2834,9 @@ const App = () => {
                     collectionsActive={collectionsActive}
                     browseAvailable={browseAvailable}
                     onOpenDownloads={openDownloads}
+                    onStartQueue={startQueue}
+                    queuesActive={detailGallery?.kind === 'discovery'}
+                    recommendationPresets={recommendationPresets}
                     downloadsActive={libraryView === 'downloads'}
                   />
                   <NotificationCenter />
@@ -2858,6 +2891,9 @@ const App = () => {
             onToggleSearchSidebar={toggleSearchSidebar}
             onOpenCollections={openCollections}
             onOpenDownloads={openDownloads}
+            onStartQueue={startQueue}
+            queuesActive={detailGallery?.kind === 'discovery'}
+            recommendationPresets={recommendationPresets}
             collectionsActive={collectionsActive}
             downloadsActive={libraryView === 'downloads'}
             showGameList={showGameList}
@@ -2966,12 +3002,18 @@ const App = () => {
             activeFilters.browseSort === 'recommended' && !catalogLoading && !recommendationGeneration && (
             <div className="px-3 py-1 text-xs text-muted" role="status">Preparing recommendations. Showing recent titles until the score cache is ready.</div>
           )}
+          {detailGallery?.kind === 'discovery' && detailGallery.busy && !detailGallery.game && (
+            <div role="status" className="mx-3 mt-2 flex items-center justify-center gap-3 rounded border border-border bg-secondary px-3 py-2 text-sm">
+              Preparing queue…
+              <button type="button" onClick={()=>setDetailGallery(null)} className="border border-border rounded px-2 py-1 hover:bg-tertiary">Cancel</button>
+            </div>
+          )}
           {!selectedGame && libraryMode === 'catalog' && libraryView === 'grid' && activeFilters.installState === 'discovery' && (
             <div className="flex items-center justify-center gap-2 flex-wrap mx-3 mt-2 px-3 py-2 border border-border rounded bg-secondary text-sm">
               <label className="flex items-center gap-2">Queue order
-                <select aria-label="Discovery queue order" value={discoveryOrder === 'browse' ? 'browse' : recommendationPresets.some(preset=>discoveryOrder === 'recommended:'+preset.id) ? discoveryOrder : 'recommended'} onChange={event => setDiscoveryOrder(event.target.value)} className="bg-primary text-text border border-border rounded px-2 py-1" title="Recommendations use local library, wishlist, ratings, popularity and release dates">
+                <select aria-label="Discovery queue order" value={discoveryOrder === 'browse' ? 'browse' : presetsForMode(recommendationPresets).some(preset=>discoveryOrder === 'recommended:'+preset.id) ? discoveryOrder : 'recommended'} onChange={event => setDiscoveryOrder(event.target.value)} className="bg-primary text-text border border-border rounded px-2 py-1" title="Recommendations use local library, wishlist, ratings, popularity and release dates">
                   <option value="browse">Browse sort</option>
-                  {recommendationPresets.map(preset=><option key={preset.id} value={preset.id === 'balanced' ? 'recommended' : 'recommended:'+preset.id}>Recommended: {preset.name}</option>)}
+                  {presetsForMode(recommendationPresets).map(preset=><option key={preset.id} value={preset.id === 'balanced' ? 'recommended' : 'recommended:'+preset.id}>Recommended: {preset.name}</option>)}
                 </select>
               </label>
               <button type="button" title="Review unseen titles one at a time" disabled={catalogLoading || !catalogTotal || detailGallery?.busy}
@@ -3059,14 +3101,16 @@ const App = () => {
             <GameDetailPage
               key={selectedGame.record_id}
               game={selectedGame}
-              navigation={detailGallery?.kind === 'discovery' ? {
-                discovery: true, sessionId: detailGallery.query, index: detailGallery.index, total: detailGallery.total, busy: detailGallery.busy,
+              navigation={detailGallery?.kind === 'discovery' && detailGallery.game ? {
+                discovery: detailGallery.mode === 'discovery', queueMode: detailGallery.mode, sessionId: detailGallery.query, index: detailGallery.index, total: detailGallery.total, busy: detailGallery.busy,
                 advancePending: detailGallery.advancePending,
-                onSkip: () => advanceDiscovery(detailGallery.game, detailGallery.query),
+                onSkip: () => advanceDiscovery(detailGallery.game, detailGallery.query, 'skip'),
+                onKeep: () => advanceDiscovery(detailGallery.game, detailGallery.query, 'keep'),
+                recordAction: action => recordQueueAction(detailGallery,action),
                 onRetry: () => showDiscoveryStep(detailGallery),
                 validate: () => validateDiscovery(detailGallery.game, detailGallery.query),
                 onExit: handleDetailBack,
-              } : detailGallery ? { index: detailGallery.index, total: detailGallery.total, busy: detailGallery.busy, onMove: moveDetail } : null}
+              } : detailGallery && detailGallery.kind !== 'discovery' ? { index: detailGallery.index, total: detailGallery.total, busy: detailGallery.busy, onMove: moveDetail } : null}
               navigationBlocked={Boolean(updateModalGame) || updateAllOpen || refreshLibraryModalOpen || libraryUpdateModalOpen || Boolean(changelogView) || releaseNotesOpen}
               onOpenUpdate={openUpdateModal}
               onOpenRelated={browseAvailable && detailGallery?.kind !== 'discovery' ? game => selectGame(game, false, false, true) : null}
@@ -3581,9 +3625,10 @@ const App = () => {
 
       <UpdateModal
         game={updateModalGame}
+        queueContext={updateModalDiscoveryRef.current?.event}
         open={Boolean(updateModalGame)}
         onQueued={() => {
-          if (updateModalDiscoveryRef.current) advanceDiscovery(updateModalGame, updateModalDiscoveryRef.current)
+          if (updateModalDiscoveryRef.current) advanceDiscovery(updateModalGame, updateModalDiscoveryRef.current.query)
         }}
         onClose={() => { updateModalDiscoveryRef.current = null; setUpdateModalGame(null) }}
       />

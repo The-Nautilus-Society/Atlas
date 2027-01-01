@@ -8,6 +8,10 @@ const placementClasses = {
     // Grow upward from the bottom-group Add button to keep the menu on screen.
     menu: 'absolute left-[calc(100%+8px)] bottom-0 w-56',
   },
+  sidebarTop: {
+    wrapper: 'relative w-full',
+    menu: 'absolute left-[calc(100%+8px)] top-0 w-64 max-h-[calc(100vh-220px)] overflow-y-auto',
+  },
   footer: {
     wrapper: 'relative justify-self-start',
     menu: 'absolute left-0 bottom-[calc(100%+8px)] w-56',
@@ -21,11 +25,12 @@ const placementClasses = {
   },
 }
 
-export default function ImporterSourceMenu({
+export function ActionMenu({
   children,
   placement = 'sidebar',
   onSelect,
   label = 'Choose import source',
+  items = menuImporterSources,
 }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef(null)
@@ -69,7 +74,9 @@ export default function ImporterSourceMenu({
           aria-label={label}
           className={`${classes.menu} z-[1600] border border-border bg-primary shadow-lg rounded p-1 text-text`}
         >
-          {menuImporterSources.map((source) => (
+          {items.map((source,index) => (
+            <div key={source.id}>
+            {source.group && source.group !== items[index-1]?.group && <div className="text-xs font-semibold text-muted px-2 pt-2 pb-1">{source.group}</div>}
             <button
               key={source.id}
               type="button"
@@ -89,9 +96,13 @@ export default function ImporterSourceMenu({
                 <span className="block text-[10px] leading-tight text-muted truncate">{source.description}</span>
               </span>
             </button>
+            </div>
           ))}
         </div>
       )}
     </div>
   )
 }
+
+// Existing importer callers keep the same menu and source list.
+export default ActionMenu
