@@ -112,6 +112,24 @@ describe('save-settings shortcuts broadcast', () => {
     expect(JSON.parse(config.Recommendations.presets)).toEqual(result.presets)
   })
 
+  it('persists Home incoming selection atomically without changing recommendation weights', async () => {
+    const ctx=makeCtx('')
+    require_(SETTINGS_PATH)(ctx)
+    await handlers['save-recommendation-presets']({},[{id:'custom-home',name:'Home test',weights:{favoriteWeight:3}}])
+    const original=ctx.appConfig
+    const presets=original.Recommendations.presets
+    writeConfigAtomic.mockImplementationOnce(()=>{throw new Error('disk full')})
+    expect(await handlers['save-home-incoming-preset']({},'custom-home')).toMatchObject({success:false})
+    expect(ctx.appConfig).toBe(original)
+    expect(await handlers['save-home-incoming-preset']({},'custom-home')).toEqual({success:true,preset:'custom-home'})
+    expect(ctx.appConfig.Recommendations.presets).toBe(presets)
+    await handlers['save-settings']({}, {Recommendations:{homeIncomingPreset:'fresh-finds'}, Library:{downloadsFolder:'elsewhere'}})
+    expect((await handlers['get-settings']()).Recommendations.homeIncomingPreset).toBe('custom-home')
+    expect(await handlers['save-home-incoming-preset']({},'play-backlog')).toEqual({success:true,preset:'balanced'})
+    expect(ctx.appConfig.Recommendations.presets).toBe(presets)
+    expect(await handlers['save-home-incoming-preset']({},'deleted-custom')).toEqual({success:true,preset:'balanced'})
+  })
+
   it('broadcasts the new bindings once to every window when they change', async () => {
     const bindings = JSON.stringify({ openViewLibrary: ['Ctrl+1'] })
     require_(SETTINGS_PATH)(makeCtx(''))

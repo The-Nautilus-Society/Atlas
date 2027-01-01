@@ -134,6 +134,15 @@ test('incoming ranks genuine subsequent arrivals, excludes acquired/wishlist/hid
   expect(recent.reason).toBe('recorded-arrivals')
   expect(recent.keys).toEqual(['atlas:11'])
   expect(recent.arrivals['atlas:11']).toBeGreaterThan(0)
+  // A bounded reserve lets the renderer finish genuine rows across resizes;
+  // source exclusions still apply before limit and hydration.
+  for(let id=1000;id<1030;id++) await run('INSERT INTO atlas_data(atlas_id,title,creator,tags) VALUES(?,?,?,?)',[id,'Recent '+id,'QA','Adventure'])
+  await rebuildCatalogIndex()
+  const extended=await readHomeIncoming(dbIndex.db,weights,{},Date.now(),200,999)
+  expect(extended.keys).toHaveLength(24)
+  expect(new Set(extended.keys).size).toBe(24)
+  expect(extended.keys).not.toContain('atlas:12')
+  expect(extended.keys).not.toContain('atlas:13')
   expect((await run("SELECT * FROM home_catalog_arrivals WHERE atlas_id=2"))).toHaveLength(0)
 })
 

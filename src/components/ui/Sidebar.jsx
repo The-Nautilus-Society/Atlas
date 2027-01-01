@@ -6,13 +6,13 @@ import QueueMenu from './QueueMenu.jsx'
 import { builtInRecommendationPresets } from '../../utils/recommendationPresets.js'
 
 // Only view-switching destinations keep the accent bar after the pointer leaves.
-const VIEW_TABS = ['Home', 'Library', 'Browse', 'Queues', 'Favorites', 'Collections', 'Downloads']
+const VIEW_TABS = ['Library', 'Browse', 'Queues', 'Favorites', 'Collections', 'Downloads']
 
 const Sidebar = ({
   onToggleGameList, onCheckDbUpdates, onGoHome, onBrowseCatalog, onOpenWishlist,
   onToggleSearchSidebar, onOpenCollections, showGameList, libraryMode = 'local',
   browseAvailable, favoritesActive = false, collectionsActive = false,
-  onOpenDownloads, downloadsActive = false, onOpenHome, homeActive = false,
+  onOpenDownloads, downloadsActive = false, homeActive = false,
   queuesActive = false, onStartQueue, recommendationPresets = builtInRecommendationPresets,
 }) => {
   const { navDisplayMode } = useTheme()
@@ -23,7 +23,7 @@ const Sidebar = ({
   // toggle, so it's left out here.
   const items = getNavItems({
     onToggleGameList, onCheckDbUpdates, onBrowseCatalog, onOpenWishlist,
-    onToggleSearchSidebar, onOpenCollections, onOpenDownloads, onOpenHome,
+    onToggleSearchSidebar, onOpenCollections, onOpenDownloads,
     browseModeAvailable: browseAvailable,
   }).filter((item) => item.name !== 'Filters')
   // Destinations stay together at the top; the List toggle and utilities sit below a gap.

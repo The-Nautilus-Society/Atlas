@@ -2810,10 +2810,14 @@ const App = () => {
       {/* Header — position:fixed so the TopNav importer dropdown (absolutely
           positioned, extends below this 70px bar) isn't clipped. */}
       <div className="flex h-[70px] items-center z-50 fixed w-full top-0 select-none -webkit-app-region-drag">
-        <div
+        <button
+          type="button"
           className="w-[60px] bg-accent flex items-center justify-center h-[70px] z-50 cursor-pointer -webkit-app-region-no-drag shadow-[0_8px_8px_-8px_rgba(0,0,0,0.5)]"
-          onClick={goHome}
+          onClick={openHome}
           title="Home"
+          aria-label="Home"
+          aria-current={libraryView === 'home' ? 'page' : undefined}
+          data-tour="Home"
         >
           {logoVariant === 'colored' ? (
             <img
@@ -2832,7 +2836,7 @@ const App = () => {
               dangerouslySetInnerHTML={{ __html: atlasLogo.path }}
             />
           )}
-        </div>
+        </button>
         <div className="flex-1 h-[70px] bg-primary relative -webkit-app-region-drag shadow-[0_8px_8px_-8px_rgba(0,0,0,0.5)]">
           {/* Accent bar: the notched strip tucked behind the logo block.
               Shown in both layouts as long as the active theme's
@@ -2876,7 +2880,6 @@ const App = () => {
                     onToggleGameList={toggleGameList}
                     onCheckDbUpdates={openLibraryRefreshModal}
                     onGoHome={goHome}
-                    onOpenHome={openHome}
                     homeActive={libraryView === 'home'}
                     onBrowseCatalog={browseCatalog}
                     onOpenWishlist={openFavorites}
@@ -2914,7 +2917,6 @@ const App = () => {
                     onToggleGameList={toggleGameList}
                     onCheckDbUpdates={openLibraryRefreshModal}
                     onGoHome={goHome}
-                    onOpenHome={openHome}
                     homeActive={libraryView === 'home'}
                     onBrowseCatalog={browseCatalog}
                     onOpenWishlist={openFavorites}
@@ -2978,7 +2980,6 @@ const App = () => {
             onToggleGameList={toggleGameList}
             onCheckDbUpdates={openLibraryRefreshModal}
             onGoHome={goHome}
-            onOpenHome={openHome}
             homeActive={libraryView === 'home'}
             onBrowseCatalog={browseCatalog}
             onOpenWishlist={openFavorites}

@@ -137,7 +137,7 @@ const buildDefaultConfig = (dataDir = '') => ({
     nightlyVersion: '',
   },
   BrowseBlacklist: { enabled: true, rules: '[]' },
-  Recommendations: { presets: '' },
+  Recommendations: { presets: '', homeIncomingPreset: 'favorites-first' },
   Library: {
     rootPath: dataDir,
     gameFolder: '',

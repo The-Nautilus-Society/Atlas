@@ -1,4 +1,5 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
+import HomeDownloads from './HomeDownloads.jsx'
 import SafeImage from './SafeImage.jsx'
 import useImageFallback from '../../hooks/useImageFallback.js'
 import {normalizeGameForRenderer} from '../../utils/gameDisplay.js'
@@ -17,23 +18,36 @@ const bytes=value=>{
   return (n/1024**i).toLocaleString(undefined,{maximumFractionDigits:i?1:0})+' '+units[i]
 }
 const shell='border border-border rounded bg-primary p-3 min-w-0'
+const INCOMING_BASE = 12
+const INCOMING_CAP = 24
+const INCOMING_MIN_WIDTH = 200
+const INCOMING_GAP = 8
+
+// Use the actual available track width rather than the window width: the
+// sidebar, zoom and scrollbar all change the usable dashboard space.
+export function incomingColumns(width) {
+  return Math.max(1, Math.min(INCOMING_CAP,Math.floor((width+INCOMING_GAP)/(INCOMING_MIN_WIDTH+INCOMING_GAP))))
+}
+export function incomingVisibleCount(columns) {
+  return Math.min(INCOMING_CAP,Math.ceil(INCOMING_BASE/columns)*columns)
+}
 const queueColumns=[['view','Shown'],['skip','Skipped'],['keep','Kept / next'],['wishlist','Wishlisted'],['favorite','Favorited'],['favorite_after_install','Favorited after install'],['download_requested','Requested'],['download_completed','Transferred'],['installed','Installed'],['blacklist','Blacklisted'],['play','Launched'],['deleted','Deleted']]
 
 function Metric({label,value,detail}) {
-  return <div className="min-w-0"><p className="text-xs text-muted">{label}</p><p className="text-xl font-semibold tabular-nums text-text truncate" title={String(value)}>{value}</p>{detail&&<p className="text-xs text-muted">{detail}</p>}</div>
+  return <div className="min-w-0"><p className="text-xs text-muted">{label}</p><p className="text-lg font-semibold tabular-nums text-text truncate" title={String(value)}>{value}</p>{detail&&<p className="text-xs text-muted">{detail}</p>}</div>
 }
-function Metrics({children}) {
-  return <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-2">{children}</div>
+function Metrics({children,wide=false,dense=false}) {
+  return <div className={'grid grid-cols-2 gap-x-3 gap-y-2'+(wide?' sm:grid-cols-3 lg:grid-cols-4':dense?' lg:grid-cols-3':'')}>{children}</div>
 }
 function IncomingCard({game,arrived,onOpen}) {
   // Reuse the normal catalog media fallback rather than fetching provider sites.
   const {src}=useImageFallback(game.banner_candidates||(game.banner_url?[game.banner_url]:[]))
-  return <button type="button" aria-label={'Open '+game.title} onClick={()=>onOpen(game)} className="border border-border bg-secondary hover:bg-tertiary hover:border-accent rounded text-left overflow-hidden flex flex-col">
+  return <button type="button" aria-label={'Open '+game.title} onClick={()=>onOpen(game)} className="border border-border bg-secondary hover:bg-tertiary hover:border-accent rounded text-left overflow-hidden relative min-w-0">
     <SafeImage src={src} alt="" className="w-full aspect-video object-cover" fallbackLabel="No artwork" />
-    <span className="p-2 w-full min-w-0">
+    <span className="absolute bottom-0 inset-x-0 p-2 min-w-0 bg-black/80 text-white">
       <span className="block font-medium text-sm truncate" title={game.title}>{game.title}</span>
-      <span className="block truncate text-xs text-muted">{game.creator}</span>
-      {arrived&&<span className="block text-xs text-muted">Arrived {new Date(arrived*1000).toLocaleDateString()}</span>}
+      <span className="block truncate text-xs text-white/80">{game.creator}</span>
+      {arrived&&<span className="block text-xs text-white/80">Arrived {new Date(arrived*1000).toLocaleDateString()}</span>}
     </span>
   </button>
 }
@@ -42,13 +56,41 @@ function IncomingCard({game,arrived,onOpen}) {
 // the period never rescans game paths or hydrates the catalog again.
 export default function HomePage({browseAvailable,presets,onOpenGame,onLibrary,onBrowse,onWishlist,onDownloads,onStartQueue}) {
   const [period,setPeriod]=useState('session')
-  const [preset,setPreset]=useState('favorites-first')
+  const [preset,setPreset]=useState(null)
+  const [columns,setColumns]=useState(4)
+  const incomingGridRef=useRef(null)
   const [revision,setRevision]=useState(0)
   const [overview,setOverview]=useState(null)
   const [activity,setActivity]=useState(null)
   const [incoming,setIncoming]=useState(null)
   const [errors,setErrors]=useState({})
-  const selectedPreset=availableRecommendationPreset(presets,preset)
+  const selectedPreset=availableRecommendationPreset(presets,preset || 'favorites-first')
+  useEffect(()=>{
+    let active=true
+    // Restore the independent Home preference before ranking the first batch.
+    Promise.resolve(window.electronAPI.getConfig?.()).then(config=>{
+      if(active)setPreset(config?.Recommendations?.homeIncomingPreset || 'favorites-first')
+    }).catch(()=>{if(active)setPreset('favorites-first')})
+    return()=>{active=false}
+  },[])
+  const choosePreset=value=>{
+    setPreset(value)
+    window.electronAPI.saveHomeIncomingPreset?.(value).then(result=>{
+      if(!result?.success)setErrors(previous=>({...previous,preset:result?.error || 'Could not save recommendation preset'}))
+      else setErrors(previous=>({...previous,preset:null}))
+    }).catch(error=>setErrors(previous=>({...previous,preset:error.message})))
+  }
+  useEffect(()=>{
+    const node=incomingGridRef.current
+    if(!node)return
+    const measure=()=>{if(node.clientWidth>0)setColumns(incomingColumns(node.clientWidth))}
+    measure()
+    if(typeof ResizeObserver==='undefined')return
+    const observer=new ResizeObserver(measure)
+    observer.observe(node)
+    return()=>observer.disconnect()
+  },[browseAvailable])
+
   useEffect(()=>{
     let active=true
     setErrors(previous=>({...previous,overview:null}))
@@ -69,26 +111,29 @@ export default function HomePage({browseAvailable,presets,onOpenGame,onLibrary,o
     let active=true
     setIncoming(null)
     setErrors(previous=>({...previous,incoming:null}))
-    if(browseAvailable)window.electronAPI.getHomeIncoming(selectedPreset).then(value=>{if(active)setIncoming(value)}).catch(error=>{if(active)setErrors(previous=>({...previous,incoming:error.message}))})
+    if(browseAvailable && preset!==null)window.electronAPI.getHomeIncoming(selectedPreset,INCOMING_CAP).then(value=>{if(active)setIncoming(value)}).catch(error=>{if(active)setErrors(previous=>({...previous,incoming:error.message}))})
     return()=>{active=false}
-  },[browseAvailable,selectedPreset,revision,presets])
+  },[browseAvailable,selectedPreset,revision,presets,preset])
   const library=overview?.library
   const catalog=overview?.catalog
   const storage=overview?.storage
   const counter=action=>activity?.activity?.[action]?.count||0
   const timeline=activity?.timeline||[]
   const timelineMax=Math.max(1,...timeline.map(row=>Math.max(row.activity,row.reviewed)))
-  return <main className="h-full overflow-y-auto library-scroll-pane p-3 space-y-3 text-text" aria-label="Home dashboard">
+  return <main className="h-full overflow-y-auto library-scroll-pane p-3 text-text" aria-label="Home dashboard">
+    <div className="mx-auto max-w-[1800px] space-y-3">
     <header className="flex flex-wrap justify-between items-center gap-2">
       <h1 className="text-xl font-semibold">Home</h1>
       <button className={button} onClick={()=>setRevision(value=>value+1)}><i className="fas fa-sync-alt mr-1" aria-hidden="true"/> Refresh overview</button>
     </header>
     {errors.overview&&<p role="alert" className="text-danger text-sm">Overview unavailable: {errors.overview}</p>}
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+      <HomeDownloads onDownloads={onDownloads}/>
       <section className={shell} aria-label="Library overview">
         <div className="flex items-center justify-between mb-2"><h2 className="font-semibold">Your library</h2><button className={button} onClick={onLibrary}>Library</button></div>
-        {library?<><Metrics>
-          <Metric label="Installed titles" value={num(library.installed)} detail={num(library.owned)+' tracked titles'}/>
+        {library?<><Metrics dense>
+          <Metric label="Installed titles" value={num(library.installed)} detail="Available install paths"/>
+          <Metric label="Tracked titles" value={num(library.owned)}/>
           <Metric label="Unplayed installed" value={num(library.unplayed)}/>
           <Metric label="Unfinished installed" value={num(library.unfinished)}/>
           <Metric label="Finished titles" value={num(library.finished)}/>
@@ -114,7 +159,6 @@ export default function HomePage({browseAvailable,presets,onOpenGame,onLibrary,o
           <p className="text-xs text-muted">Index built: {instant(catalog.indexBuiltAt,true)}.</p>
         </details></>:<p className="text-muted text-sm">Loading catalog…</p>}
       </section>
-    </div>
     <section className={shell} aria-label="Storage overview">
       <h2 className="font-semibold mb-2">Installed storage</h2>
       {storage?<><Metrics>
@@ -128,12 +172,12 @@ export default function HomePage({browseAvailable,presets,onOpenGame,onLibrary,o
           <tbody>{storage.drives.map(drive=><tr className="border-t border-border/50" key={drive.root}><th scope="row" className="py-1.5 font-normal">{drive.root}</th><td>{bytes(drive.knownBytes)}</td><td>{bytes(drive.freeBytes)} / {bytes(drive.totalBytes)}</td><td>{num(drive.unknownPaths)} / {num(drive.missingPaths)}</td></tr>)}</tbody></table></div>
       </details>}</>:<p className="text-sm text-muted">Checking saved install locations…</p>}
     </section>
-    <section className={shell} aria-label="Recorded activity">
+    <section className={shell+' md:col-span-2'} aria-label="Recorded activity">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <h2 className="font-semibold">Recorded activity</h2>
         <label className="text-xs flex items-center gap-2">Period <select aria-label="Activity period" value={period} onChange={event=>setPeriod(event.target.value)} className="text-sm bg-secondary border border-border rounded px-2 py-1 text-text">{periods.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
       </div>
-      {errors.activity?<p role="alert" className="text-danger">Activity unavailable: {errors.activity}</p>:activity?<><Metrics>
+      {errors.activity?<p role="alert" className="text-danger">Activity unavailable: {errors.activity}</p>:activity?<><Metrics wide>
         <Metric label="Library titles added / removed" value={num(counter('library_added'))+' / '+num(counter('library_removed'))}/>
         <Metric label="Favorites added / removed" value={num(counter('favorite_added'))+' / '+num(counter('favorite_removed'))}/>
         <Metric label="Launches" value={num(counter('launch'))}/>
@@ -148,24 +192,35 @@ export default function HomePage({browseAvailable,presets,onOpenGame,onLibrary,o
           <span>{row.bucket}</span><span className="flex flex-col gap-0.5"><span className="bg-accent h-1.5" style={{width:row.activity/timelineMax*100+'%'}}/><span className="bg-textMuted h-1.5" style={{width:row.reviewed/timelineMax*100+'%'}}/></span><span>{num(row.activity)} / {num(row.reviewed)}</span>
         </div>)}</details>}</>:<p className="text-muted text-sm">Loading recorded activity…</p>}
     </section>
+    </div>
     <section className={shell} aria-label="Queue outcomes">
-      <div className="flex flex-wrap gap-2 items-center justify-between mb-2"><h2 className="font-semibold">Queue outcomes</h2><div className="flex flex-wrap gap-2">{browseAvailable&&<button className={button} onClick={()=>onStartQueue('discovery',selectedPreset)}>Discovery</button>}<button className={button} onClick={()=>onStartQueue('play','play-backlog')}>Play Queue</button><button className={button} onClick={()=>onStartQueue('cleanup','cleanup-balanced')}>Cleanup Review</button></div></div>
-      {activity?<><div className="overflow-x-auto"><table className="w-full text-xs text-left tabular-nums"><thead className="text-muted"><tr><th scope="col">Queue</th>{queueColumns.map(([key,label])=><th scope="col" className="px-1 py-1.5" key={key}>{label}</th>)}</tr></thead><tbody>{[['discovery','Discovery'],['play','Play'],['cleanup','Cleanup']].map(([mode,label])=><tr key={mode} className="border-t border-border/50"><th scope="row" className="font-normal py-1.5">{label}</th>{queueColumns.map(([key])=><td key={key} className="px-1">{num(activity.queues[mode]?.[key]||0)}</td>)}</tr>)}</tbody></table></div>
+      <div className="flex flex-wrap gap-2 items-center justify-between mb-2"><h2 className="font-semibold">Queue outcomes <span className="text-xs font-normal text-muted">· {periods.find(([value])=>value===period)?.[1]}</span></h2><div className="flex flex-wrap gap-2">{browseAvailable&&<button className={button} onClick={()=>onStartQueue('discovery',selectedPreset)}>Discovery</button>}<button className={button} onClick={()=>onStartQueue('play','play-backlog')}>Play Queue</button><button className={button} onClick={()=>onStartQueue('cleanup','cleanup-balanced')}>Cleanup Review</button></div></div>
+      {activity?<><div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        {[['discovery','Discovery'],['play','Play'],['cleanup','Cleanup']].map(([mode,label])=><div key={mode} className="border border-border/50 bg-secondary rounded p-2">
+          <h3 className="font-medium mb-1 text-accent">{label}</h3>
+          <dl className="grid grid-cols-1 lg:grid-cols-2 gap-x-3 gap-y-0.5 text-xs tabular-nums">
+            {queueColumns.filter(([key])=>key!=='deleted'||mode==='cleanup').map(([key,name])=><div key={key} className="flex items-center justify-between gap-2"><dt className="text-muted">{name}</dt><dd>{num(activity.queues[mode]?.[key]||0)}</dd></div>)}
+          </dl>
+        </div>)}
+      </div>
         <p className="text-xs text-muted mt-2">Queue history {activity.queueFirstEvent?'first recorded '+instant(activity.queueFirstEvent):'starts with the first recorded action'}. Each action is counted once per title per queue session. Later confirmed transfers or installs may occur in a different period. Global activity above includes queue actions; do not add the two totals.</p>
       </>:<p className="text-sm text-muted">Loading queue history…</p>}
-      <button className={button+' mt-2'} onClick={onDownloads}>Downloads</button>
     </section>
     {browseAvailable&&<section className={shell} aria-label="Incoming titles">
       <div className="flex flex-wrap justify-between items-center gap-2 mb-2"><h2 className="font-semibold">Incoming titles</h2>
-        <label className="flex items-center text-xs gap-2">Recommendation preset <select aria-label="Incoming recommendation preset" className="bg-secondary border border-border rounded px-2 py-1 text-text text-sm" value={selectedPreset} onChange={event=>setPreset(event.target.value)}>{presetsForMode(presets).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label className="flex items-center text-xs gap-2">Recommendation preset <select aria-label="Incoming recommendation preset" className="bg-secondary border border-border rounded px-2 py-1 text-text text-sm" value={selectedPreset} disabled={preset===null} onChange={event=>choosePreset(event.target.value)}>{presetsForMode(presets).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       </div>
+      {errors.preset&&<p role="alert" className="text-danger text-xs">{errors.preset}</p>}
+      <div ref={incomingGridRef} className="min-w-0">
       {errors.incoming?<p role="alert" className="text-danger">Incoming titles unavailable: {errors.incoming}</p>:!incoming?<p className="text-muted text-sm">Preparing recent recommendations…</p>:incoming.reason==='index-not-ready'?<p className="text-muted text-sm">The catalog index is not ready. Refresh after sync finishes.</p>:<>
         <p className="text-xs text-muted mb-2">{incoming.reason==='recorded-arrivals'?'Newly synced AtlasDB entries in the last 30 days.':'Newest indexed AtlasDB IDs; no recorded recent arrival dates available.'} Ranked within {num(incoming.poolSize)} entries, excluding acquired, wishlisted and hidden titles.</p>
-        {incoming.games.length?<div className="grid gap-2 grid-cols-[repeat(auto-fill,minmax(180px,1fr))]">{incoming.games.map(raw=>{
+        {incoming.games.length?<div data-testid="home-incoming-grid" className="grid gap-2" style={{gridTemplateColumns:`repeat(${columns}, minmax(0,1fr))`}}>{incoming.games.slice(0,incomingVisibleCount(columns)).map(raw=>{
           const game={...normalizeGameForRenderer(raw),isCatalogEntry:true,isMetadataOnly:true}
           return <IncomingCard key={game.catalogKey} game={game} arrived={incoming.arrivals?.[game.catalogKey]} onOpen={onOpenGame}/>
         })}</div>:<p className="text-muted text-sm">No unseen eligible titles in this recent pool.</p>}
       </>}
+      </div>
     </section>}
+    </div>
   </main>
 }

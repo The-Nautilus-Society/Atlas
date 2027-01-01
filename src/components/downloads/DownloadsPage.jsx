@@ -234,21 +234,21 @@ function Section({ title, count, children, action, collapsed = false, onToggle, 
 //
 // Drawn as an SVG path rather than a canvas so it inherits theme colours and
 // scales with the layout without a resize observer.
-function SpeedGraph({ samples, current, peak }) {
+export function SpeedGraph({ samples, current, peak, measuredOnly = false }) {
   const width = 600
   const height = 64
   // Scale to the window's own peak, not the session peak: a graph flattened
   // by one earlier burst tells you nothing about what is happening now.
   const windowPeak = Math.max(1, ...samples)
-  const step = samples.length > 1 ? width / (samples.length - 1) : width
+  const step = measuredOnly ? width / 59 : samples.length > 1 ? width / (samples.length - 1) : width
 
   const points = samples.map((value, index) => {
-    const x = index * step
+    const x = measuredOnly ? width - (samples.length - 1 - index) * step : index * step
     const y = height - (value / windowPeak) * (height - 6) - 3
     return `${x.toFixed(1)},${y.toFixed(1)}`
   })
   const line = points.length > 1 ? `M${points.join(' L')}` : ''
-  const area = line ? `${line} L${width},${height} L0,${height} Z` : ''
+  const area = line ? `${line} L${width},${height} L${measuredOnly ? width - (samples.length - 1)*step : 0},${height} Z` : ''
 
   return (
     <div>
@@ -291,7 +291,7 @@ function SpeedGraph({ samples, current, peak }) {
         )}
       </svg>
       <div className="flex justify-between mt-1 text-[10px] text-muted">
-        <span>60s</span>
+        <span>{measuredOnly ? `Last ${samples.length}s measured` : '60s'}</span>
         <span>peak {formatRate(peak)}</span>
       </div>
     </div>

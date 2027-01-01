@@ -634,11 +634,11 @@ function registerGamesHandlers(ctx) {
   // App session fences are captured at startup rather than first Home open.
   ipcMain.handle('get-home-activity', async (_,period) => getHomeActivity(dbModule.db,period))
   // Public cards honor Browse opt-in, access tier and acquisition exclusions.
-  ipcMain.handle('get-home-incoming', async (_,preset) => {
+  ipcMain.handle('get-home-incoming', async (_,preset,limit) => {
     if(!BROWSE_MODE_ENABLED || ctx.appConfig?.NSFW?.enabled!==true) return {games:[],reason:'browse-disabled'}
     const filters=applyBrowseBlacklist({installState:'discovery',browseSort:'recommended'},ctx.appConfig)
     const weights=resolveRecommendationWeights(ctx.appConfig?.Recommendations?.presets,preset)
-    const result=await readHomeIncoming(dbModule.db,weights,filters)
+    const result=await readHomeIncoming(dbModule.db,weights,filters,Date.now(),200,limit)
     if(!result.keys.length) return {...result,games:[]}
     const hydrated=await getCatalogGames(getAssetBasePath(),process.defaultApp,{hydrateKeys:result.keys,filters,mediaStorageMode:getMediaStorageMode()})
     const games=await withBrowsePresentation(hydrated.games||[])

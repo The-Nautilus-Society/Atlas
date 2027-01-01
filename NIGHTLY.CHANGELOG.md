@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Scroll fitted Preview panels from their empty grid gaps and background as well as their thumbnails, while preserving normal detail-page scrolling outside the panel.
+
 - Keep the visual Update Queue chooser compact, with title details still visible and clickable alongside the floating panel; the ordinary single-title download dialog is unchanged (#628).
 - Cleanup Review remembers the optional artwork-deletion checkbox for the active queue, with Enter to confirm the focused dialog and Escape to cancel, still requiring explicit confirmation per title. Show combined installed storage from physically present, deduplicated version folders, clearly marking unknown or partial cached sizes (#623 follow-up).
 
@@ -20,6 +22,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 - Add global favorite tags, signed personal ratings and optional descriptions in Recommendations or from a detail tag’s right-click menu; explicit tag preferences are a bounded editable Discovery/Browse weight, never a blacklist, and Related Titles retains objective similarity (#601).
 
 - Add a visual Update Queue from Queues and Update all games: review each title on its normal detail page with a docked mirror chooser, previous/skip navigation and editable personal-priority presets with rated/favorite tags as final default tie-break. Existing downloads require explicit selection; leaving the queue restores the previous view (#628).
+
+- Open Home from the Atlas logo instead of a separate navigation button, polish the dashboard with responsive compact statistics and a measured live download-speed graph, fill incoming-title rows with additional genuine recommendations, and remember the incoming recommendation preset independently across restarts (#631).
 
 - Add an optional Mods detail panel and a collapsed Mods section in Properties > Versions with reusable global mod IDs, shared types and links, and explicit per-installed-version mod version and notes. Discover named mod thread listings from existing authenticated F95 thread snapshots without extra requests; discovery never implies installation. Removing tracking never removes mod files (#614).
 
