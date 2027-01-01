@@ -153,6 +153,10 @@ test('maintainer refresh remains an independent optional action beside Open in A
     await ready;await new Promise(resolve=>setTimeout(resolve,0))
     const open=window.document.getElementById('atlas-open-thread'),refresh=window.document.getElementById('atlas-queue-btn')
     expect(open.nextElementSibling).toBe(refresh)
+    expect(open.classList.contains('atlas-has-refresh')).toBe(true)
+    const style=window.document.createElement('style');style.textContent=runtimeScript('styles/overlay.css');window.document.head.appendChild(style)
+    expect(window.getComputedStyle(open).height).toBe(window.getComputedStyle(refresh).height)
+    expect(window.getComputedStyle(refresh).marginLeft).toBe('0px')
     expect(window.document.querySelectorAll('#atlas-queue-btn')).toHaveLength(1)
     refresh.click()
     await new Promise(resolve=>setTimeout(resolve,0))
@@ -161,6 +165,70 @@ test('maintainer refresh remains an independent optional action beside Open in A
     enabled=false;storageChanged({showQueueRefresh:{newValue:false}},'local')
     await new Promise(resolve=>setTimeout(resolve,0))
     expect(window.document.getElementById('atlas-queue-btn')).toBeNull()
+    expect(open.classList.contains('atlas-has-refresh')).toBe(false)
     expect(window.document.getElementById('atlas-open-thread')).toBe(open)
   }finally{for(const observer of observers)observer.disconnect();window.close()}
+})
+
+test('unpacked extension checks paired status and reloads only once per newer bundle across worker restarts',async()=>{
+  const stored={rpcToken:'paired-test-token'}
+  const reload=vi.fn()
+  let status={extensionVersion:'1.2.6'},installType='development',version='1.2.5',offline=false
+  const fetch=vi.fn(async()=>offline?{ok:false,status:401}:{ok:true,json:async()=>status})
+  const start=()=>{
+    let onAlarm,receive
+    const create=vi.fn()
+    const api={
+      runtime:{id:'fixture-extension',getURL:file=>'chrome-extension://fixture-extension/'+file,getManifest:()=>({version}),reload,onMessage:{addListener:fn=>{receive=fn}},onInstalled:{addListener:()=>{}}},
+      management:{getSelf:async()=>({installType})},
+      alarms:{get:async()=>null,create,onAlarm:{addListener:fn=>{onAlarm=fn}}},
+      storage:{local:{get:async()=>({...stored}),set:async value=>Object.assign(stored,value),remove:async key=>delete stored[key]},onChanged:{addListener:()=>{}}},
+    }
+    const context=vm.createContext({chrome:api,URL,console,fetch,AbortSignal,setTimeout:fn=>fn()})
+    vm.runInContext(runtimeScript('compat.js'),context)
+    vm.runInContext(runtimeScript('background.js'),context)
+    return {create,alarm:()=>onAlarm({name:'atlas-extension-version'}),receive}
+  }
+  let worker=start()
+  await new Promise(resolve=>setTimeout(resolve,0))
+  expect(worker.create).toHaveBeenCalledWith('atlas-extension-version',{periodInMinutes:2})
+  await worker.alarm()
+  expect(reload).toHaveBeenCalledOnce()
+  expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:57096/api/status',expect.objectContaining({headers:expect.objectContaining({'X-Atlas-Token':'paired-test-token'}),redirect:'error'}))
+  worker=start()
+  await worker.alarm()
+  expect(reload).toHaveBeenCalledOnce()
+  status={extensionVersion:'1.2.7'};offline=true
+  await worker.alarm()
+  expect(reload).toHaveBeenCalledOnce()
+  offline=false;installType='normal'
+  await worker.alarm()
+  expect(reload).toHaveBeenCalledOnce()
+  const storeWorker=start()
+  await new Promise(resolve=>setTimeout(resolve,0))
+  expect(storeWorker.create).not.toHaveBeenCalled()
+  installType='development';version='1.2.10'
+  await worker.alarm()
+  expect(reload).toHaveBeenCalledOnce()
+  version='1.2.5';stored.rpcToken='';worker=start()
+  await worker.alarm()
+  expect(reload).toHaveBeenCalledOnce()
+  stored.rpcToken='paired-test-token';worker=start()
+  await worker.alarm()
+  expect(reload).toHaveBeenCalledTimes(2)
+  // No automatic reload while a user is opening a title.
+  status={extensionVersion:'1.2.8'}
+  let resolveOpen
+  fetch.mockImplementation(async url=>url.endsWith('/api/window/show')?new Promise(resolve=>{resolveOpen=resolve}):{ok:true,json:async()=>status})
+  worker=start()
+  const opened=new Promise(resolve=>worker.receive({action:'open_atlas_thread',url:canonical},
+    {id:'fixture-extension',tab:{url:forumThread},frameId:0},resolve))
+  await new Promise(resolve=>setTimeout(resolve,0))
+  expect(resolveOpen).toBeTypeOf('function')
+  await worker.alarm()
+  expect(reload).toHaveBeenCalledTimes(2)
+  resolveOpen({ok:true,status:200,json:async()=>({})})
+  expect(await opened).toEqual({ok:true})
+  await worker.alarm()
+  expect(reload).toHaveBeenCalledTimes(3)
 })

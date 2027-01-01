@@ -119,7 +119,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         // from. The extension's own version lives in the footer; showing both in
         // one sentence was how they got mistaken for each other.
         const appVersion = data.version ? `  \u00b7  Atlas ${data.version}` : '';
-        setState('connected', 'Connected', `${ENDPOINT_LABEL}${appVersion}`);
+        const updateHint=globalThis.atlasExtensionVersionIsNewer?.(data.extensionVersion,api.runtime.getManifest?.().version)
+          ? ` · Bundled extension v${data.extensionVersion} available` : '';
+        setState('connected', 'Connected', `${ENDPOINT_LABEL}${appVersion}${updateHint}`);
         pairingBox.style.display = 'none';
         btnUnpair.style.display = 'block';
         return true;

@@ -9,6 +9,7 @@ import {
   startExtensionServer,
   stopExtensionServer,
   isExtensionServerRunning,
+  setExtensionVersion,
 } from '../electron/rpc/extensionServer'
 
 describe('Extension Server & Thread Parser', () => {
@@ -141,10 +142,16 @@ describe('Extension Server & Thread Parser', () => {
     })
 
     it('responds to GET /api/status with ok status', async () => {
+      setExtensionVersion('1.2.5')
       const res = await fetch(`http://127.0.0.1:${TEST_PORT}/api/status`, { headers: AUTH })
       expect(res.status).toBe(200)
       const data = await res.json()
       expect(data.status).toBe('ok')
+      expect(data.extensionVersion).toBe('1.2.5')
+      expect((await fetch(`http://127.0.0.1:${TEST_PORT}/api/status`)).status).toBe(401)
+      setExtensionVersion('invalid')
+      const cleared=await fetch(`http://127.0.0.1:${TEST_PORT}/api/status`,{headers:AUTH})
+      expect((await cleared.json()).extensionVersion).toBeNull()
       expect(data.app).toBe('Atlas')
     })
 

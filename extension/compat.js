@@ -69,6 +69,16 @@
     } catch { return null }
   }
 
+  // Compare browser manifest versions numerically; string comparison orders
+  // 1.2.10 before 1.2.9. Reject malformed or untrusted status values.
+  globalThis.atlasExtensionVersionIsNewer = (candidate, current) => {
+    const parse=value=>typeof value==='string'&&/^\d{1,5}(?:\.\d{1,5}){0,3}$/.test(value)?value.split('.').map(Number):null
+    const a=parse(candidate),b=parse(current)
+    if(!a||!b||[...a,...b].some(n=>n>65535))return false
+    for(let i=0;i<4;i++){const diff=(a[i]||0)-(b[i]||0);if(diff)return diff>0}
+    return false
+  }
+
   // True when the extension may actually touch the forums. Always true on
   // Chromium; on Firefox it is false until the user opts in.
   globalThis.atlasHasHostAccess = async () => {

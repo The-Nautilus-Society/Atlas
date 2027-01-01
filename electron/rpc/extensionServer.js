@@ -72,6 +72,7 @@ let server = null
 let openThreadWindow = null
 let activePort = 57096
 let getConfigFn = null
+let syncedExtensionVersion = null
 
 const THREAD_ID_PATTERNS = {
   f95: /(?:^|\/\/|\.)f95zone\.to\/threads\/(?:([^/?#]*)[.-])?(\d+)/i,
@@ -437,7 +438,7 @@ function handleRequest(req, res) {
       return
     }
     if (pathname === '/status' || pathname === '/api/status') {
-      sendJson(res, 200, { status: 'ok', app: 'Atlas', version: '0.9.8' })
+      sendJson(res, 200, { status: 'ok', app: 'Atlas', version: electronModule?.app?.getVersion?.() || require('../../package.json').version, extensionVersion: syncedExtensionVersion })
       return
     }
     sendResponse(res, 404, 'text/plain', 'Not Found')
@@ -574,4 +575,6 @@ module.exports = {
   resolveThreadTarget,
   // Keep the main window callback across Settings-triggered RPC restarts.
   setOpenThreadWindow(callback) { openThreadWindow = callback },
+  // Only the successful local copy-out may advertise a reload target.
+  setExtensionVersion(version) { syncedExtensionVersion=typeof version==='string'&&/^\d{1,5}(?:\.\d{1,5}){0,3}$/.test(version)&&version.split('.').every(n=>Number(n)<=65535)?version:null;return syncedExtensionVersion },
 }

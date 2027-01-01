@@ -337,6 +337,7 @@
   const removeQueueRefreshButton = () => {
     const existing = document.getElementById('atlas-queue-btn')
     if (existing) existing.remove()
+    document.getElementById('atlas-open-thread')?.classList.remove('atlas-has-refresh')
   }
 
   // Keep the maintainer action with Open in Atlas, even when the forum
@@ -344,6 +345,7 @@
   const placeQueueRefreshButton=btn=>{
     const open=document.getElementById('atlas-open-thread')
     if(open){
+      open.classList.add('atlas-has-refresh')
       btn.classList.remove('atlas-floating')
       if(open.nextElementSibling!==btn)open.insertAdjacentElement('afterend',btn)
       return

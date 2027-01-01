@@ -51,6 +51,65 @@ api.storage.onChanged.addListener((changes, area) => {
 })
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+let activeActions=0
+
+// A background update must not interrupt a user-initiated action.
+const withUserAction=async action=>{
+  activeActions++
+  try{return await action()}finally{activeActions--}
+}
+
+const VERSION_ALARM='atlas-extension-version'
+let checkingVersion=false
+// Alarms survive MV3 worker suspension; never keep the service worker awake
+// via setInterval. A cheap paired status request is enough every two minutes.
+async function ensureVersionAlarm(){
+  if(!api.alarms?.get||!api.management?.getSelf)return
+  try{
+    if((await api.management.getSelf())?.installType!=='development'){
+      await api.alarms.clear?.(VERSION_ALARM)
+      return
+    }
+    if(!await api.alarms.get(VERSION_ALARM))await api.alarms.create(VERSION_ALARM,{periodInMinutes:2})
+  }catch{}
+}
+async function canReloadNow(){
+  if(activeActions)return false
+  // Defer while a Chromium popup is open: reload closes it.
+  if(api.runtime.getContexts&&(await api.runtime.getContexts({contextTypes:['POPUP']})).length)return false
+  return activeActions===0
+}
+async function checkExtensionVersion(){
+  if(checkingVersion||!api.runtime.reload||!api.management?.getSelf)return
+  checkingVersion=true
+  try{
+    await tokenReady
+    const token=rpcToken
+    if(!token||!await canReloadNow())return
+    const self=await api.management.getSelf()
+    if(self?.installType!=='development')return
+    const current=api.runtime.getManifest?.().version
+    const response=await fetch(rpcURL+'/api/status',{headers:{'X-Atlas-Token':token},redirect:'error',credentials:'omit',signal:AbortSignal.timeout(5000)})
+    if(!response.ok||rpcToken!==token)return
+    const {extensionVersion:target}=await response.json()
+    if(!globalThis.atlasExtensionVersionIsNewer(target,current))return
+    const attempt=current+' → '+target
+    if((await api.storage.local.get(['atlasExtensionReloadAttempt'])).atlasExtensionReloadAttempt===attempt)return
+    if(!await canReloadNow()||rpcToken!==token)return
+    // Persist before reload. If a different folder is loaded, don't spin.
+    await api.storage.local.set({atlasExtensionReloadAttempt:attempt})
+    if(!await canReloadNow()||activeActions||rpcToken!==token){
+      await api.storage.local.remove('atlasExtensionReloadAttempt')
+      return
+    }
+    api.runtime.reload()
+  }catch{/* Offline/unsupported browser: try the next alarm. */}
+  finally{checkingVersion=false}
+}
+api.alarms?.onAlarm?.addListener(alarm=>alarm.name===VERSION_ALARM?checkExtensionVersion():undefined)
+api.runtime.onStartup?.addListener(()=>{ensureVersionAlarm();checkExtensionVersion()})
+ensureVersionAlarm()
+
 
 const rpcCall = async (method, path, body, tabId) => {
   if (
@@ -213,8 +272,11 @@ const queueF95Refresh = async (f95Id, source) => {
 const menus = api.contextMenus || api.menus
 
 // Extension Lifecycle Setup
-api.runtime.onInstalled.addListener(() => {
+api.runtime.onInstalled.addListener(async () => {
   if (!menus) return
+  // Reloading an unpacked extension fires onInstalled again. Recreate only
+  // our own menus, otherwise their existing IDs cause duplicate errors.
+  await menus.removeAll?.()
 
   menus.create({
     id: 'add-page-to-atlas',
@@ -242,10 +304,10 @@ if (menus) {
     if (tab && tab.id) {
       switch (info.menuItemId) {
         case 'add-page-to-atlas':
-          addGame(info.pageUrl, tab.id)
+          withUserAction(()=>addGame(info.pageUrl, tab.id))
           break
         case 'add-link-to-atlas':
-          addGame(info.linkUrl || info.pageUrl, tab.id)
+          withUserAction(()=>addGame(info.linkUrl || info.pageUrl, tab.id))
           break
       }
     }
@@ -302,7 +364,7 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
       }
       throw new Error('Atlas did not start. Check the desktop app and its extension settings.')
     }
-    open().then(() => sendResponse({ ok: true }), err => sendResponse({ ok: false, error: err.message }))
+    withUserAction(open).then(() => sendResponse({ ok: true }), err => sendResponse({ ok: false, error: err.message }))
     return true
   }
   if (request && request.action === 'get_data') {
@@ -327,7 +389,7 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request && request.action === 'queue_f95_refresh') {
-    queueF95Refresh(request.f95Id, request.source)
+    withUserAction(()=>queueF95Refresh(request.f95Id, request.source))
       .then((data) => sendResponse({ ok: true, data }))
       .catch((err) =>
         sendResponse({

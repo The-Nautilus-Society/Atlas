@@ -145,6 +145,7 @@ test('a failed copy is reported with its reason, not swallowed', async () => {
   spy.mockRestore()
 
   expect(result.ready).toBe(false)
+  expect(result.extensionVersion).toBeNull()
   expect(result.error).toContain('EPERM')
   // Both ends of the copy are named, because "which of the four candidates was
   // picked" is the first question worth asking when this fails.
@@ -161,7 +162,9 @@ test('an unchanged extension is not recopied on every launch', async () => {
   const manifest = path.join(ctx.dataDir, 'extension', 'manifest.json')
   const before = fs.statSync(manifest).mtimeMs
 
-  await ipcHandlers.get('get-extension-path')()
+  const result=await ipcHandlers.get('get-extension-path')()
+  const shipped=JSON.parse(fs.readFileSync(manifest,'utf8')).version
+  expect(result.extensionVersion).toBe(shipped)
 
   // The mtime is the assertion. This test used to also drop a scratch file in
   // the target and require it to survive, which was a proxy for "nothing was
