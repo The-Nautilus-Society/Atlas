@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Add an optional Mods detail panel and a collapsed Mods section in Properties > Versions with reusable global mod IDs, shared types and links, and explicit per-installed-version mod version and notes. Discover named mod thread listings from existing authenticated F95 thread snapshots without extra requests; discovery never implies installation. Removing tracking never removes mod files (#614).
+
 - Add an explicit Delete Title and Game Files button to Cleanup Review, reusing the existing confirmation and safe deletion flow. A confirmed successful deletion advances to the next title and records a separate queue outcome; cancellation or failure leaves the current title in place (#623 follow-up).
 
 - Add opt-in Show full description and adaptive Preview thumbnail columns to fill useful spare neighboring height, respecting finite width caps, mixed-media order, and existing fit-height behavior (#626).

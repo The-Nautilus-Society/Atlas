@@ -969,6 +969,10 @@ const initializeDatabase = (dataDir) => {
     }
     // Activity triggers run only on actual future state transitions.
     for (const sql of require('./homeActivity').HOME_DDL) db.run(sql, err => { if (err) console.warn('Home schema:',err.message); });
+    // One transactional migration, queued before any renderer reads.
+    db.exec('BEGIN IMMEDIATE;\n' + require('./modTracking').MOD_SCHEMA.join(';\n') + ';\nCOMMIT;', err => {
+      if (err) { console.error('Mod schema:', err.message); db.run('ROLLBACK', () => {}); }
+    });
   });
 };
 

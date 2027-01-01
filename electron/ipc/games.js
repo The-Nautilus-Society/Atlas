@@ -5,6 +5,8 @@ const {getLocalQueue} = require('../db/localQueues')
 const {recordQueueEvent} = require('../db/queueEvents')
 const {getHomeActivity} = require('../db/homeActivity')
 const {getHomeOverview,readHomeIncoming} = require('../db/homeOverview')
+const {readTitleMods,saveTitleMod,setVersionMod}=require('../db/modTracking')
+const {broadcastModTrackingChanged}=require('./modTrackingEvents')
 const dbModule = require('../db')
 
 const { readBrowseBlacklist, editBrowseBlacklist, applyBrowseBlacklist } = require('../config/browseBlacklistRules')
@@ -480,6 +482,27 @@ function registerGamesHandlers(ctx) {
 
   ipcMain.handle('delete-title', async (_, { recordId, deleteFiles = false, deleteArtworkFolder = false }) => {
     return await deleteTitleRecord(recordId, { deleteFiles, deleteArtworkFolder: deleteArtworkFolder === true })
+  })
+
+  // Local mod catalog plus the exact selected installation token; no network.
+  ipcMain.handle('title-mods-get',async(_, {recordId,versionId}={})=>readTitleMods(dbModule.db,recordId,versionId))
+  // The same catalog mod can be reused on multiple titles. Unlink tracking only.
+  ipcMain.handle('title-mods-save',async(_,input={})=>{
+    try {
+      const result=await saveTitleMod(dbModule.db,input)
+      if(result.success)broadcastModTrackingChanged()
+      return result
+    }
+    catch(error) { return {success:false,error:error.message} }
+  })
+  // The DB validates actual path existence and the token together; the launch
+  // reader's Steam ownership shortcut must not count as installation evidence.
+  ipcMain.handle('title-mods-mark',async(_,input={})=>{
+    try {
+      const result=await setVersionMod(dbModule.db,input)
+      if(result.success)broadcastModTrackingChanged()
+      return result
+    } catch(error) { return {success:false,error:error.message} }
   })
 
   ipcMain.handle('set-game-favorite', async (_, { recordId, isFavorite } = {}) => {

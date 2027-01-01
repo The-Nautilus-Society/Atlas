@@ -28,6 +28,12 @@ if "--related-grid" in sys.argv:
         connection.execute("UPDATE atlas_data SET overview=?, tags=? WHERE atlas_id=2",
                            ("<br>".join(f"QA description line {i:02d}." for i in range(1, 27)),
                             ",".join(["arcade"] + [f"qa-media-tag-{i}" for i in range(15)])))
+        # Seed one already-observed synthetic mod listing; the parser itself
+        # is exercised by offline mocked-thread tests. No external URL is fetched.
+        connection.execute("INSERT INTO mods(id,name,type,url) VALUES(?,?,?,?)",
+                           (8001, "QA Cached Guide", "Walkthrough", "https://example.test/mod-guide"))
+        connection.execute("INSERT INTO f95_mod_listings(f95_id,mod_id,advertised_version,fetched_at) VALUES(?,?,?,?)",
+                           ("900005", 8001, "3.0", 1700000000000))
         # A late-stage Cleanup deletion fixture has a dedicated directory,
         # never the shared synthetic-install path of the earlier titles.
         cleanup_library = root / "qa-cleanup-library"

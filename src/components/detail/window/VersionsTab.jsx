@@ -1,13 +1,16 @@
+import { useState } from 'react'
 import PlaystatePicker from '../../ui/PlaystatePicker.jsx'
+import ModsPanel from '../page/ModsPanel.jsx'
 
 export default function VersionsTab({
-  versions, selectedVersion, versionData, launchOptions, onLaunchOptionChange,
+  recordId, versions, selectedVersion, versionData, launchOptions, onLaunchOptionChange,
   onVersionSelect, onVersionInputChange,
   onSetPath, onOpenGamePath, onRefreshVersionSize, onChangeExecutable,
   onAddVersion, onRemoveVersion, onDeleteVersionFiles,
   titlePlaystate = null, titlePlaystateIsDerived = false,
   onSetTitlePlaystate, onSetVersionPlaystate,
 }) {
+  const [modsOpen,setModsOpen]=useState(false)
   return (
     <div className="flex h-full">
       <div className="w-40 bg-primary border-r border-border">
@@ -137,6 +140,10 @@ export default function VersionsTab({
             )}
           </div>
         ))}
+        {recordId&&selectedVersion&&<details className="border border-border rounded p-2" onToggle={event=>setModsOpen(event.currentTarget.open)}>
+          <summary className="cursor-pointer text-sm font-semibold">Mods for selected version</summary>
+          {modsOpen&&<div className="mt-2"><p className="text-xs text-muted mb-2">Tracking changes save immediately for the saved game version, not unsaved changes to these fields.</p><ModsPanel key={`${recordId}:${selectedVersion.version_id}`} recordId={recordId} version={selectedVersion} hideHeading/></div>}
+        </details>}
       </div>
     </div>
   )
