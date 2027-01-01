@@ -17,7 +17,9 @@ import { advanceQueue, createSession, prefetchTarget, queueProgress } from './up
 // going, because the run only ever produced queue entries and the queue does not
 // care where its entries came from.
 
-export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, loadGame, loadCandidates, onClose, onQueued }) {
+export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, loadGame, loadCandidates, validateGame, wishlist=false, onClose, onQueued }) {
+  const queueName=wishlist?'Wishlist Download Queue':'Update Queue'
+  const action=wishlist?'Download':'Update'
   const [state, setState] = useState(() => createSession())
   // Set when the run ends, so the summary can be shown over the library rather
   // than the run vanishing and leaving the user to guess what it did.
@@ -50,9 +52,9 @@ export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, l
       const next=createSession(rows)
       setState(next)
       if(!next.queue.length)setSummary({total:0,queued:0,skipped:0,done:0,stopped:false})
-    }).catch(error=>{if(active)setInitialError(error.message||'Could not verify installed paths')})
+    }).catch(error=>{if(active)setInitialError(error.message||(wishlist?'Could not verify wishlist eligibility':'Could not verify installed paths'))})
     return()=>{active=false}
-  }, [open,preset,loadQueue,initializeRetry])
+  }, [open,preset,loadQueue,initializeRetry,wishlist])
 
   const current = state.queue[state.index] || null
   const progress = useMemo(() => queueProgress(state), [state])
@@ -74,7 +76,7 @@ export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, l
     }).catch(error=>{if(!cancelled)setLive({current,error:error.message})})
     return()=>{cancelled=true}
   },[open,current,state.finished,loadGame,loadCandidates,retry])
-  const candidate=loadGame?(live?.current===current&&live.game?.isUpdateAvailable===true?live.game:null):current
+  const candidate=loadGame?(live?.current===current&&live.game&&(wishlist||live.game.isUpdateAvailable===true)?live.game:null):current
 
   // Warm the NEXT game's links while the user is busy with this one. The fetch
   // is the slow half of each step (a full thread page under the user's session),
@@ -85,7 +87,7 @@ export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, l
   // follows owns the error reporting. Surfacing a prefetch failure would report
   // the NEXT game's problem while the user is looking at the current one.
   useEffect(() => {
-    if (!open || state.finished) return
+    if (!open || state.finished || wishlist) return
     const next = prefetchTarget(state)
     const threadId = next?.f95_id || next?.f95Id || null
     if (!threadId) return
@@ -93,7 +95,7 @@ export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, l
     if (prefetchedRef.current.has(key)) return
     prefetchedRef.current.add(key)
     window.electronAPI.updateLinksGet?.({ threadId, force: false })?.catch?.(() => {})
-  }, [open, state])
+  }, [open, state, wishlist])
 
   const finish = useCallback((next) => {
     setSummary({
@@ -124,14 +126,15 @@ export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, l
 
   if (summary) {
     return (
-      <div className="flex items-center justify-center pointer-events-none" role="region" aria-label="Update Queue summary">
+      <div className="flex items-center justify-center pointer-events-none" role="region" aria-label={queueName+' summary'}>
         <div className="w-full max-w-md rounded-lg border border-border bg-primary shadow-lg pointer-events-auto">
           <div className="px-4 py-3 border-b border-border">
             <h2 className="text-base text-text">
-              {summary.stopped ? 'Stopped checking for updates' : 'Finished checking for updates'}
+              {wishlist?(summary.stopped?'Stopped reviewing wishlist':'Finished reviewing wishlist'):(summary.stopped ? 'Stopped checking for updates' : 'Finished checking for updates')}
             </h2>
           </div>
           <div className="px-4 py-3 text-xs text-text space-y-1">
+            {wishlist&&summary.total===0&&<p>No eligible uninstalled wishlist titles with supported linked sources.</p>}
             <p>
               {summary.queued} {summary.queued === 1 ? 'download' : 'downloads'} added to the queue
               {summary.skipped > 0 && `, ${summary.skipped} skipped`}.
@@ -166,12 +169,12 @@ export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, l
   }
 
   if(!current)return <div className="mx-auto w-full max-w-xl p-3 text-sm text-muted rounded-lg border border-border bg-primary shadow-lg pointer-events-auto">
-    {initialError?<><p role="alert">Cannot prepare Update Queue: {initialError}</p><button type="button" onClick={()=>setInitializeRetry(n=>n+1)}>Retry</button></>:<span role="status">Checking installed paths…</span>}
+    {initialError?<><p role="alert">Cannot prepare {queueName}: {initialError}</p><button type="button" onClick={()=>setInitializeRetry(n=>n+1)}>Retry</button></>:<span role="status">{wishlist?'Checking wishlist eligibility…':'Checking installed paths…'}</span>}
     <button type="button" onClick={onClose}>Exit Queue</button>
   </div>
-  if(queuedBefore||!candidate)return <div className="mx-auto w-full max-w-xl rounded-lg border border-border bg-primary shadow-lg pointer-events-auto px-4 py-3 space-y-2" role="region" aria-label="Update Queue">
-    <p className="text-text">Update {current.title} · Game {progress.position} of {progress.total}</p>
-    <p className="text-muted text-xs">{queuedBefore?'Download already queued.':live?.current!==current?'Checking current version…':live.error||'No update is currently available.'}</p>
+  if(queuedBefore||!candidate)return <div className="mx-auto w-full max-w-xl rounded-lg border border-border bg-primary shadow-lg pointer-events-auto px-4 py-3 space-y-2" role="region" aria-label={queueName}>
+    <p className="text-text">{action} {current.title} · Game {progress.position} of {progress.total}</p>
+    <p className="text-muted text-xs">{queuedBefore?'Download already queued.':live?.current!==current?'Checking current version…':live.error||(wishlist?'This title is no longer eligible for download.':'No update is currently available.')}</p>
     <div className="flex gap-2 items-center text-xs">
       <button type="button" disabled={!state.index} onClick={()=>setState(previous=>({...previous,index:previous.index-1}))}>Previous</button>
       {live?.error&&<button type="button" onClick={()=>setRetry(n=>n+1)}>Retry</button>}
@@ -183,6 +186,7 @@ export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, l
       key={candidate.record_id??candidate.recordId??candidate.localRecordId}
       game={candidate}
       docked
+      wishlist={wishlist}
       open
       // The X in the corner ends the run, same as the labelled button. Both are
       // the user asking to leave, and having one of them do something subtly
@@ -190,7 +194,7 @@ export default function UpdateAllSession({ open, preset, loadQueue, onCurrent, l
       onClose={stop}
       onQueued={(item) => { onQueued?.(item); step('queued') }}
       session={{
-        validate:loadCandidates?async()=> (await loadCandidates([candidate])).length>0:loadGame?async()=> (await loadGame(candidate.record_id??candidate.recordId??candidate.localRecordId))?.isUpdateAvailable===true:null,
+        validate:validateGame?()=>validateGame(candidate):loadCandidates?async()=> (await loadCandidates([candidate])).length>0:loadGame?async()=> (await loadGame(candidate.record_id??candidate.recordId??candidate.localRecordId))?.isUpdateAvailable===true:null,
         position: progress.position,
         total: progress.total,
         remaining: progress.remaining,

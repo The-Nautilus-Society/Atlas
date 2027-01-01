@@ -230,7 +230,9 @@ async function recommendationPreview(){
   await field.fill('0')
   await eventually(async()=> (await first()).includes('QA Installed Current'),'Draft did not change candidate order')
   assert.deepEqual(JSON.parse((await api(settings,'getConfig')).Recommendations.presets),saved)
-  if((await settings.evaluate(()=>innerWidth))>=768)assert((await region.boundingBox()).x<(await field.boundingBox()).x)
+  const previewBox=await region.boundingBox(),weightBox=await field.boundingBox()
+  if((await settings.evaluate(()=>innerWidth))>=768)assert(weightBox.x+weightBox.width<=previewBox.x,'Weight controls must be left of live preview')
+  else assert(weightBox.y<previewBox.y,'Narrow layout must show weights before preview')
   await preset.selectOption('cleanup-balanced')
   assert.equal(await settings.getByRole('spinbutton',{name:'On Hold releases'}).inputValue(),'0.75')
   await shot(settings,'recommendations-live-preview')
@@ -1606,6 +1608,44 @@ async function recommendationPreview(){
       await shot(settings,'canonical-tags')
     },()=>settings)
     await check('Actual visual Update Queue',visualUpdateQueue)
+    await check('Actual Wishlist Download Queue shows eligible wishlist titles without downloads',async()=>{
+      const existing=await api(main,'getWishlistEntries')
+      const created=[]
+      const before=await api(main,'downloadsList',{})
+      try{
+        for(const [id,title] of [[1,'QA Installed Update'],[4,'QA Discovery Shared'],[6,'QA Discovery Other']]){
+          if(!existing.some(g=>g.atlas_id===id)){
+            const added=await api(main,'addWishlistEntry',{atlas_id:id,title,source:'atlas'})
+            assert(added.success)
+            created.push(added.identityKey)
+          }
+        }
+        const entries=await api(main,'getWishlistDownloadQueue')
+        const targetIds=(await api(main,'getWishlistEntries')).filter(g=>[4,6].includes(g.atlas_id)).map(g=>g.record_id)
+        assert(targetIds.every(id=>entries.some(g=>g.record_id===id)))
+        const installed=(await api(main,'getWishlistEntries')).find(g=>g.atlas_id===1)
+        assert(!entries.some(g=>g.record_id===installed.record_id))
+        await nav('Library').click()
+        await nav('Queues').click()
+        await main.getByRole('menuitem',{name:/Wishlist Download Queue/}).click()
+        const dock=main.getByRole('region',{name:'Wishlist Download Queue',exact:true})
+        await dock.getByText(/Game 1 of /).waitFor()
+        await main.getByRole('heading',{name:entries[0].title,exact:true}).waitFor()
+        await dock.getByRole('button',{name:'Skip',exact:true}).click()
+        await dock.getByText(/Game 2 of /).waitFor()
+        await main.getByRole('heading',{name:entries[1].title,exact:true}).waitFor()
+        await dock.getByRole('button',{name:'Previous'}).click()
+        await main.getByRole('heading',{name:entries[0].title,exact:true}).waitFor()
+        await shot(main,'visual-wishlist-download-queue')
+        await dock.getByRole('button',{name:'Stop checking'}).click()
+        await main.getByRole('button',{name:'Done',exact:true}).click()
+        assert.deepEqual(await api(main,'downloadsList',{}),before)
+        const stillWishlisted=await api(main,'getWishlistEntries')
+        assert(targetIds.every(id=>stillWishlisted.some(g=>g.record_id===id)))
+      }finally{
+        for(const identity_key of created)await api(main,'removeWishlistEntry',{identity_key})
+      }
+    })
     await check('Actual draft preview',recommendationPreview,()=>settings)
     await check('Actual bulk changelog default skips cached empty rows and force is contextual',async()=>{
       await close()

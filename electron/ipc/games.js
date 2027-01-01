@@ -2,6 +2,7 @@
 
 const { resolveRecommendationWeights, normalizeWeights } = require('../config/recommendationPresets')
 const {getLocalQueue,getUpdateQueueCandidateIds} = require('../db/localQueues')
+const {readWishlistQueue}=require('../db/wishlistQueue')
 const {getDraftRecommendationKeys}=require('../db/catalogRecommendations')
 const {recordQueueEvent} = require('../db/queueEvents')
 const {getHomeActivity} = require('../db/homeActivity')
@@ -605,6 +606,24 @@ function registerGamesHandlers(ctx) {
     return (await getLocalQueue(dbModule.db,{mode:'update',weights,updateSnapshot:true})).entries
   })
 
+  // Snapshot the user's wishlist in saved order and revalidate eligibility
+  // through live identities before showing or enqueueing a chosen title.
+  const wishlistQueue=async()=>readWishlistQueue(dbModule.db,{
+    entries:await getWishlistEntries(),blacklist:await getBlacklistEntries(),
+    downloads:await require('../db/downloads').listDownloads({includeFinished:false}),config:ctx.appConfig,
+    canUseLc:async id=>!await require('../db/gamesPlusGate').shouldWithholdLcMediaForLcId(id)
+  })
+  // Compact immutable order; the renderer hydrates only the selected card.
+  ipcMain.handle('get-wishlist-download-queue',async()=> (await wishlistQueue()).map(({record_id,title,f95_id})=>({record_id,title,f95_id})))
+  // Recheck membership immediately before enqueue without artwork hydration.
+  ipcMain.handle('validate-wishlist-download-game',async(_,recordId)=> (await wishlistQueue()).some(row=>row.record_id===recordId))
+  // The existing wishlist artwork resolver and media gate hydrate only one
+  // chosen card. A removed, installed, queued or blocked title returns null.
+  ipcMain.handle('get-wishlist-download-game',async(_,recordId)=>{
+    const game=(await wishlistQueue()).find(row=>row.record_id===recordId)
+    if(!game)return null
+    return (await withWishlistArtwork(dbModule.db,getAssetBasePath(),await withMedia([game])))[0]||null
+  })
   const previewsByWindow=new WeakMap()
   // Draft weights are not settings; cancel superseded requests without
   // touching saved scores, history or queue records.
