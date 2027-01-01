@@ -257,7 +257,13 @@ async function fetchUpdateLinks(threadId, reuseSession, background) {
   // ses.fetch / window lines above, the total pairs the two for comparison.
   const fetchStartedAt = Date.now();
   const { html, stages } = await fetchThreadHtml(threadId, reuseSession, background);
-  const parsed = parseThreadDownloads(html);
+  // A local catalog failure must not interrupt normal download/changelog reads.
+  let modCatalog=[];
+  try {
+    const db=require('../db/index').db;
+    if(db?.all)modCatalog=await require('../db/modTracking').listModCatalog(db);
+  } catch(err) { console.warn('Could not read local mod catalog:',err.message); }
+  const parsed = parseThreadDownloads(html,modCatalog);
 
   if (!parsed.found || (parsed.threadId && parsed.threadId !== String(threadId))) {
     throw new Error("Could not read the thread. It may have been removed or moved.");

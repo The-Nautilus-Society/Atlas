@@ -31,7 +31,7 @@ beforeAll(async()=>{
   await all(prior,'DROP TRIGGER mod_title_delete;')
   await all(prior,'DROP TRIGGER mod_title_url_detach;')
   await all(prior,'DROP TRIGGER mod_title_url_delete;')
-  for(const table of ['mods','title_mods','mod_version_keys','version_mods','f95_mod_listings','title_mod_urls'])await all(prior,'DROP TABLE '+table)
+  for(const table of ['mods','title_mods','mod_version_keys','version_mods','f95_mod_listings','f95_mod_listing_urls','title_mod_urls'])await all(prior,'DROP TABLE '+table)
   await close(prior)
   dbIndex.initializeDatabase(dir)
   expect((await run('SELECT * FROM mod_version_keys')).length).toBe(3)
@@ -279,4 +279,35 @@ test('blank title URL on a discovered-only global edit does not silently attach 
   const version=await versionId(2,'1.0'),{installation}=await readTitleMods(dbIndex.db,2,version)
   await setVersionMod(dbIndex.db,{recordId:2,versionId:version,installationKey:installation.key,modId,installed:true})
   expect(await find(2)).toMatchObject({manual:1,titleUrl:null})
+})
+
+// A pre-existing generic catalog ID is reused across independent OP snapshots.
+test('whole original post finds known mod links and refreshes all per-title URLs without changing shared metadata',async()=>{
+  const {modId}=await saveCatalogMod(dbIndex.db,{operation:'create',name:'Gallery Unlocker',type:'Gallery'})
+  const catalog=await listModCatalog(dbIndex.db)
+  const scan=(body,thread=1001)=>parseThreadDownloads(page(body,{thread}),catalog).mods
+  const urls=['https://example.test/gallery-a','https://f95zone.to/threads/9601/']
+  const items=scan(`<b>Overview:</b><a href="${urls[0]}">Gallery Unlocker</a><br><b>Extras:</b><a href="${urls[1]}">Gallery Unlocker [v2]</a><a href="javascript:alert(1)">Gallery Unlocker</a><a href="/masked/session-key">Gallery Unlocker</a>`)
+  expect(items.map(m=>m.modId)).toEqual([modId,modId])
+  await saveDiscoveredMods(dbIndex.db,'1001',items,3000)
+  await saveDiscoveredMods(dbIndex.db,'1002',scan('<a href="https://example.test/gallery-b">Gallery Unlocker</a>',1002),3000)
+  const find=async id=>(await readTitleMods(dbIndex.db,id)).mods.find(m=>m.id===modId)
+  expect(await find(1)).toMatchObject({type:'Gallery',url:null,discoveredUrls:urls})
+  expect(await find(2)).toMatchObject({discoveredUrls:['https://example.test/gallery-b']})
+  await saveTitleMod(dbIndex.db,{recordId:1,operation:'attach',modId,titleUrl:'https://example.test/manual'})
+  const updated=scan('<a href="https://example.test/gallery-new">Gallery Unlocker</a>')
+  await saveDiscoveredMods(dbIndex.db,'1001',updated,4000)
+  await saveDiscoveredMods(dbIndex.db,'1001',items,3500)
+  expect(await find(1)).toMatchObject({titleUrl:'https://example.test/manual',discoveredUrls:['https://example.test/gallery-new']})
+  expect(await find(2)).toMatchObject({discoveredUrls:['https://example.test/gallery-b']})
+  expect((await listModCatalog(dbIndex.db)).filter(m=>m.name==='Gallery Unlocker')).toHaveLength(1)
+})
+
+test('recognized catalog mod links never enter the game mirror candidates',()=>{
+  const catalog=[{id:1,name:'Gallery Unlocker',type:'Gallery'}]
+  const html=page('<b>Downloads:</b><br><b>Win/Linux:</b><a href="https://mega.nz/file/game">MEGA</a><a href="https://mega.nz/file/mod">Gallery Unlocker</a>')
+  const parsed=parseThreadDownloads(html,catalog)
+  expect(parsed.mods).toContainEqual(expect.objectContaining({modId:1,url:'https://mega.nz/file/mod'}))
+  expect([...parsed.downloads,...parsed.patches,...parsed.extras,...parsed.translations].some(link=>link.url==='https://mega.nz/file/mod')).toBe(false)
+  expect(parsed.downloads.some(link=>link.url==='https://mega.nz/file/game')).toBe(true)
 })

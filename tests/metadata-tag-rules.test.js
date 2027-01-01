@@ -73,3 +73,14 @@ test('schema only accepts bounded whitelisted operands, exact values and safe us
   expect(()=>createMetadataTagEvaluator([heuristic,heuristic])).toThrow(/duplicate/i)
   expect(()=>createMetadataTagEvaluator(Array.from({length:101},(_,i)=>({...heuristic,id:`test-${i}`})))).toThrow()
 })
+
+test('contains matches multi-language fields with non-comma separators without changing legacy equals',()=>{
+  const rule={...heuristic,conditions:[{field:'language',operator:'contains',value:'Japanese'},{field:'censored',value:'yes'}]}
+  const row={language:'English / Japanese',censored:'yes',censoredSource:'atlas'}
+  expect(createMetadataTagEvaluator([rule])(row)).toHaveLength(1)
+  expect(createMetadataTagEvaluator([heuristic])(row)).toHaveLength(0)
+  expect(createMetadataTagEvaluator([rule])({...row,censoredSource:'steam'})).toHaveLength(0)
+  expect(createMetadataTagEvaluator([rule])({...row,language:'unknown'})).toHaveLength(0)
+  expect(normalizeMetadataTagRules([rule])[0].conditions[0]).toEqual({field:'language',value:'japanese',operator:'contains'})
+  expect(()=>normalizeMetadataTagRules([{...rule,conditions:[{field:'censored',value:'yes',operator:'contains'}]}])).toThrow()
+})

@@ -35,3 +35,37 @@ test('dedicated manager selects one crown, reviews scoped alias and preference c
   fireEvent.change(screen.getByRole('textbox',{name:'Search tags or aliases'}),{target:{value:'spacecraft'}})
   await waitFor(()=>expect(screen.getByRole('button',{name:/Spacecraft/})).toBeTruthy())
 })
+
+test('all 480 tags are available in a single scrollable list and remain searchable',async()=>{
+  const state={revision:0,names:[],aliases:[],choices:{},disabled:[],previous:null}
+  const entries=Array.from({length:480},(_,i)=>({tag:'sample '+i,display:'Sample '+i,catalogCount:i,spellings:[],searchLabels:[]}))
+  window.electronAPI={getTagManager:async()=>({state,entries,defaults:[],pendingDefaults:[]}),getTagPreferences:async()=>[]}
+  render(<TagsSettings/>)
+  await screen.findByRole('button',{name:'Sample 479 479'})
+  expect(screen.queryByRole('button',{name:'Next',exact:true})).toBeNull()
+  fireEvent.change(screen.getByRole('textbox',{name:'Search tags or aliases'}),{target:{value:'sample 479'}})
+  expect(screen.queryByRole('button',{name:'Sample 0 0'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'Sample 479 479'}))
+  expect(screen.getByRole('heading',{name:'Sample 479'})).toBeTruthy()
+})
+
+test('tag manager sorts by display name, accessible title count, or personal rating',async()=>{
+  const state={revision:0,names:[],aliases:[],choices:{},disabled:[],previous:null}
+  const entries=[
+    {tag:'alpha',display:'Alpha',catalogCount:3,rating:1},
+    {tag:'beta',display:'Beta',catalogCount:9,rating:-2},
+    {tag:'gamma',display:'Gamma',catalogCount:null,rating:5},
+  ]
+  window.electronAPI={getTagManager:async()=>({state,entries,defaults:[]}),getTagPreferences:async()=>[]}
+  const {container}=render(<TagsSettings/>)
+  await screen.findByRole('button',{name:'Alpha 3'})
+  const order=()=>[...container.querySelectorAll('[aria-label="Tag list"] button[aria-pressed]')].map(b=>b.firstElementChild.textContent)
+  expect(order()).toEqual(['Alpha','Beta','Gamma'])
+  const sort=screen.getByRole('combobox',{name:'Sort tags'})
+  fireEvent.change(sort,{target:{value:'count-desc'}})
+  expect(order()).toEqual(['Beta','Alpha','Gamma'])
+  fireEvent.change(sort,{target:{value:'rating-desc'}})
+  expect(order()).toEqual(['Gamma','Alpha','Beta'])
+  fireEvent.change(sort,{target:{value:'count-asc'}})
+  expect(order()).toEqual(['Alpha','Beta','Gamma'])
+})

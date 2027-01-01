@@ -8,6 +8,12 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Add an opt-in Contains operator for text metadata rules, retaining existing exact matches and verified censorship requirements (#657).
+
+- Find named catalog mods throughout the original F95 post, keep multiple source links per title, and refresh links independently of manual URLs and installed tracking.
+- Use direct, neutral definitions in the bundled tag glossary instead of content-warning labels.
+- Display all filtered tags in one scrollable Settings list, with alphabetical, instance-count and personal-rating sorting (#657).
+
 - Mute embedded download and thread-fetch windows before they load, so queued downloads do not play provider-page sounds. Download progress and any manual browser handoff remain visible (#655).
 
 - Prepare the Atlas GitHub Pages showcase: feature overview, genuine reviewed native sample-library captures, theme examples, and verified Stable/Nightly download cards. Automatic refresh follows official releases after the site is promoted to main (#647).

@@ -10,11 +10,10 @@ const SOURCES=[['','All sources'],['atlas','AtlasDB'],['f95','F95Zone'],['lewdco
 const sourceLabel=source=>SOURCES.find(row=>row[0]===source)?.[1]||source
 const relationship=(a,b)=>a.source===b.source&&a.alias===b.alias
 const editState=state=>({names:state.names||[],aliases:state.aliases||[],choices:state.choices||{},disabled:state.disabled||[]})
-const PAGE_SIZE=100
 
 export default function TagsSettings(){
   const [tab,setTab]=useState('aliases'),[rulesVisited,setRulesVisited]=useState(false)
-  const [data,setData]=useState(null),[selected,setSelected]=useState(''),[search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[page,setPage]=useState(0)
+  const [data,setData]=useState(null),[selected,setSelected]=useState(''),[search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[sort,setSort]=useState('name-asc')
   const [draft,setDraft]=useState(null),[preview,setPreview]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
   const [stale,setStale]=useState(false)
   const current=useRef(null)
@@ -91,8 +90,18 @@ export default function TagsSettings(){
       (filter==='all'||filter==='favorite'&&row.favorite||filter==='rated'&&row.rating!==0||
       filter==='aliases'&&byCanonical.has(row.tag))&&
       (!needle||[row.tag,row.display,...row.searchLabels||[],...(byCanonical.get(row.tag)||[]).map(entry=>entry.alias)]
-        .some(value=>normalizeTagText(value).includes(needle))))
-  },[data,filter,search,byCanonical])
+        .some(value=>normalizeTagText(value).includes(needle)))).sort((a,b)=>{
+        const direction=sort.endsWith('-desc')?-1:1
+        const name=a.display.localeCompare(b.display)
+        // Unknown counts describe an unavailable index, not zero instances.
+        if(sort.startsWith('count')){
+          if(a.catalogCount==null||b.catalogCount==null)return Number(a.catalogCount==null)-Number(b.catalogCount==null)||name
+          return direction*(a.catalogCount-b.catalogCount)||name
+        }
+        if(sort.startsWith('rating'))return direction*((a.rating||0)-(b.rating||0))||name
+        return direction*name
+      })
+  },[data,filter,search,byCanonical,sort])
   const update=next=>{setDraft(next);setPreview(null);setMessage('')}
   const chooseLeader=value=>{
     const display=value.trim()
@@ -160,25 +169,29 @@ export default function TagsSettings(){
     <p className="text-sm text-muted">Manage equivalent tag spellings and your preferred leader. Source tags are preserved. The crown marks the displayed leader; stars are favorites. Preview changes before applying them.</p>
     <div className="grid gap-3 md:grid-cols-[minmax(180px,0.8fr)_minmax(0,1.7fr)]">
       <section className="border border-border rounded p-2 space-y-2" aria-label="Tag list">
-        <input className={input+' w-full'} placeholder="Search tags or aliases" aria-label="Search tags or aliases" value={search} onChange={e=>{setSearch(e.target.value);setPage(0)}}/>
-        <select className={input+' w-full'} aria-label="Filter tags" value={filter} onChange={e=>{setFilter(e.target.value);setPage(0)}}>
+        <input className={input+' w-full'} placeholder="Search tags or aliases" aria-label="Search tags or aliases" value={search} onChange={e=>{setSearch(e.target.value)}}/>
+        <select className={input+' w-full'} aria-label="Filter tags" value={filter} onChange={e=>{setFilter(e.target.value)}}>
           <option value="all">All tags</option><option value="favorite">Favorites</option><option value="rated">Rated</option><option value="aliases">With aliases</option>
+        </select>
+        <select className={input+' w-full'} aria-label="Sort tags" value={sort} onChange={e=>setSort(e.target.value)}>
+          <option value="name-asc">Alphabetical (A–Z)</option><option value="name-desc">Alphabetical (Z–A)</option>
+          <option value="count-desc">Most used</option><option value="count-asc">Least used</option>
+          <option value="rating-desc">Highest personal rating</option><option value="rating-asc">Lowest personal rating</option>
         </select>
         {search.trim()&&!shown.length&&<button className={button+' w-full'} onClick={()=>{
           const tag=normalizeTagText(search)
           if(!tag||tag.includes(','))return
           setData(old=>({...old,entries:[...old.entries,{tag,display:defaultTagDisplay(tag),catalogCount:0,spellings:[]}]}))
-          setSelected(tag);setFilter('all');setPage(0)
+          setSelected(tag);setFilter('all')
         }}>Create tag preference</button>}
-        <div className="text-xs text-muted">{shown.length} tags · {PAGE_SIZE} per page · counts exclude inaccessible source records</div>
+        <div className="text-xs text-muted">{shown.length} tags · counts exclude inaccessible source records</div>
         <div className="max-h-[60vh] overflow-y-auto space-y-0.5">
-          {shown.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE).map(row=><button key={row.tag} type="button"
+          {shown.map(row=><button key={row.tag} type="button"
             className={button+' w-full text-left flex justify-between gap-2 '+(selected===row.tag?'bg-selected border-accent':'')}
             aria-pressed={selected===row.tag} onClick={()=>{setSelected(row.tag);setAlias('');setCustomLeader('')}}>
             <span className="truncate">{row.favorite?'★ ':''}{row.display}</span><span className="text-xs text-muted shrink-0">{row.catalogCount??'—'}</span>
           </button>)}
         </div>
-        <div className="flex justify-between"><button className={button} disabled={!page} onClick={()=>setPage(old=>old-1)}>Previous</button><button className={button} disabled={(page+1)*PAGE_SIZE>=shown.length} onClick={()=>setPage(old=>old+1)}>Next</button></div>
       </section>
       {selected&&<section className="border border-border rounded p-3 space-y-2 min-w-0" aria-label="Tag editor">
         <h2 className="text-lg font-semibold"><i className="fas fa-crown text-accent mr-2" aria-hidden="true"/>{leader}</h2>

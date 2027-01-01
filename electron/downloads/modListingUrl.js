@@ -11,8 +11,8 @@ function safeModUrl(value) {
   } catch { return null }
 }
 
-// A scraped listing is only a direct same-site mod thread reference, never
-// a session-bound masked link, download URL, or external payload.
+// Normalize direct same-site thread/post references independently from
+// external URLs; masked links are session-bound and cannot be cached.
 function modThreadUrl(value) {
   if (typeof value!=='string'||value.length>2048) return null
   try {
@@ -30,4 +30,12 @@ function modThreadUrl(value) {
   } catch { return null }
 }
 
-module.exports={safeModUrl,modThreadUrl}
+// Named external links are metadata only. F95's masked/redirect endpoints
+// may contain session-bound tokens, so only canonical forum references pass.
+function discoveredModUrl(value) {
+  const thread=modThreadUrl(value)
+  if(thread)return thread
+  const external=safeModUrl(value)
+  return external&&!/(^|\.)f95zone\.to$/i.test(new URL(external).hostname)?external:null
+}
+module.exports={safeModUrl,modThreadUrl,discoveredModUrl}

@@ -108,7 +108,7 @@ export default function MetadataTagRules({entries=[],active=true}){
   if(!saved)return <p role="status">{message||'Loading metadata tag rules…'}</p>
   return <section aria-label="Metadata tag rules" className="space-y-3">
     <div className="space-y-1 text-sm">
-      <p>Optional rules add derived tags based on exact metadata matches. They do not edit source tags or your manual tags. Disabling or removing a rule removes only its derived contributions.</p>
+      <p>Optional rules add derived tags based on exact or contained metadata values. They do not edit source tags or your manual tags. Disabling or removing a rule removes only its derived contributions.</p>
       <p className="text-muted">A rule is a personal heuristic, not a claim about nationality. Censored uses explicit Atlas or local metadata only, not storefront content ratings; unknown values never match.</p>
     </div>
     {!draft.length&&<p className="text-sm text-muted">No metadata tag rules. Add one to get started.</p>}
@@ -134,12 +134,15 @@ export default function MetadataTagRules({entries=[],active=true}){
           </label>
           {rule.conditions.map((condition,i)=><div key={i} className="flex items-center flex-wrap gap-2">
             <select className={input} aria-label={'Rule '+n+' condition '+(i+1)+' field'} value={condition.field}
-              onChange={e=>editCondition(rule,i,{field:e.target.value,value:''})}>
+              onChange={e=>editCondition(rule,i,{field:e.target.value,value:'',operator:undefined})}>
               {fields.map(([field,label])=><option key={field} value={field}>{label}</option>)}
             </select>
-            <span className="text-xs text-muted">equals</span>
+            <select className={input} aria-label={'Rule '+n+' condition '+(i+1)+' operator'} value={condition.operator||'equals'}
+              disabled={condition.field==='censored'} onChange={e=>editCondition(rule,i,{operator:e.target.value==='contains'?'contains':undefined})}>
+              <option value="equals">Equals</option><option value="contains">Contains</option>
+            </select>
             {condition.field==='censored'?<select className={input} aria-label={'Rule '+n+' condition '+(i+1)+' value'} value={condition.value}
-              onChange={e=>editCondition(rule,i,{value:e.target.value})}><option value="">Select value</option><option value="yes">Yes</option><option value="no">No</option></select>:<input className={input+' flex-1'} aria-label={'Rule '+n+' condition '+(i+1)+' value'} placeholder="Exact value" maxLength={200} value={condition.value}
+              onChange={e=>editCondition(rule,i,{value:e.target.value})}><option value="">Select value</option><option value="yes">Yes</option><option value="no">No</option></select>:<input className={input+' flex-1'} aria-label={'Rule '+n+' condition '+(i+1)+' value'} placeholder={condition.operator==='contains'?'Text to match':'Exact value'} maxLength={200} value={condition.value}
               onChange={e=>editCondition(rule,i,{value:e.target.value})}/>}
             <button type="button" className={button} disabled={rule.conditions.length===1} aria-label={'Remove rule '+n+' condition '+(i+1)} onClick={()=>editRule(rule.id,{conditions:rule.conditions.filter((_,j)=>i!==j)})}>×</button>
           </div>)}
@@ -148,7 +151,7 @@ export default function MetadataTagRules({entries=[],active=true}){
       })}
       <button type="button" className={button} disabled={draft.length>=100} onClick={addRule}>Add rule</button>
     </fieldset>
-    {dirty&&!valid&&<p role="status" className="text-sm text-muted">Complete each rule with one valid tag and a known exact value for each condition.</p>}
+    {dirty&&!valid&&<p role="status" className="text-sm text-muted">Complete each rule with one valid tag and a known value for each condition.</p>}
     {pending&&<p className="text-sm text-muted" role="status">Previewing metadata tag rules…</p>}
     {preview&&dirty&&<div className="border border-accent rounded p-2 space-y-1" aria-label="Rule preview" role="status">
       <p>Unique titles affected by this draft</p>

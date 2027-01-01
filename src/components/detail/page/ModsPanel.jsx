@@ -91,7 +91,7 @@ export default function ModsPanel({ recordId, version, hideHeading=false, choose
           <div className="min-w-0"><strong className="break-words">{mod.name}</strong><span className="ml-2 text-xs text-muted">{mod.type}</span>
             {mod.url&&<button title="Open reusable mod link" aria-label={`Open ${mod.name} global link`} className="ml-2 text-xs text-accent underline" onClick={()=>openLink(mod.url)}>Global link ↗</button>}
             {mod.titleUrl&&<button title="Open title-specific instructions" aria-label={`Open ${mod.name} title link`} className="ml-2 text-xs text-accent underline" onClick={()=>openLink(mod.titleUrl)}>Title link ↗</button>}
-            {mod.discoveredUrl&&mod.discoveredUrl!==mod.titleUrl&&mod.discoveredUrl!==mod.url&&<button title="Open cached source listing" className="ml-2 text-xs text-accent underline" onClick={()=>openLink(mod.discoveredUrl)}>Source listing ↗</button>}
+            {(mod.discoveredUrls||[mod.discoveredUrl]).filter(url=>url&&url!==mod.titleUrl&&url!==mod.url).map((url,index,links)=><button key={url} title={url} className="ml-2 text-xs text-accent underline" onClick={()=>openLink(url)}>Source listing{links.length>1?' '+(index+1):''} ↗</button>)}
           </div>
           <button aria-label={`Edit ${mod.name}`} title="Edit shared mod and title-specific link" className={button+' text-xs'} disabled={busy} onClick={()=>setEditor({kind:'edit',modId:mod.id,name:mod.name,type:mod.type,url:mod.url||'',titleUrl:mod.titleUrl||''})}>Edit</button>
         </div>

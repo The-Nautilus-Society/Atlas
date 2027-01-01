@@ -49,3 +49,7 @@ test('reviewed observed corrections are exact-key definitions, not aliases or pe
   expect(effectiveTagDescription('hs2','My own tool description')).toBe('My own tool description')
   expect(effectiveTagDescription('hs2','')).toBe(defaults.hs2)
 })
+
+test('bundled descriptions define terms rather than labeling them as content warnings',()=>{
+  for(const value of Object.values(defaults))expect(value).not.toMatch(/(?:mature-)?content warning/i)
+})

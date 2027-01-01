@@ -3,7 +3,7 @@
 // F95 entry point. The scan lives in xenforoThreadParser.js
 const xenforo = require("./xenforoThreadParser");
 
-const parseThreadDownloads = (html) => xenforo.parseThreadDownloads(html, "f95");
+const parseThreadDownloads = (html, modCatalog) => xenforo.parseThreadDownloads(html, "f95", modCatalog);
 
 module.exports = {
   ...xenforo,

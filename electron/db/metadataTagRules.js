@@ -29,10 +29,14 @@ function normalizeMetadataTagRules(rules = []) {
     if (rule.enabled !== undefined && typeof rule.enabled !== 'boolean') throw Error('Rule enabled must be boolean')
     if (!['all', 'any'].includes(rule.match) || !Array.isArray(rule.conditions) || !rule.conditions.length || rule.conditions.length > MAX_CONDITIONS) throw Error('Choose AND or OR and at least one condition')
     const conditions = rule.conditions.map(condition => {
-      if (!onlyKeys(condition, ['field', 'value']) || !RULE_FIELDS.includes(condition.field)) throw Error('Unknown metadata rule field')
+      if (!onlyKeys(condition, ['field', 'value', 'operator']) || !RULE_FIELDS.includes(condition.field)) throw Error('Unknown metadata rule field')
+      const operator=condition.operator===undefined?'equals':condition.operator
+      if(!['equals','contains'].includes(operator)||(condition.field==='censored'&&operator!=='equals'))throw Error('Choose a valid metadata rule operator')
       const value = text(condition.value)
       if (!known(value) || value.length > 200 || /[,\0]/.test(value) || (condition.field === 'censored' && !['yes', 'no'].includes(value))) throw Error('Choose one known metadata value')
-      return {field:condition.field,value}
+      // Keep the original serialized exact rule shape to avoid invalidating
+      // existing saved revisions merely because the client was upgraded.
+      return {field:condition.field,value,...(operator==='contains'?{operator}:{})}
     })
     return {id:rule.id,tag,enabled:rule.enabled===true,match:rule.match,conditions}
   })
@@ -58,9 +62,9 @@ function createMetadataTagEvaluator(rules = []) {
   return row => {
     const metadata = object(row) ? row : {}
     const fields = new Map(), derived = new Map()
-    const matches = ({field,value}) => {
+    const matches = ({field,value,operator}) => {
       if (!fields.has(field)) fields.set(field, new Set(metadataTokens(metadata, field)))
-      return fields.get(field).has(value)
+      return operator==='contains'?[...fields.get(field)].some(token=>token.includes(value)):fields.get(field).has(value)
     }
     for (const rule of enabled) {
       const matched = rule.match === 'all' ? rule.conditions.every(matches) : rule.conditions.some(matches)
