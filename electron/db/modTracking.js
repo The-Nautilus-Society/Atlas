@@ -1,5 +1,6 @@
 'use strict'
 
+const fs=require('fs')
 const { withTransaction } = require('./writeLock')
 const { safeModUrl, modThreadUrl } = require('../downloads/modListingUrl')
 
@@ -26,6 +27,14 @@ const run = (db,sql,params=[]) => new Promise((resolve,reject)=>db.run(sql,param
 const one = async (db,sql,params=[]) => (await all(db,sql,params))[0] || null
 const validId = id => Number.isSafeInteger(Number(id)) && Number(id)>0
 const text = (value,max) => typeof value==='string' ? value.trim().slice(0,max) : ''
+// The general Steam launch reader can treat an owned version with a saved
+// folder as runnable. Tracking a mod is stricter: both the concrete game
+// path and any recorded executable must exist, just as physical library
+// installation validation requires. Never trust a renderer or launch hint.
+function hasActualInstallation(row) {
+  try { return Boolean(row?.game_path && fs.existsSync(row.game_path) && (!row.exec_path || fs.existsSync(row.exec_path))) }
+  catch { return false }
+}
 const assertRecord = async (db,recordId) => {
   if (!validId(recordId) || !await one(db,'SELECT 1 FROM games WHERE record_id=?',[recordId])) throw new Error('Title not found')
 }
@@ -43,14 +52,15 @@ const scopedMods = async (db,recordId) => all(db,`SELECT m.id,m.name,m.type,m.ur
 // version, so a stale rowid or a re-registered same-name build cannot inherit.
 async function readTitleMods(db,recordId,versionId) {
   await assertRecord(db,recordId)
-  const installation = validId(versionId) ? await one(db,`SELECT k.installation_key AS key,v.version FROM versions v JOIN mod_version_keys k ON k.record_id=v.record_id AND k.version=v.version WHERE v.record_id=? AND v.rowid=?`,[recordId,versionId]) : null
+  const selected = validId(versionId) ? await one(db,`SELECT k.installation_key AS key,v.version,v.game_path,v.exec_path FROM versions v JOIN mod_version_keys k ON k.record_id=v.record_id AND k.version=v.version WHERE v.record_id=? AND v.rowid=?`,[recordId,versionId]) : null
+  const installation=selected?{key:selected.key,version:selected.version}:null
   const [mods,catalog,marks,source] = await Promise.all([
     scopedMods(db,recordId),
     all(db,'SELECT id,name,type,url FROM mods ORDER BY lower(name),id'),
     installation ? all(db,'SELECT mod_id AS modId,mod_version AS modVersion,notes,updated_at AS updatedAt FROM version_mods WHERE installation_key=?',[installation.key]) : [],
     one(db,`WITH linked(f95_id) AS (${THREAD_SCOPE}) SELECT COUNT(*) AS linked,MAX(c.fetched_at) AS cachedAt FROM linked l LEFT JOIN f95_changelog_cache c ON c.f95_id=l.f95_id`,[recordId,recordId]),
   ])
-  return {mods,catalog,marks,installation,source}
+  return {mods,catalog,marks,installation,source,canMark:hasActualInstallation(selected)}
 }
 
 // URL identity does not merge unrelated no-URL mods with generic names. A
@@ -95,17 +105,17 @@ async function saveTitleMod(db,input={}) {
   },{immediate:true})
 }
 
-// The IPC resolves actual installation state using existing trusted version
-// checks. The transaction verifies the same opaque key again before writing.
-async function setVersionMod(db,input={},canMark=false) {
+// Verify the exact opaque key and physical installation together inside the
+// write transaction, so Steam ownership cannot authorize an installed mark.
+async function setVersionMod(db,input={}) {
   const {recordId,versionId,installationKey,modId,installed}=input
   return withTransaction('mods.version',(sql,params)=>run(db,sql,params),async()=>{
     await assertRecord(db,recordId)
     if (!validId(versionId)||!validId(modId)||!/^[0-9a-f]{32}$/.test(String(installationKey))) throw new Error('Invalid mod or version')
-    const current=await one(db,`SELECT k.installation_key FROM versions v JOIN mod_version_keys k ON k.record_id=v.record_id AND k.version=v.version WHERE v.record_id=? AND v.rowid=? AND k.installation_key=?`,[recordId,versionId,installationKey])
+    const current=await one(db,`SELECT k.installation_key,v.game_path,v.exec_path FROM versions v JOIN mod_version_keys k ON k.record_id=v.record_id AND k.version=v.version WHERE v.record_id=? AND v.rowid=? AND k.installation_key=?`,[recordId,versionId,installationKey])
     if (!current) throw new Error('Game version changed; reload tracking')
     if (installed===true) {
-      if (!canMark) throw new Error('Selected game version is not installed')
+      if (!hasActualInstallation(current)) throw new Error('Selected game version is not installed')
       if (!(await scopedMods(db,recordId)).some(mod=>mod.id===Number(modId))) throw new Error('Mod is not linked to this title')
       await run(db,'INSERT OR IGNORE INTO title_mods(record_id,mod_id) VALUES(?,?)',[recordId,modId])
       await run(db,`INSERT INTO version_mods(installation_key,mod_id,mod_version,notes,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(installation_key,mod_id) DO UPDATE SET mod_version=excluded.mod_version,notes=excluded.notes,updated_at=excluded.updated_at`,[installationKey,modId,text(input.modVersion,120),text(input.notes,4000),Date.now()])

@@ -53,7 +53,7 @@ test('installed marks are isolated to exact durable installation, survive VACUUM
   let one=await versionId(1,'1.0'), two=await versionId(1,'2.0')
   const {installation}=await readTitleMods(dbIndex.db,recordId,one)
   const request={recordId,versionId:one,installationKey:installation.key,modId,installed:true,modVersion:'2.4',notes:'Local notes'}
-  await expect(setVersionMod(dbIndex.db,request,false)).rejects.toThrow(/not installed/)
+  expect((await readTitleMods(dbIndex.db,recordId,one)).canMark).toBe(true)
   expect(await setVersionMod(dbIndex.db,request,true)).toMatchObject({success:true})
   expect((await readTitleMods(dbIndex.db,1,two)).marks).toEqual([])
   expect((await readTitleMods(dbIndex.db,2,await versionId(2,'1.0'))).marks).toEqual([])
@@ -129,4 +129,28 @@ test('positive cached discoveries preserve manual metadata, last successful list
   expect(a.source.linked).toBe(1)
   expect(a.mods.find(m=>m.name===unlinked.name).id).not.toBe(b.mods.find(m=>m.name===unlinked.name).id)
   expect(fs.existsSync(dir)).toBe(true)
+})
+
+
+test('owned Steam row with a saved missing folder cannot be marked installed',async()=>{
+  await run("INSERT INTO versions(record_id,version,game_path,exec_path,source,source_app_id) VALUES(2,'Owned but missing',?,'','steam','9999')",[path.join(dir,'missing-steam')])
+  const id=await versionId(2,'Owned but missing')
+  const value=await readTitleMods(dbIndex.db,2,id)
+  const {modId}=await saveTitleMod(dbIndex.db,{recordId:2,operation:'create',name:'Missing Steam regression mod',type:'Other'})
+  // The general launcher reader may treat Steam ownership as runnable; mod
+  // tracking must independently reject nonexistent folders even if a caller
+  // supplies a positive hint. No renderer-supplied path or boolean is trusted.
+  await expect(setVersionMod(dbIndex.db,{recordId:2,versionId:id,installationKey:value.installation.key,modId,installed:true},true)).rejects.toThrow(/not installed/)
+  expect((await readTitleMods(dbIndex.db,2,id)).canMark).toBe(false)
+  expect((await readTitleMods(dbIndex.db,2,id)).marks).toEqual([])
+  // A directory alone is insufficient when an executable is recorded but
+  // missing. Once that harmless fixture exists the selected version can mark.
+  const executable=path.join(dir,'missing-executable.exe')
+  await run("UPDATE versions SET game_path=?,exec_path=? WHERE rowid=?",[dir,executable,id])
+  const missingExe=await readTitleMods(dbIndex.db,2,id)
+  expect(missingExe.canMark).toBe(false)
+  await expect(setVersionMod(dbIndex.db,{recordId:2,versionId:id,installationKey:missingExe.installation.key,modId,installed:true})).rejects.toThrow(/not installed/)
+  fs.writeFileSync(executable,'Harmless existence fixture, never executed.')
+  expect((await readTitleMods(dbIndex.db,2,id)).canMark).toBe(true)
+  expect(await setVersionMod(dbIndex.db,{recordId:2,versionId:id,installationKey:missingExe.installation.key,modId,installed:true})).toEqual({success:true})
 })

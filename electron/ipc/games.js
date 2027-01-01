@@ -485,11 +485,7 @@ function registerGamesHandlers(ctx) {
   })
 
   // Local mod catalog plus the exact selected installation token; no network.
-  ipcMain.handle('title-mods-get',async(_, {recordId,versionId}={})=>{
-    const result=await readTitleMods(dbModule.db,recordId,versionId)
-    const version=result.installation&&await getVersionForRecord(recordId,null,versionId)
-    return {...result,canMark:version?.isInstalled===true}
-  })
+  ipcMain.handle('title-mods-get',async(_, {recordId,versionId}={})=>readTitleMods(dbModule.db,recordId,versionId))
   // The same catalog mod can be reused on multiple titles. Unlink tracking only.
   ipcMain.handle('title-mods-save',async(_,input={})=>{
     try {
@@ -499,12 +495,11 @@ function registerGamesHandlers(ctx) {
     }
     catch(error) { return {success:false,error:error.message} }
   })
-  // Confirm actual installation using existing validation; stale tokens fail
-  // the transactional identity check even if a rowid has been reused.
+  // The DB validates actual path existence and the token together; the launch
+  // reader's Steam ownership shortcut must not count as installation evidence.
   ipcMain.handle('title-mods-mark',async(_,input={})=>{
     try {
-      const version=input.installed===true&&input.versionId&&await getVersionForRecord(input.recordId,null,input.versionId)
-      const result=await setVersionMod(dbModule.db,input,version?.isInstalled===true)
+      const result=await setVersionMod(dbModule.db,input)
       if(result.success)broadcastModTrackingChanged()
       return result
     } catch(error) { return {success:false,error:error.message} }
