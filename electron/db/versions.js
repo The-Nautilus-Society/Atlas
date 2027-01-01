@@ -17,7 +17,7 @@ const {
 const { extractUrlId } = require('./urlIdExtractor')
 const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { normalizeTagText, normalizeTagList } = require('./tagTokens')
-const { tokenPredicate, tagColumnExpr, stripSpaces, escapeLike } = require('./tagFilterSql')
+const { tokenPredicate, tagColumnExpr, stripSpaces, escapeLike, canonicalCatalogPredicates } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
 const { needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope, catalogScopePredicate, applyCatalogLibraryScope, invalidateCatalogPathValidation } = require('./catalogLibraryScope')
 
@@ -996,6 +996,8 @@ ${lewdCornerSelectFields}
         gog_data.store_url AS gog_store_url,
         game_metadata_overrides.tags AS tag_override,
         atlas_data.tags AS atlas_tags,
+        steam_data.tags AS steam_tags,
+        gog_data.tags AS gog_tags,
         GROUP_CONCAT(tags.tag) AS tags
       FROM
         games
@@ -1165,6 +1167,8 @@ ${lewdCornerSelectFields}
         gog_data.store_url AS gog_store_url,
         game_metadata_overrides.tags AS tag_override,
         atlas_data.tags AS atlas_tags,
+        steam_data.tags AS steam_tags,
+        gog_data.tags AS gog_tags,
         GROUP_CONCAT(tags.tag) AS tags
       FROM
         games
@@ -1493,7 +1497,8 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   return recommendedBrowse ? {...result, recommendationGeneration:fallbackGeneration} : result
 }
 
-const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null, recommendationGeneration = 0) => {
+const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = null, recommendationGeneration = 0) => {
+  const {resolver}=await require('./canonicalTags').readCanonicalTagSnapshot(getDb())
   return new Promise((resolve, reject) => {
     const rawOffset = Number.parseInt(options.offset, 10);
     const rawLimit = Number.parseInt(options.limit, 10);
@@ -1558,6 +1563,14 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null, re
         searchParams.push(...fields.map(() => likeTerm));
         const parts = fields.map(
           (field) => `LOWER(COALESCE(CAST(${field} AS TEXT), '')) LIKE ? ESCAPE '\\'`);
+        if(resolver.active&&searchFields.includes('tags')){
+          const keys=resolver.searchKeys(term)
+          if(keys.length){
+            const predicate=canonicalCatalogPredicates(resolver,keys)
+            parts.push(predicate.sql)
+            searchParams.push(...predicate.params)
+          }
+        }
         if (withSteamAliases) {
           parts.push(steamAliasExists);
           searchParams.push(likeTerm);
@@ -1625,15 +1638,20 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}, scope = null, re
       const tagFields = ['catalog.f95_tags', 'catalog.tags', 'catalog.lewdcornerTags', 'catalog.lewdcornerPrefixes'];
       const perTagClauses = []
       for (const raw of safeValues) {
-        const token = stripSpaces(normalizeTagText(raw).trim())
+        const normalized = normalizeTagText(raw).trim()
+        const token = stripSpaces(normalized)
         if (!token) continue
         const perFieldClauses = []
-        for (const field of tagFields) {
+        if (resolver.active) {
+          const predicate=canonicalCatalogPredicates(resolver,resolver.queryKeys(normalized))
+          perFieldClauses.push(predicate.sql)
+          filterParams.push(...predicate.params)
+        } else for (const field of tagFields) {
           const { sql, params } = tokenPredicate(tagColumnExpr(field), token)
           perFieldClauses.push(sql)
           filterParams.push(...params)
         }
-        const perTag = `(${perFieldClauses.join(' OR ')})`
+        const perTag = `(${perFieldClauses.join(' OR ') || '0'})`
         perTagClauses.push(exclude ? `NOT ${perTag}` : perTag)
       }
       if (perTagClauses.length === 0) return

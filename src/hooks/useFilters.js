@@ -777,7 +777,8 @@ const parseTextTerms = (query) => {
   return { positive, negative }
 }
 
-const getGameTagValues = (game = {}) => {
+const getGameTagValues = (game = {},queryLabels={}) => {
+  if(Array.isArray(game.canonicalTags))return game.canonicalTags.flatMap(entry=>[entry.tag,entry.display,...(Object.hasOwn(queryLabels,entry.tag)?queryLabels[entry.tag]:[])])
   const values = [
     ...splitListText(game.f95_tags),
     ...splitListText(game.tags),
@@ -929,12 +930,12 @@ const SEARCH_FIELD_VALUE_GETTERS = {
 }
 
 // Cleaned, non-empty values for the selected fields only.
-const getSearchHaystack = (game = {}, fieldIds = []) => {
+const getSearchHaystack = (game = {}, fieldIds = [],queryLabels={}) => {
   const out = []
   for (const fieldId of fieldIds) {
     const getter = SEARCH_FIELD_VALUE_GETTERS[fieldId]
     if (!getter) continue
-    for (const value of getter(game) || []) {
+    for (const value of (fieldId==='tags'?getter(game,queryLabels):getter(game)) || []) {
       const cleaned = cleanSearchText(value)
       if (cleaned) out.push(cleaned)
     }
@@ -1122,7 +1123,7 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
       // literal structure of the code instead of an emergent property of string
       // concatenation, and it stays correct if quoted phrase search is ever
       // added (at which point the blob WOULD match across boundaries).
-      const haystack = getSearchHaystack(game, fields)
+      const haystack = getSearchHaystack(game, fields,options.tagQueryLabels)
       const matches = (term) => haystack.some((value) => value.includes(term))
       if (terms.negative.some((term) => term && matches(term))) return false
       if (terms.positive.length === 0) return true
@@ -1251,7 +1252,7 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
 
   if (activeFilters.tags.length > 0) {
     result = result.filter((game) => {
-      const gameTags = getGameTagValues(game)
+      const gameTags = getGameTagValues(game,options.tagQueryLabels)
       if (activeFilters.tagLogic === 'AND') {
         return activeFilters.tags.every((tag) => includesTag(gameTags, tag))
       }
@@ -1259,7 +1260,7 @@ export const filterGamesWithState = (games, filters = {}, options = {}) => {
     })
   }
   if (activeFilters.excludedTags.length > 0) {
-    result = result.filter((game) => !hasAnyTag(getGameTagValues(game), activeFilters.excludedTags))
+    result = result.filter((game) => !hasAnyTag(getGameTagValues(game,options.tagQueryLabels), activeFilters.excludedTags))
   }
 
   result = applyDateFilter(result, activeFilters, localRow)
@@ -1411,6 +1412,14 @@ export const builtInSavedFilters = [
 // currently just collectionIdsByRecord (see filterGamesWithState).
 export function useFilters(games, includeUninstalledRef, fetchGames, setSelectedGame, filterOptions = {}) {
   const [activeFilters, setActiveFilters] = useState(() => loadViewDefault('local'))
+  const [tagQueryLabels,setTagQueryLabels]=useState({})
+  useEffect(()=>{
+    let active=true
+    const load=()=>window.electronAPI?.getTagQueryLabels?.().then(labels=>{if(active)setTagQueryLabels(labels||{})}).catch(()=>{})
+    load()
+    const off=window.electronAPI?.onCanonicalTagsChanged?.(load)
+    return()=>{active=false;off?.()}
+  },[])
 
   const handleFilterChange = useCallback(
     (filters) => {
@@ -1467,8 +1476,8 @@ export function useFilters(games, includeUninstalledRef, fetchGames, setSelected
     // Local library is already fully loaded; apply IDs before grid virtualization,
     // counts and sorting. Never use the result of a previous selected filter.
     const source=modFilterActive?(modResult?.key===modFilterKey?games.filter(g=>modResult.ids.has(Number(g.record_id))):[]):games
-    return filterGamesWithState(source, activeFilters, { collectionIdsByRecord })
-  }, [games, activeFilters, collectionIdsByRecord,modFilterActive,modResult,modFilterKey])
+    return filterGamesWithState(source, activeFilters, { collectionIdsByRecord,tagQueryLabels })
+  }, [games, activeFilters, collectionIdsByRecord,modFilterActive,modResult,modFilterKey,tagQueryLabels])
 
   const installedGameCount = useMemo(
     () => games.filter((game) => game.hasInstalledVersion !== false).length,
@@ -1478,6 +1487,7 @@ export function useFilters(games, includeUninstalledRef, fetchGames, setSelected
 
   return {
     activeFilters,
+    tagQueryLabels,
     setActiveFilters,
     handleFilterChange,
     filteredGames,

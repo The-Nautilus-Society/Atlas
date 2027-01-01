@@ -206,7 +206,7 @@ export function buildGameContextMenu({ game, collections = [], collectionIdsByRe
     // Show the actual catalog metadata instead of inventing new filter values.
     const rules = [
       ...['engine', 'category', 'status'].flatMap(kind => typeof game[kind] === 'string' && game[kind].trim() ? [{ kind, value: game[kind] }] : []),
-      ...splitTagSources(game.f95_tags, game.tags, game.lewdcornerTags, game.lewdcornerPrefixes).map(value => ({ kind: 'tag', value })),
+      ...(Array.isArray(game.canonicalTags)?game.canonicalTags.map(entry=>entry.tag):splitTagSources(game.f95_tags, game.tags, game.lewdcornerTags, game.lewdcornerPrefixes)).map(value => ({ kind: 'tag', value })),
     ]
     if (rules.length) items.push({
       label: 'Globally hide from Browse',

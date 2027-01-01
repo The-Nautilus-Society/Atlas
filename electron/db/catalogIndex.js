@@ -48,6 +48,7 @@ const {
 const { extractUrlId } = require('./urlIdExtractor')
 const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { buildTagsFilterValue, normalizeTagText, normalizeTagList } = require('./tagTokens')
+const { readCanonicalTagSnapshot } = require('./canonicalTags')
 const { escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
 const { catalogScopePredicate, needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope } = require('./catalogLibraryScope')
@@ -180,6 +181,12 @@ const joinText = (...parts) => {
   }
   return seen.size ? Array.from(seen).join(' ') : null
 }
+const projectedTags = (resolver,rawText,...sources) => {
+  const raw = sources.map(([,value])=>value)
+  if (!resolver?.active) return [rawText, buildTagsFilterValue(...raw)]
+  return [rawText,resolver.canonicalize(...sources).map(entry=>entry.tag).join(',')]
+}
+
 
 // ── external_ids -> steam appid extraction ───────────────────────────────────
 
@@ -541,15 +548,15 @@ const getCatalogIndexStatus = async ({ readOnly = false } = {}) => {
   try {
     // Full client check must report a missing/stale schema without creating it.
     if (!readOnly) await ensureCatalogIndexSchema()
-    const [versionRaw, builtAt, staleRaw, staleReason] = await Promise.all([
-      getMeta('version'), getMeta('built_at'), getMeta('stale'), getMeta('stale_reason'),
+    const [versionRaw, builtAt, staleRaw, staleReason, tagRevision, tagSnapshot] = await Promise.all([
+      getMeta('version'), getMeta('built_at'), getMeta('stale'), getMeta('stale_reason'), getMeta('tag_generation'), readCanonicalTagSnapshot(getDb()),
     ])
     const countRow = await dbGet(`SELECT COUNT(*) AS c FROM catalog_index`)
     const sourceRow = await dbGet(`SELECT COUNT(*) AS c FROM atlas_data`)
     const rowCount = countRow?.c || 0
     const sourceCount = sourceRow?.c || 0
     const version = Number(versionRaw) || 0
-    const stale = staleRaw === '1'
+    const stale = staleRaw === '1' || tagRevision !== tagSnapshot.generation
     const versionMatches = version === CATALOG_INDEX_VERSION
     return {
       ready: versionMatches && !stale && (rowCount > 0 || sourceCount === 0),
@@ -651,7 +658,7 @@ const ATLAS_SOURCE_QUERY = `
   LEFT JOIN gog_data        g ON g.atlas_id = a.atlas_id
 `
 
-const projectAtlasRow = (row, nowMs) => {
+const projectAtlasRow = (row, nowMs, resolver) => {
   const threadUpdatedMs = parseDateToMs(row.thread_updated || row.lc_thread_updated)
   const threadPublishMs = parseDateToMs(row.thread_publish_date || row.lc_register_date)
   const releaseDateMs = parseDateToMs(row.release_date || row.steam_release_date)
@@ -680,8 +687,7 @@ const projectAtlasRow = (row, nowMs) => {
     row.status ?? null,
     row.censored ?? null,
     row.language ?? null,
-    joinText(row.atlas_tags, row.f95_tags, row.lc_tags, row.lc_prefixes),
-    buildTagsFilterValue(row.atlas_tags, row.f95_tags, row.lc_tags, row.lc_prefixes),
+    ...projectedTags(resolver,joinText(row.atlas_tags,row.f95_tags,row.lc_tags,row.lc_prefixes),['atlas',row.atlas_tags],['f95',row.f95_tags],['lewdcorner',row.lc_tags],['lewdcorner',row.lc_prefixes]),
     joinText(title, row.short_name, row.creator, row.engine, row.status, row.category),
     row.f95_site_url || row.lc_site_url || null,
     bestOf(row.f95_rating, row.lc_rating),
@@ -759,6 +765,7 @@ const _doRebuildCatalogIndex = async ({ onProgress, chunkSize = CHUNK_SIZE } = {
   await setMeta('stale', '1')
   await setMeta('stale_reason', 'rebuild in progress')
   const staleGenerationAtStart = _staleGeneration
+  const tagSnapshot = await readCanonicalTagSnapshot(getDb())
 
   const nowMs = Date.now()
   let processed = 0
@@ -776,7 +783,7 @@ const _doRebuildCatalogIndex = async ({ onProgress, chunkSize = CHUNK_SIZE } = {
     if (rows.length === 0) break
     afterId = rows[rows.length - 1].atlas_id
 
-    const projected = rows.map((row) => projectAtlasRow(row, nowMs))
+    const projected = rows.map((row) => projectAtlasRow(row, nowMs, tagSnapshot.resolver))
     // One transaction PER CHUNK, taken under the shared write lock. The lock is
     // released between chunks, so a concurrent catalog sync interleaves at a
     // transaction boundary instead of committing this one out from under us.
@@ -794,8 +801,9 @@ const _doRebuildCatalogIndex = async ({ onProgress, chunkSize = CHUNK_SIZE } = {
     if (rows.length < chunkSize) break
   }
 
-  const orphans = await rebuildOrphanBranches({ onProgress: report, chunkSize, nowMs })
+  const orphans = await rebuildOrphanBranches({ onProgress: report, chunkSize, nowMs, resolver:tagSnapshot.resolver })
 
+  await setMeta('tag_generation',tagSnapshot.generation)
   await setMeta('version', CATALOG_INDEX_VERSION)
   await setMeta('built_at', Date.now())
   // A stale mark set while this ran keeps its flag and reason; the caller that
@@ -845,7 +853,7 @@ const isRebuildInFlight = () => !!_rebuildInFlight
 // Tiles for provider rows that do NOT roll up under an atlas entry. The steam
 // branch's exclusion is now a primary-key probe against atlas_external_steam
 // instead of five correlated LIKE patterns over atlas_data.
-const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs }) => {
+const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs, resolver }) => {
   const report = (payload) => {
     if (typeof onProgress !== 'function') return
     try { onProgress(payload) } catch { /* ignore */ }
@@ -908,7 +916,7 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs }) => {
         row.local_record_id ?? null, row.local_record_id != null ? 1 : 0,
         title, title, creator, row.engine ?? null, row.category ?? null,
         row.status ?? null, row.censored ?? null, row.language ?? null,
-        joinText(row.tags), buildTagsFilterValue(row.tags), joinText(title, creator, row.engine, row.status, row.category),
+        ...projectedTags(resolver,joinText(row.tags),['steam',row.tags]), joinText(title, creator, row.engine, row.status, row.category),
         null, null, null,
         2, null, 2, null, dateTier(releaseMs, now), releaseMs, null, 1, null,
       ]
@@ -938,7 +946,7 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs }) => {
         row.local_record_id ?? null, row.local_record_id != null ? 1 : 0,
         title, title, creator, row.engine ?? null, row.category ?? null,
         row.status ?? null, row.censored ?? null, row.language ?? null,
-        joinText(row.tags), buildTagsFilterValue(row.tags), joinText(title, creator, row.engine, row.status, row.category),
+        ...projectedTags(resolver,joinText(row.tags),['gog',row.tags]), joinText(title, creator, row.engine, row.status, row.category),
         row.store_url ?? null, null, null,
         2, null, 2, null, dateTier(releaseMs, now), releaseMs, null, 0, null,
       ]
@@ -970,7 +978,7 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs }) => {
         null, null, null, row.lc_id, null,
         row.local_record_id ?? null, row.local_record_id != null ? 1 : 0,
         title, title, FALLBACK_CREATOR, null, null, null, null, null,
-        joinText(row.tags, row.prefixes), buildTagsFilterValue(row.tags, row.prefixes), joinText(title, FALLBACK_CREATOR),
+        ...projectedTags(resolver,joinText(row.tags,row.prefixes),['lewdcorner',row.tags],['lewdcorner',row.prefixes]), joinText(title, FALLBACK_CREATOR),
         row.site_url ?? null, toNumberOrNull(row.rating), toNumberOrNull(row.likes),
         dateTier(tuMs, now), tuMs, dateTier(tpMs, now), tpMs, 2, null, null, 0, null,
       ]
@@ -1049,7 +1057,8 @@ const refreshCatalogIndexForAtlasIds = async (atlasIds = []) => {
           `DELETE FROM catalog_index_tags WHERE catalog_key IN (${missing.map(() => '?').join(', ')})`,
           missingKeys)
       }
-      const projected = rows.map((row) => projectAtlasRow(row, nowMs))
+      const {resolver}=await readCanonicalTagSnapshot(getDb())
+      const projected = rows.map((row) => projectAtlasRow(row, nowMs, resolver))
       if (projected.length > 0) {
         const keys = projected.map((r) => r[0])
         await dbRun(
@@ -1137,7 +1146,7 @@ module.exports = {
 // projected into the index because they change on user action rather than on
 // catalog sync; they join in from games / game_personal_ratings /
 // wishlist_entries on local_record_id, which is indexed.
-const buildIndexWhere = (search = {}, filters = {}, scope = null, strictBlacklist = false) => {
+const buildIndexWhere = (search = {}, filters = {}, scope = null, strictBlacklist = false, resolver) => {
   const parts = []
 
   // ── LewdCorner free-tier gate ─────────────────────────────────────────────
@@ -1243,6 +1252,13 @@ const buildIndexWhere = (search = {}, filters = {}, scope = null, strictBlacklis
       const clauses = columns.map(
         (f) => `LOWER(COALESCE(CAST(ci.${f} AS TEXT), '')) LIKE ? ESCAPE '\\'`)
       const values = columns.map(() => like(term))
+      if(resolver?.active&&fields.includes('tags')){
+        const keys=resolver.searchKeys(term)
+        if(keys.length){
+          clauses.push("EXISTS (SELECT 1 FROM catalog_index_tags cit WHERE cit.catalog_key=ci.catalog_key AND cit.tag IN (SELECT value FROM json_each(?)))")
+          values.push(JSON.stringify(keys))
+        }
+      }
       if (searchesSteamId) {
         clauses.push(`EXISTS (
           SELECT 1 FROM atlas_external_steam aes
@@ -1311,8 +1327,9 @@ const buildIndexWhere = (search = {}, filters = {}, scope = null, strictBlacklis
     for (const value of safe) {
       const token = normalizeTagText(value).trim()
       if (!token) continue
-      const existsSql = `EXISTS (SELECT 1 FROM catalog_index_tags cit WHERE cit.catalog_key = ci.catalog_key AND cit.tag = ?)`
-      params.push(token)
+      const keys = resolver?.active ? resolver.queryKeys(token) : [token]
+      const existsSql = `EXISTS (SELECT 1 FROM catalog_index_tags cit WHERE cit.catalog_key = ci.catalog_key AND cit.tag IN (${keys.map(()=>'?').join(',')}))`
+      params.push(...keys)
       perFilterClauses.push(exclude ? `NOT ${existsSql}` : existsSql)
     }
     if (perFilterClauses.length === 0) return
@@ -1505,7 +1522,8 @@ const queryCatalogIndex = async ({
       scope = await readCatalogLibraryScope(getDb(), { validate: false, indexedAliases: true })
     }
   }
-  const built = buildIndexWhere(search, filters, scope, ['creator', 'similar'].includes(ranking?.mode))
+  const {resolver}=await readCanonicalTagSnapshot(getDb())
+  const built = buildIndexWhere(search, filters, scope, ['creator', 'similar'].includes(ranking?.mode),resolver)
   // Home ranks a fixed recent pool BEFORE LIMIT, without altering saved filters.
   const where = candidateKeys === null ? built.where : built.where + (built.where ? ' AND ' : 'WHERE ') + 'ci.catalog_key IN (SELECT value FROM json_each(?))'
   const params = candidateKeys === null ? built.params : [...built.params,JSON.stringify(candidateKeys)]

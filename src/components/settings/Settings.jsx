@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react'
 import Interface from './Interface.jsx'
 import Library from './Library.jsx'
 import Recommendations from './Recommendations.jsx'
+import TagsSettings from './TagsSettings.jsx'
 import Mods from './Mods.jsx'
 import ImportSources from './ImportSources.jsx'
 import Appearance from './Appearance.jsx'
@@ -145,7 +146,8 @@ const Settings = () => {
       case "Library":
         return <Library />;
       case "Recommendations":
-        return <Recommendations />;
+        return <Recommendations onOpenTags={()=>setSelected("Tags")}/>;
+      case "Tags": return <TagsSettings />;
       case "Mods":
         return <Mods />;
       case "Blacklist":

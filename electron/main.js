@@ -2737,7 +2737,12 @@ app.whenReady().then(async () => {
   // reads behind it and read as a freeze. Progress is streamed to the renderer so
   // Browse can show it instead of an empty grid.
   if (!finishingUpdate) setTimeout(() => {
-    runBackgroundCatalogIndexRebuild().catch((err) => {
+    runBackgroundCatalogIndexRebuild().then(()=>{
+      // Warm the small unique-tag cache only after DB/index startup work.
+      // No network work and no catalog warm-up for users who opted out of Browse.
+      if(appConfig?.NSFW?.enabled===true||appConfig?.NSFW?.enabled==='true')
+        require('./db/tagOverrides').getKnownTagEntries().catch(error=>console.warn('Tag autocomplete warm-up failed:',error.message))
+    }).catch((err) => {
       console.error('Background catalog index build failed:', err?.message || err)
     })
   }, 1500)

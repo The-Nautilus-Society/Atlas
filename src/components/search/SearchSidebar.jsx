@@ -184,10 +184,9 @@ const SearchSidebar = ({
   });
 
   useEffect(() => {
-    window.electronAPI
-      .getUniqueFilterOptions()
-      .then((data) => setOptions(data))
-      .catch((err) => console.error("Failed to load filter options:", err));
+    const load=()=>window.electronAPI.getUniqueFilterOptions().then(setOptions).catch(err=>console.error("Failed to load filter options:",err))
+    load()
+    return window.electronAPI.onCanonicalTagsChanged?.(load)
   }, []);
 
   const updateFilters = (changes) => {
@@ -395,17 +394,19 @@ const SearchSidebar = ({
     );
   };
 
-  const sortedTags = useMemo(
-    () =>
-      [...options.tags].sort((a, b) =>
-        a.toLowerCase().localeCompare(b.toLowerCase()),
-      ),
-    [options.tags],
-  );
-
-  // Prefix matches first (#400); see rankTagMatches.
-  const filteredTags = rankTagMatches(sortedTags, tagSearch);
-
+  const tagEntries = useMemo(()=>options.tagEntries||options.tags.map(tag=>({tag,display:tag,searchLabels:[tag]})),[options.tagEntries,options.tags])
+  const tagDisplay=tag=>tagEntries.find(entry=>entry.tag===tag)?.display||tag
+  const sortedEntries = useMemo(()=>[...tagEntries].sort((a,b)=>a.display.localeCompare(b.display)),[tagEntries])
+  const filteredTags=useMemo(()=>{
+    if(!tagSearch)return sortedEntries.map(entry=>entry.tag)
+    const labels=new Map()
+    for(const entry of sortedEntries)for(const label of [entry.display,...entry.searchLabels||[]]){
+      if(!labels.has(label))labels.set(label,[])
+      labels.get(label).push(entry.tag)
+    }
+    const sortedTags=[...labels.keys()]
+    return [...new Set(rankTagMatches(sortedTags, tagSearch).flatMap(label=>labels.get(label)))]
+  },[sortedEntries,tagSearch])
   const dateFieldOptions = isCatalogMode
     ? [
         ["none", "No date filter"],
@@ -783,7 +784,7 @@ const SearchSidebar = ({
                     key={tag}
                     className="bg-accent px-3 py-1 rounded text-sm flex items-center text-white"
                   >
-                    {tag}
+                    {tagDisplay(tag)}
                     <button
                       onClick={() => handleCheckbox("tags", tag)}
                       className="ml-2 text-white text-xs"
@@ -797,7 +798,7 @@ const SearchSidebar = ({
                     key={`excluded-${tag}`}
                     className="bg-danger px-3 py-1 rounded text-sm flex items-center text-white"
                   >
-                    -{tag}
+                    -{tagDisplay(tag)}
                     <button
                       onClick={() => togglePairedFilter("tags", "excludedTags", tag, "exclude")}
                       className="ml-2 text-white text-xs"
@@ -822,7 +823,7 @@ const SearchSidebar = ({
                         : "hover:bg-highlight"
                     }`}
                   >
-                    <span className="flex-1">{tag}</span>
+                    <span className="flex-1">{tagDisplay(tag)}</span>
                     {renderIncludeExcludeButtons("tags", "excludedTags", tag)}
                   </div>
                 ))

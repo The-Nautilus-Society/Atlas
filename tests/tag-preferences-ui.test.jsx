@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import {afterEach,expect,test,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
-import Recommendations from '../src/components/settings/Recommendations.jsx'
 import DetailTagsPanel from '../src/components/detail/page/DetailTagsPanel.jsx'
 import TagPreferences from '../src/components/settings/TagPreferences.jsx'
 import {bundledTagDescription} from '../src/utils/tagDescriptions.js'
@@ -16,8 +15,7 @@ test('compact editor saves normalized explicit opinions and clears them; detail 
   })
   window.electronAPI={getConfig:async()=>({}),getKnownTags:async()=>['Quiet Scenes'],
     getTagPreferences:async()=>rows,saveTagPreference:save}
-  const page=render(<Recommendations/>)
-  fireEvent.click(screen.getByRole('button',{name:'Tag preferences'}))
+  const page=render(<TagPreferences/>)
   const input=screen.getByRole('combobox',{name:'Tag',exact:true})
   await waitFor(()=>expect(input.disabled).toBe(false))
   fireEvent.change(input,{target:{value:'QUIET-scenes'}})
@@ -36,8 +34,7 @@ test('compact editor saves normalized explicit opinions and clears them; detail 
   expect(screen.getByRole('dialog',{name:'Quiet_Scenes preference settings'})).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'Done',exact:true}))
   detail.unmount()
-  render(<Recommendations/>)
-  fireEvent.click(screen.getByRole('button',{name:'Tag preferences'}))
+  render(<TagPreferences/>)
   fireEvent.click(await screen.findByRole('button',{name:'Edit quiet scenes'}))
   expect(screen.getByRole('combobox',{name:'Personal tag rating'}).value).toBe('-3')
   fireEvent.click(screen.getByRole('button',{name:'Clear tag preference'}))

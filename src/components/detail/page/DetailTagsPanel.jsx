@@ -24,6 +24,7 @@ export default function DetailTagsPanel({
   onApplyTags,
   onResetTags,
   readOnlyTags = [],
+  canonicalTags = null,
   onSearchTag,
   defaultSearchMode = 'browse',
   hideHeading = false,
@@ -37,12 +38,14 @@ export default function DetailTagsPanel({
     let active=true,changed=false
     window.electronAPI?.getTagPreferences?.().then(rows=>{if(active&&!changed)setPreferences(rows)}).catch(()=>{})
     const off=window.electronAPI?.onTagPreferencesChanged?.(rows=>{changed=true;setPreferences(rows)})
-    return ()=>{active=false;off?.()}
+    const offMappings=window.electronAPI?.onCanonicalTagsChanged?.(()=>window.electronAPI.getTagPreferences().then(rows=>{if(active)setPreferences(rows)}).catch(()=>{}))
+    return ()=>{active=false;off?.();offMappings?.()}
   },[])
   const [editing, setEditing] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const showEditor = editable && editing
-  const chips = [...new Set(editable ? tags : readOnlyTags)]
+  const chips = [...new Set(Array.isArray(canonicalTags) ? canonicalTags.map(entry=>entry.display) : editable ? tags : readOnlyTags)]
+  const identity=display=>canonicalTags?.find(entry=>entry.display===display)?.tag || display
   // Keep the small overview scannable; the editor receives every tag.
   const previewLimit = 9
   const visibleChips = showAllTags || expanded ? chips : chips.slice(0, previewLimit)
@@ -72,9 +75,9 @@ export default function DetailTagsPanel({
             <button
               key={tag}
               type="button"
-              onClick={(event) => onSearchTag?.(tag, event)}
-              onContextMenu={event=>{event.preventDefault();event.stopPropagation();setTagMenu({tag,x:event.clientX,y:event.clientY})}}
-              title={[searchTooltip('tag', tag, defaultSearchMode),effectiveTagDescription(tag,preferences.find(row=>row.tag===normalizeTagText(tag).trim())?.description),'Right-click to edit tag preference'].filter(Boolean).join('\n')}
+              onClick={(event) => onSearchTag?.(identity(tag), event)}
+              onContextMenu={event=>{event.preventDefault();event.stopPropagation();setTagMenu({tag:identity(tag),display:tag,x:event.clientX,y:event.clientY})}}
+              title={[searchTooltip('tag', tag, defaultSearchMode),effectiveTagDescription(identity(tag),preferences.find(row=>row.tag===normalizeTagText(identity(tag)))?.description),'Right-click to edit tag preference'].filter(Boolean).join('\n')}
               className="bg-primary border border-border px-1.5 py-0.5 text-xs text-left hover:border-accent hover:text-accent"
             >
               {tag}
@@ -93,9 +96,9 @@ export default function DetailTagsPanel({
         </div>
       )}
       {tagMenu&&<ContextMenu open x={tagMenu.x} y={tagMenu.y} onClose={()=>setTagMenu(null)}
-        items={[{label:'Edit tag preference',icon:'fa-star',onSelect:()=>setPreferenceTag(tagMenu.tag)}]}/>}
-      {preferenceTag&&<PanelOptionsModal title={preferenceTag+' preference'} onClose={()=>setPreferenceTag(null)}>
-        <TagPreferences initialTag={preferenceTag}/>
+        items={[{label:'Edit tag preference',icon:'fa-star',onSelect:()=>setPreferenceTag({tag:tagMenu.tag,display:tagMenu.display})}]}/>}
+      {preferenceTag&&<PanelOptionsModal title={preferenceTag.display+' preference'} onClose={()=>setPreferenceTag(null)}>
+        <TagPreferences initialTag={preferenceTag.tag}/>
       </PanelOptionsModal>}
       {showEditor && error && (
         <p className="mt-1 text-xs text-danger">{error}</p>

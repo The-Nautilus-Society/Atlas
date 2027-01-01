@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import TagPreferences from './TagPreferences.jsx'
 import SafeImage from '../ui/SafeImage.jsx'
 import useImageFallback from '../../hooks/useImageFallback.js'
 import { builtInRecommendationPresets, recommendationFields, readRecommendationPresets, presetMode, presetsForMode } from '../../utils/recommendationPresets.js'
@@ -34,8 +33,7 @@ function RecommendationPreview({mode,weights}){
     {loading?<p role="status" className="text-xs text-muted">Refreshing preview…</p>:error?<p role="alert" className="text-xs text-danger">Preview unavailable: {error}</p>:result?.reason==='browse-disabled'?<p className="text-xs text-muted">Enable Browse to preview Discovery recommendations.</p>:result?.reason==='index-not-ready'?<p className="text-xs text-muted">Catalog index is not ready yet.</p>:!result?.games?.length?<p className="text-xs text-muted">No eligible titles.</p>:<div className="grid grid-cols-1 min-[1200px]:grid-cols-2 gap-2">{result.games.map(game=><PreviewCard key={game.catalogKey||game.record_id} game={game}/>)}</div>}
   </section>
 }
-export default function Recommendations() {
-  const [showTags,setShowTags]=useState(false)
+export default function Recommendations({onOpenTags}) {
   const [presets,setPresets] = useState(builtInRecommendationPresets)
   const [selected,setSelected] = useState('balanced')
   const [draft,setDraft] = useState(builtInRecommendationPresets[0].weights)
@@ -80,10 +78,9 @@ export default function Recommendations() {
   return <div className="space-y-4 text-text">
     <p className="text-muted">Tune Recommended Browse, Discovery, Play, Cleanup and Update queues. Discovery still excludes acquired and wishlisted titles. Play focuses on unfinished installed titles; Cleanup only ranks candidates for manual review. Related Titles keeps its own similarity ranking.</p>
     <div className="flex gap-2">
-      <button className={button+(!showTags?" border-accent bg-selected":"")} aria-pressed={!showTags} onClick={()=>setShowTags(false)}>Weight presets</button>
-      <button className={button+(showTags?" border-accent bg-selected":"")} aria-pressed={showTags} onClick={()=>setShowTags(true)}>Tag preferences</button>
+      <button className={button} onClick={onOpenTags}>Manage tag preferences in Tags</button>
     </div>
-    {showTags ? <TagPreferences/> : <>
+    <>
     <label className="flex items-center gap-3">Weight preset
       <select aria-label="Weight preset" className={input+' flex-1'} value={selected} disabled={busy} onChange={event=>{
         const next=presets.find(preset=>preset.id===event.target.value)
@@ -123,6 +120,6 @@ export default function Recommendations() {
     {message && <p role="status" className="text-sm">{message}</p>}
       </div>
     </div>
-    </>}
+    </>
   </div>
 }

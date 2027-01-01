@@ -30,6 +30,7 @@ export function useTagState(recordId, { onSaved } = {}) {
       const next = await window.electronAPI.getTagState(recordId)
       setState({
         tags: Array.isArray(next?.tags) ? next.tags : [],
+        entries:next?.entries,
         catalogTags: Array.isArray(next?.catalogTags) ? next.catalogTags : [],
         overridden: next?.overridden === true,
       })
@@ -42,7 +43,11 @@ export function useTagState(recordId, { onSaved } = {}) {
     }
   }, [recordId])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    const off=window.electronAPI?.onCanonicalTagsChanged?.(load)
+    return ()=>off?.()
+  }, [load])
 
   const applyTags = useCallback(async (nextTags) => {
     if (!recordId) return
@@ -60,6 +65,7 @@ export function useTagState(recordId, { onSaved } = {}) {
       }
       setState({
         tags: Array.isArray(result?.tags) ? result.tags : nextTags,
+        entries:result?.entries,
         catalogTags: Array.isArray(result?.catalogTags) ? result.catalogTags : previous.catalogTags,
         overridden: result?.overridden !== false,
       })
@@ -86,6 +92,7 @@ export function useTagState(recordId, { onSaved } = {}) {
       }
       setState({
         tags: Array.isArray(result?.tags) ? result.tags : previous.catalogTags,
+        entries:result?.entries,
         catalogTags: Array.isArray(result?.catalogTags) ? result.catalogTags : previous.catalogTags,
         overridden: false,
       })

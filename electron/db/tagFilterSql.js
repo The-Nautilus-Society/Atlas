@@ -35,4 +35,50 @@ function tokenPredicate(columnExpr, token) {
   }
 }
 
-module.exports = { escapeLike, tagColumnExpr, stripSpaces, tokenPredicate }
+// Alias-aware fallback must not strip all spaces: that would accidentally
+// merge distinct words before the user has explicitly approved an alias.
+function canonicalSourcePredicate(column, candidates) {
+  let normalized = "LOWER(REPLACE(REPLACE(value,'-',' '),'_',' '))"
+  for (const whitespace of [9,10,11,12,13,160]) normalized=`REPLACE(${normalized},CHAR(${whitespace}),' ')`
+  for(let i=0;i<8;i++) normalized=`REPLACE(${normalized},'  ',' ')`
+  // SQLite LOWER is ASCII-only. Include observed Unicode casing forms of
+  // bounded exact query tokens (e.g. accented letters), without folding
+  // punctuation or conflating adjacent words.
+  const variants=new Set()
+  for(const candidate of candidates){
+    let forms=['']
+    for(const char of candidate){
+      const upper=char.toUpperCase()
+      if(char.codePointAt(0)>127&&upper!==char&&upper.length===char.length&&forms.length<128)
+        forms=forms.flatMap(prefix=>[prefix+char,prefix+upper])
+      else forms=forms.map(prefix=>prefix+char)
+    }
+    for(const form of forms)variants.add(form)
+  }
+  return {
+    sql:`EXISTS (SELECT 1 FROM json_each('[' || REPLACE(json_quote(COALESCE(${column},'')),',','","') || ']') WHERE TRIM(${normalized}) IN (SELECT value FROM json_each(?)))`,
+    params:[JSON.stringify([...variants])],
+  }
+}
+// The union's duplicated provider-only f95_tags field is NOT F95 metadata.
+const canonicalCatalogPredicates = (resolver, keys) => {
+  const fields = [
+    ['f95','catalog.f95_tags',"catalog.atlas_id IS NOT NULL"],
+    ['atlas','catalog.tags','catalog.atlas_id IS NOT NULL'],
+    ['steam','catalog.tags',"catalog.source='steam' AND catalog.atlas_id IS NULL"],
+    ['gog','catalog.tags',"catalog.source='gog' AND catalog.atlas_id IS NULL"],
+    ['lewdcorner','catalog.lewdcornerTags','1=1'],
+    ['lewdcorner','catalog.lewdcornerPrefixes','1=1'],
+    ['lewdcorner','catalog.tags',"catalog.source='lewdcorner' AND catalog.atlas_id IS NULL"],
+  ]
+  const clauses=[],params=[]
+  for(const [source,field,condition] of fields){
+    const candidates=resolver.sourceTerms(source,keys)
+    if(!candidates.length)continue
+    const predicate=canonicalSourcePredicate(field,candidates)
+    clauses.push(`((${condition}) AND ${predicate.sql})`)
+    params.push(...predicate.params)
+  }
+  return {sql:clauses.join(' OR ')||'0',params}
+}
+module.exports = { escapeLike, tagColumnExpr, stripSpaces, tokenPredicate, canonicalSourcePredicate, canonicalCatalogPredicates }

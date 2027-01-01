@@ -13,10 +13,12 @@ export function useKnownTags({ enabled = true } = {}) {
   useEffect(() => {
     if (!enabled || !window.electronAPI?.getKnownTags) return undefined
     let cancelled = false
-    window.electronAPI.getKnownTags()
-      .then((list) => { if (!cancelled) setTags(Array.isArray(list) ? list : []) })
-      .catch(() => { if (!cancelled) setTags([]) })
-    return () => { cancelled = true }
+    const load=()=> (window.electronAPI.getKnownTagEntries?.()||window.electronAPI.getKnownTags())
+      .then((list)=>{if(!cancelled)setTags(Array.isArray(list)?list:[])})
+      .catch(()=>{if(!cancelled)setTags([])})
+    load()
+    const off=window.electronAPI.onCanonicalTagsChanged?.(load)
+    return ()=>{cancelled=true;off?.()}
   }, [enabled])
 
   return tags
@@ -33,8 +35,15 @@ export function useTagSuggestions(pool, query, chosen = [], limit = 8) {
     const text = String(query || '').trim().toLowerCase()
     if (!text || !pool) return []
     const taken = new Set(chosen.map((tag) => String(tag).toLowerCase()))
-    return pool
-      .filter((tag) => tag.toLowerCase().includes(text) && !taken.has(tag.toLowerCase()))
-      .slice(0, limit)
+    const suggestions=[]
+    for(const entry of pool){
+      const display=typeof entry==='string'?entry:entry.display
+      const labels=typeof entry==='string'?[entry]:[entry.display,...entry.searchLabels||[]]
+      if(display&&!taken.has(display.toLowerCase())&&labels.some(label=>label.toLowerCase().includes(text))){
+        suggestions.push(display)
+        if(suggestions.length>=limit)break
+      }
+    }
+    return suggestions
   }, [pool, query, chosen, limit])
 }
