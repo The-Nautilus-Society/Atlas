@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { menuImporterSources } from './importerSources.js'
 import GogIcon from '../ui/GogIcon.jsx'
 
@@ -10,7 +10,7 @@ const placementClasses = {
   },
   sidebarTop: {
     wrapper: 'relative w-full',
-    menu: 'absolute left-[calc(100%+8px)] top-0 w-64 max-h-[calc(100vh-220px)] overflow-y-auto',
+    menu: 'absolute left-[calc(100%+8px)] top-0 w-64',
   },
   footer: {
     wrapper: 'relative justify-self-start',
@@ -31,10 +31,26 @@ export function ActionMenu({
   onSelect,
   label = 'Choose import source',
   items = menuImporterSources,
+  fitViewport = false,
 }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef(null)
+  const menuRef = useRef(null)
   const classes = placementClasses[placement] || placementClasses.sidebar
+
+  useLayoutEffect(() => {
+    if (!open || !fitViewport) return undefined
+    const menu = menuRef.current
+    const fit = () => {
+      // Measure the actual anchor: the window has a fixed 40px footer,
+      // which can intercept otherwise visible rows of a long queue menu.
+      menu.style.maxHeight = `${Math.max(0, window.innerHeight - menu.getBoundingClientRect().top - 48)}px`
+    }
+    fit()
+    menu.querySelector('[role=menuitem]')?.focus()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [open, fitViewport])
 
   useEffect(() => {
     if (!open) return undefined
@@ -42,7 +58,10 @@ export function ActionMenu({
       if (!rootRef.current?.contains(event.target)) setOpen(false)
     }
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key === 'Escape') {
+        setOpen(false)
+        if (fitViewport) rootRef.current?.querySelector('[aria-haspopup=menu]')?.focus()
+      }
     }
     document.addEventListener('mousedown', handlePointerDown)
     document.addEventListener('keydown', handleKeyDown)
@@ -50,7 +69,17 @@ export function ActionMenu({
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [open])
+  }, [open, fitViewport])
+
+  const handleMenuKeyDown = (event) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    const buttons = Array.from(menuRef.current.querySelectorAll('[role=menuitem]'))
+    const index = buttons.indexOf(document.activeElement)
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+      : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+    event.preventDefault()
+    buttons[next]?.focus()
+  }
 
   const chooseSource = (source) => {
     setOpen(false)
@@ -70,9 +99,11 @@ export function ActionMenu({
       })}
       {open && (
         <div
+          ref={menuRef}
           role="menu"
           aria-label={label}
-          className={`${classes.menu} z-[1600] border border-border bg-primary shadow-lg rounded p-1 text-text`}
+          onKeyDown={fitViewport ? handleMenuKeyDown : undefined}
+          className={`${classes.menu} ${fitViewport ? 'overflow-y-auto' : ''} z-[1600] border border-border bg-primary shadow-lg rounded p-1 text-text`}
         >
           {items.map((source,index) => (
             <div key={source.id}>

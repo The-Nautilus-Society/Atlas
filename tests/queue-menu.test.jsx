@@ -23,3 +23,29 @@ test.each(['sidebar','topnav'])('direct %s queue menu groups all preset modes, c
   fireEvent.click(screen.getByRole('menuitem',{name:/Reclaim Space/}))
   expect(onSelect).toHaveBeenCalledWith('cleanup','cleanup-space')
 })
+
+// jsdom cannot lay out pixels. Pin the real measured top and footer budget,
+// including when the viewport shrinks while the menu is open.
+test.each(['sidebar','topnav'])('%s Queue menu reserves the actual footer space and lets keyboard reach the last preset',placement=>{
+  const rect=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(()=>({top:220}))
+  const viewport=vi.spyOn(window,'innerHeight','get').mockReturnValue(1000)
+  const onSelect=vi.fn()
+  try {
+    render(<QueueMenu placement={placement} presets={builtInRecommendationPresets} browseAvailable onSelect={onSelect}>
+      {({toggle,buttonProps})=><button onClick={toggle} {...buttonProps}>Queues</button>}
+    </QueueMenu>)
+    const trigger=screen.getByRole('button',{name:'Queues'})
+    fireEvent.click(trigger)
+    const menu=screen.getByRole('menu',{name:'Queues'})
+    expect(menu.style.maxHeight).toBe('732px')
+    viewport.mockReturnValue(860)
+    fireEvent(window,new Event('resize'))
+    expect(menu.style.maxHeight).toBe('592px')
+    const last=screen.getByRole('menuitem',{name:/Original Title Order/})
+    fireEvent.keyDown(document.activeElement,{key:'End'})
+    expect(document.activeElement).toBe(last)
+    fireEvent.keyDown(last,{key:'Escape'})
+    expect(document.activeElement).toBe(trigger)
+    expect(screen.queryByRole('menu')).toBeNull()
+  } finally {rect.mockRestore();viewport.mockRestore()}
+})

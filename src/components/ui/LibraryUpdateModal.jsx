@@ -43,10 +43,12 @@ const ACTIONS = [
     // someone with sixty are making very different decisions about whether to
     // start now, and the run is one they have to sit through.
     body: (count) =>
-      count === 0
+      count === null ? 'Checking installed paths…'
+        : count === -1 ? 'Could not verify the update count. Open the queue to retry.'
+        : count === 0
         ? 'No games in your library have a newer version right now.'
         : `Walk through the ${count} ${count === 1 ? 'game' : 'games'} with a newer version and queue each download. You can stop at any point.`,
-    disabled: (count) => count === 0,
+    disabled: (count) => count === null || count === 0,
   },
 ]
 

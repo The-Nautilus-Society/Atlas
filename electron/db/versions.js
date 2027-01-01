@@ -994,6 +994,8 @@ ${lewdCornerSelectFields}
         gog_data.release_date AS gog_release_date,
         gog_data.developer AS gog_developer,
         gog_data.store_url AS gog_store_url,
+        game_metadata_overrides.tags AS tag_override,
+        atlas_data.tags AS atlas_tags,
         GROUP_CONCAT(tags.tag) AS tags
       FROM
         games
@@ -1161,6 +1163,8 @@ ${lewdCornerSelectFields}
         gog_data.release_date AS gog_release_date,
         gog_data.developer AS gog_developer,
         gog_data.store_url AS gog_store_url,
+        game_metadata_overrides.tags AS tag_override,
+        atlas_data.tags AS atlas_tags,
         GROUP_CONCAT(tags.tag) AS tags
       FROM
         games
