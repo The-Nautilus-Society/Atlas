@@ -129,6 +129,10 @@ test('Windows staged updates activate only through explicit install IPC, never c
     }
     require(modulePath)(ctx)
     await handlers.get('check-app-update')()
+    ctx.selectedReleaseContext=()=>({busy:true})
+    await handlers.get('check-app-update')()
+    expect(ctx.autoUpdater.checkForUpdates).toHaveBeenCalledOnce()
+    ctx.selectedReleaseContext=()=>({busy:false})
     await handlers.get('download-app-update')()
     expect(ctx.windowsStagedInstall).not.toHaveBeenCalled()
     await handlers.get('download-and-install-app-update')()
@@ -144,6 +148,12 @@ test('Windows staged updates activate only through explicit install IPC, never c
     delete require.cache[modulePath]
   }
   const source = readSource('electron/main.js')
+  const selected=source.slice(source.indexOf('async function installSelectedWindowsRelease(ctx,version)'),source.indexOf('async function installWindowsUpdate(ctx)'))
+  expect(selected).not.toContain('showMessageBox')
+  expect(selected).toContain('selected-zip-start')
+  expect(selected).toContain('selected-zip-failed')
+  expect(selected).toContain('verifyOfficialRelease')
+  expect(selected).toContain('activateWindowsUpdate')
   const install = source.slice(source.indexOf('async function installWindowsUpdate(ctx)'), source.indexOf('// ── Updater diagnostics'))
   expect(install).not.toContain('showMessageBox')
   expect(install.indexOf('hasPendingBackup(dataDir)')).toBeLessThan(install.indexOf('scheduleWindowsUpdate('))

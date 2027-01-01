@@ -34,6 +34,8 @@ module.exports = function registerUpdaterHandlers(ctx) {
   })
 
   ipcMain.handle('check-app-update', async () => {
+    // Do not overwrite exact-version progress with a competing latest check.
+    if(ctx.selectedReleaseContext?.().busy)return {success:true}
     try {
       await autoUpdater.checkForUpdates()
       return { success: true }
@@ -134,7 +136,7 @@ module.exports = function registerUpdaterHandlers(ctx) {
     }
   })
 
-  // Exact-version installation performs its own native confirmation and only
+  // Explicit exact-version installation (the card is the confirmation) only
   // invokes the signed Windows staging path; never the legacy NSIS handler.
   ipcMain.handle('install-selected-app-release', async (_,version) => {
     return ctx.installSelectedWindowsRelease ? ctx.installSelectedWindowsRelease(ctx,version) :

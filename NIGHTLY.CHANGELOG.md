@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Install an exact signed update from the changelog with a single explicit Install & restart click; close the changelog while the main updater shows progress, preserving validation, cold backup and restart safeguards (#630).
+
 - Browser extension 1.2.4: place Open in Atlas in the real thread toolbar beside the official library action, even when the header action area is empty, with the optional maintainer refresh action alongside it (#514).
 
 - Add an opt-in Contains operator for text metadata rules, retaining existing exact matches and verified censorship requirements (#657).

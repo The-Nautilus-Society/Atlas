@@ -52,7 +52,11 @@ export function useAppUpdate(setDbUpdateStatus) {
   const handleUpdateStatus = useCallback(
     (status) => {
       console.log('Update status:', status)
-      if (status.status === 'available') {
+      if (status.status === 'idle') {
+        setAppUpdateActionBusy(false)
+        setDbUpdateStatus({text:'',progress:0,total:0})
+        setAppUpdateNotice({visible:false,status:'idle',version:'',text:'',percent:null})
+      } else if (status.status === 'available') {
         setAppUpdateActionBusy(false)
         setAppUpdateNotice((notice) => {
           logFooterTransition(notice.status, 'available', 'update-status')
@@ -134,6 +138,7 @@ export function useAppUpdate(setDbUpdateStatus) {
         })
       } else if (status.status === 'error') {
         setAppUpdateActionBusy(false)
+        setDbUpdateStatus({text:'',progress:0,total:0})
         // "No release on this channel yet" is a normal, expected state (e.g.
         // right after switching to a branch that has no build). Present it as a
         // benign, up-to-date-style notice rather than a red failure.

@@ -110,3 +110,16 @@ it('a stale update action never installs a newly offered version', async () => {
   expect(window.electronAPI.downloadAndInstallAppUpdate).not.toHaveBeenCalled()
   expect(result.current.appUpdateNotice.version).toBe('0.9.22')
 })
+
+it('shared updater progress remains visible outside the changelog and failure clears the progress indicator',()=>{
+  const setDbUpdateStatus=vi.fn()
+  const {result}=renderHook(()=>useAppUpdate(setDbUpdateStatus))
+  act(()=>result.current.handleUpdateStatus({status:'downloading',version:'0.9.22-nightly.629',percent:40}))
+  expect(result.current.appUpdateActionBusy).toBe(true)
+  expect(result.current.appUpdateNotice).toMatchObject({visible:true,version:'0.9.22-nightly.629',percent:40})
+  expect(setDbUpdateStatus.mock.lastCall[0]).toMatchObject({progress:40,total:100})
+  act(()=>result.current.handleUpdateStatus({status:'error',error:'Could not verify selected release'}))
+  expect(result.current.appUpdateActionBusy).toBe(false)
+  expect(result.current.appUpdateNotice.text).toContain('Could not verify selected release')
+  expect(setDbUpdateStatus.mock.lastCall[0]).toEqual({text:'',progress:0,total:0})
+})

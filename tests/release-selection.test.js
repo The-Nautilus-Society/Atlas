@@ -33,19 +33,15 @@ test('old/current, untrusted tag, cross-channel, wrong platform and stale baseli
   expect(selectedReleaseReason({...context,baseline:latest},target)).toMatch(/Downgrades/)
 })
 
-test('explicit non-latest target remains pinned; cancellation and target substitution never activate',async()=>{
-  const verify=vi.fn(),confirm=vi.fn(async()=>true),stage=vi.fn(async()=>({version:target,channel:'nightly'})),
+test('explicit non-latest target remains pinned; target substitution never activates',async()=>{
+  const verify=vi.fn(),stage=vi.fn(async()=>({version:target,channel:'nightly'})),
     activate=vi.fn(async()=>({success:true})),isCurrent=vi.fn(()=>true)
-  const input={context,version:target,verify,confirm,stage,activate,isCurrent}
+  const input={context,version:target,verify,stage,activate,isCurrent}
   expect(await installSelectedRelease(input)).toEqual({success:true})
   expect(verify).toHaveBeenCalledWith(target,'nightly')
-  expect(confirm).toHaveBeenCalledWith(target,context)
   expect(stage).toHaveBeenCalledWith(target,'nightly',context.baseline)
   expect(activate).toHaveBeenCalledWith({version:target,channel:'nightly'},context.baseline,isCurrent)
   activate.mockClear();stage.mockClear()
-  confirm.mockResolvedValueOnce(false)
-  expect(await installSelectedRelease(input)).toEqual({success:false,cancelled:true})
-  expect(stage).not.toHaveBeenCalled();expect(activate).not.toHaveBeenCalled()
   stage.mockResolvedValueOnce({version:latest,channel:'nightly'})
   expect(await installSelectedRelease(input)).toMatchObject({success:false,error:expect.stringContaining('changed')})
   expect(activate).not.toHaveBeenCalled()
@@ -55,4 +51,13 @@ test('explicit non-latest target remains pinned; cancellation and target substit
   isCurrent.mockReturnValueOnce(true).mockReturnValueOnce(false)
   expect(await installSelectedRelease(input)).toMatchObject({success:false,error:expect.stringContaining('changed')})
   expect(stage).not.toHaveBeenCalled()
+})
+
+test('an explicit release-card request stages without a redundant confirmation callback',async()=>{
+  const stage=vi.fn(async()=>({version:target,channel:'nightly'}))
+  const activate=vi.fn(async()=>({success:true}))
+  const result=await installSelectedRelease({context,version:target,verify:async()=>{},stage,activate,isCurrent:()=>true})
+  expect(result).toEqual({success:true})
+  expect(stage).toHaveBeenCalledWith(target,'nightly',context.baseline)
+  expect(activate).toHaveBeenCalledOnce()
 })

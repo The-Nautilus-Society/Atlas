@@ -185,7 +185,7 @@ test.each([true, false])('prune only authenticated older runtime manifest pairs 
 test('selected older-than-latest forward release uses the existing verified backup and rollback boundary',async()=>fixture('0.9.22-nightly.611','0.9.22-nightly.612','0.9.22-nightly.611',async f=>{
   const context={supported:true,currentVersion:f.request.currentVersion,baseline:f.request.baseline,branch:'nightly'}
   const result=await installSelectedRelease({context,version:f.request.nextVersion,
-    verify:async()=>{},confirm:async()=>true,isCurrent:()=>true,
+    verify:async()=>{},isCurrent:()=>true,
     stage:async(version,branch)=>({workspace:f.workspace,version,channel:branch}),
     activate:async(staged,baseline)=>{
       const resolved=scheduleRequest({...f.request,workspace:staged.workspace,nextVersion:staged.version,baseline})

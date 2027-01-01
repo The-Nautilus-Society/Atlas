@@ -122,3 +122,30 @@ it('non-Windows platform retains changelog but disables exact-version install wi
   expect((await screen.findByRole('button',{name:'Install v0.9.18-nightly.542'})).disabled).toBe(true)
   expect(screen.getByRole('button',{name:'Check for updates'}).disabled).toBe(false)
 })
+
+it('allows closing the changelog while exact release verification continues',async()=>{
+  const signed=history.map(row=>({...row,assets:['','.staged.json','.staged.sig'].map(suffix=>({
+    name:'Atlas-'+row.tag_name.slice(1)+'-windows-x64.zip'+suffix,size:suffix==='.staged.sig'?64:100,state:'uploaded'
+  }))}))
+  let finish
+  const installSelectedAppRelease=vi.fn(()=>new Promise(resolve=>{finish=resolve}))
+  const onClose=vi.fn()
+  window.electronAPI={getAppUpdateState:async()=>({selectedRelease:{supported:true,currentVersion:'0.9.18-nightly.541',baseline:'0.9.18-nightly.541',branch:'nightly'}}),installSelectedAppRelease}
+  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>signed})))
+  const {rerender}=render(<AppChangelog view={{}} installed="0.9.18-nightly.541" onClose={onClose}/>)
+  const pick=await screen.findByRole('button',{name:'Install v0.9.18-nightly.542'})
+  await waitFor(()=>expect(pick.disabled).toBe(false))
+  fireEvent.click(pick)
+  expect(installSelectedAppRelease).toHaveBeenCalledOnce()
+  expect(pick.disabled).toBe(true)
+  expect(screen.getByRole('button',{name:'Close changelog'}).disabled).toBe(false)
+  fireEvent.click(screen.getByRole('button',{name:'Close changelog'}))
+  fireEvent.keyDown(window,{key:'Escape'})
+  fireEvent.click(screen.getByRole('presentation'))
+  expect(onClose).toHaveBeenCalledTimes(3)
+  finish({success:true})
+  await waitFor(()=>expect(pick.disabled).toBe(false))
+  rerender(<AppChangelog view={{}} installed="0.9.18-nightly.541" onClose={onClose} updateBusy={true} updateVersion="0.9.18-nightly.542"/>)
+  expect(pick.disabled).toBe(true)
+  expect(screen.getByRole('button',{name:'Close changelog'}).disabled).toBe(false)
+})

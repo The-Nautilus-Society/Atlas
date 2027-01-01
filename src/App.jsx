@@ -3755,6 +3755,8 @@ const App = () => {
         <AppChangelog
           view={changelogView}
           installed={version}
+          updateBusy={appUpdateActionBusy}
+          updateVersion={appUpdateNotice.version}
           onClose={() => setChangelogView(null)}
           onReplayTour={replayWelcomeTour}
           onShowReleaseNotes={getReleaseNotes(version) ? handleShowReleaseNotes : undefined}
