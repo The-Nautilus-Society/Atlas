@@ -276,6 +276,7 @@ async function loadKnownTagEntries(resolver,gamesPlus) {
       if(entry&&entry.spellings.length<24&&!entry.spellings.some(x=>x.source===row.source&&x.value===spelling))entry.spellings.push({source:row.source,value:spelling})
     }
   }
+  for(const tag of resolver.ruleTargets||[])if(!counts.has(tag))counts.set(tag,{tag,display:resolver.display(tag),count:0,spellings:[]})
   return [...counts.values()].sort((a,b)=>b.count-a.count||a.tag.localeCompare(b.tag)).map(entry=>({...entry,searchLabels:resolver.queryLabels([entry])}))
 }
 async function getKnownTags() {

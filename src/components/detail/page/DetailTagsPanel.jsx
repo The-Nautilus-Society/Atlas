@@ -45,7 +45,15 @@ export default function DetailTagsPanel({
   const [expanded, setExpanded] = useState(false)
   const showEditor = editable && editing
   const chips = [...new Set(Array.isArray(canonicalTags) ? canonicalTags.map(entry=>entry.display) : editable ? tags : readOnlyTags)]
-  const identity=display=>canonicalTags?.find(entry=>entry.display===display)?.tag || display
+  const entryFor=display=>canonicalTags?.find(entry=>entry.display===display)
+  const identity=display=>entryFor(display)?.tag || display
+  // A tag can be both raw and rule-derived; provenance must not imply that
+  // removing the raw tag from the editor also disables the rule.
+  const ruleProvenance=display=>{
+    const entry=entryFor(display)
+    if(!entry?.ruleIds?.length)return ''
+    return entry.derivedOnly?'Rule-derived tag · managed in Tags > Rules':'Rule-derived tag (also present in source or manual tags)'
+  }
   // Keep the small overview scannable; the editor receives every tag.
   const previewLimit = 9
   const visibleChips = showAllTags || expanded ? chips : chips.slice(0, previewLimit)
@@ -77,10 +85,10 @@ export default function DetailTagsPanel({
               type="button"
               onClick={(event) => onSearchTag?.(identity(tag), event)}
               onContextMenu={event=>{event.preventDefault();event.stopPropagation();setTagMenu({tag:identity(tag),display:tag,x:event.clientX,y:event.clientY})}}
-              title={[searchTooltip('tag', tag, defaultSearchMode),effectiveTagDescription(identity(tag),preferences.find(row=>row.tag===normalizeTagText(identity(tag)))?.description),'Right-click to edit tag preference'].filter(Boolean).join('\n')}
+              title={[searchTooltip('tag', tag, defaultSearchMode),effectiveTagDescription(identity(tag),preferences.find(row=>row.tag===normalizeTagText(identity(tag)))?.description),ruleProvenance(tag),'Right-click to edit tag preference'].filter(Boolean).join('\n')}
               className="bg-primary border border-border px-1.5 py-0.5 text-xs text-left hover:border-accent hover:text-accent"
             >
-              {tag}
+              {tag}{ruleProvenance(tag)&&<span aria-hidden="true" className="ml-1 text-accent">✦</span>}
             </button>
           ))}
           {!showAllTags && chips.length > previewLimit && (
@@ -100,6 +108,9 @@ export default function DetailTagsPanel({
       {preferenceTag&&<PanelOptionsModal title={preferenceTag.display+' preference'} onClose={()=>setPreferenceTag(null)}>
         <TagPreferences initialTag={preferenceTag.tag}/>
       </PanelOptionsModal>}
+      {showEditor && chips.some(tag=>ruleProvenance(tag)) && (
+        <p className="mt-1 text-xs text-muted">Rule-derived tags are managed in Tags &gt; Rules.</p>
+      )}
       {showEditor && error && (
         <p className="mt-1 text-xs text-danger">{error}</p>
       )}

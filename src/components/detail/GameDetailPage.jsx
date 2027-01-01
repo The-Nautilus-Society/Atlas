@@ -775,6 +775,19 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const tagState = useTagState(game?.record_id, {
     onSaved: () => onRefresh?.(game?.record_id),
   })
+  // The editor's fresh raw entries win after a manual edit. Only the rule
+  // contributions come from the game projection; never seed the editor with
+  // derived-only identities or an automatic tag could become permanent.
+  const ruleTags = Array.isArray(game.canonicalTags) ? game.canonicalTags.filter(entry => entry.ruleIds?.length) : []
+  const displayCanonicalTags = canManageLocalTitle && Array.isArray(tagState.entries)
+    ? [
+      ...tagState.entries.map(entry => {
+        const derived = ruleTags.find(row => row.tag === entry.tag)
+        return derived ? {...entry,ruleIds:derived.ruleIds,derivedOnly:false} : entry
+      }),
+      ...ruleTags.filter(entry => !tagState.entries.some(raw => raw.tag === entry.tag)).map(entry => ({...entry,derivedOnly:true})),
+    ]
+    : game.canonicalTags
   const totalTitlePlaytime = game.totalPlaytime ?? game.total_playtime
 
   // Comprehensive Details card. Only known fields render (empties filtered).
@@ -1861,7 +1874,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             related: renderRelated('related', relatedSplit ? 'creator' : relatedCombined ? 'combined' : null),
             ...(relatedSplit ? {relatedSimilar:renderRelated('relatedSimilar','similar')} : {}),
             tags: (tagsEditable
-              ? (tagState.tags.length > 0 || tagState.catalogTags.length > 0 || tagState.loading)
+              ? (tagState.tags.length > 0 || tagState.catalogTags.length > 0 || tagState.loading || ruleTags.length > 0)
               : detailTags.length > 0) ? (
               <DetailTagsPanel
                 key={game?.record_id ?? 'catalog'}
@@ -1877,7 +1890,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                 hideHeading={hideHeading('tags')}
                 showAllTags={panelPrefs.tags?.showAllTags === true}
                 readOnlyTags={detailTags}
-                canonicalTags={canManageLocalTitle&&Array.isArray(tagState.entries)?tagState.entries:game.canonicalTags}
+                canonicalTags={displayCanonicalTags}
                 onSearchTag={onSearchTag}
                 defaultSearchMode={defaultSearchMode}
               />

@@ -1,5 +1,6 @@
-import {useEffect,useMemo,useState} from 'react'
+import {useEffect,useMemo,useRef,useState} from 'react'
 import TagPreferences from './TagPreferences.jsx'
+import MetadataTagRules from './MetadataTagRules.jsx'
 import {normalizeTagText} from '../../utils/tagTokens.js'
 import {defaultTagDisplay} from '../../../electron/utils/tagDisplay.mjs'
 
@@ -12,8 +13,12 @@ const editState=state=>({names:state.names||[],aliases:state.aliases||[],choices
 const PAGE_SIZE=100
 
 export default function TagsSettings(){
+  const [tab,setTab]=useState('aliases'),[rulesVisited,setRulesVisited]=useState(false)
   const [data,setData]=useState(null),[selected,setSelected]=useState(''),[search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[page,setPage]=useState(0)
   const [draft,setDraft]=useState(null),[preview,setPreview]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
+  const [stale,setStale]=useState(false)
+  const current=useRef(null)
+  current.current={data,draft,busy}
   const [alias,setAlias]=useState(''),[source,setSource]=useState(''),[customLeader,setCustomLeader]=useState('')
   const load=async()=>{
     const next=await window.electronAPI.getTagManager()
@@ -35,7 +40,15 @@ export default function TagsSettings(){
     })
     const offMappings=window.electronAPI.onCanonicalTagsChanged?.(()=>{
       window.electronAPI.getTagManager().then(next=>{
-        if(active)setData(old=>old?.state.revision===next.state.revision?next:old)
+        if(!active)return
+        const {data:old,draft:oldDraft,busy:wasBusy}=current.current
+        if(wasBusy)return
+        if(!old||old.state.revision===next.state.revision)setData(next)
+        else if(JSON.stringify(oldDraft)===JSON.stringify(editState(old.state))){
+          setData(next);setDraft(editState(next.state));setPreview(null);setStale(false)
+        }else{
+          setPreview(null);setStale(true);setMessage('Tag settings changed elsewhere. Discard and reload before applying aliases.')
+        }
       }).catch(()=>{})
     })
     return()=>{active=false;off?.();offMappings?.()}
@@ -127,13 +140,23 @@ export default function TagsSettings(){
       const result=await window.electronAPI.saveTagMappings({revision:data.state.revision,state:preview.state})
       if(!result?.success)throw Error(result?.error||'Could not save tag mappings')
       const next=await load()
-      setDraft(editState(next.state));setPreview(null);setMessage('Tag mappings saved.')
+      setDraft(editState(next.state));setPreview(null);setStale(false);setMessage('Tag mappings saved.')
     }catch(error){setMessage(error.message)}
     finally{setBusy(false)}
   }
   if(!data||!draft)return <p role="status">{message||'Loading tags…'}</p>
   const dirty=JSON.stringify(draft)!==JSON.stringify(editState(data.state))
   return <div className="space-y-3">
+    <div role="tablist" aria-label="Tag settings" className="flex gap-2 border-b border-border pb-2" onKeyDown={event=>{
+      if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
+      const next=event.key==='Home'?'aliases':event.key==='End'?'rules':tab==='aliases'?'rules':'aliases'
+      event.preventDefault();setTab(next);if(next==='rules')setRulesVisited(true)
+      event.currentTarget.querySelector('#tag-'+next+'-tab')?.focus()
+    }}>
+      <button role="tab" tabIndex={tab==='aliases'?0:-1} aria-selected={tab==='aliases'} aria-controls="tag-aliases-panel" id="tag-aliases-tab" className={button+(tab==='aliases'?' border-accent':'')} onClick={()=>setTab('aliases')}>Aliases</button>
+      <button role="tab" tabIndex={tab==='rules'?0:-1} aria-selected={tab==='rules'} aria-controls="tag-rules-panel" id="tag-rules-tab" className={button+(tab==='rules'?' border-accent':'')} onClick={()=>{setRulesVisited(true);setTab('rules')}}>Rules</button>
+    </div>
+    <div role="tabpanel" aria-labelledby="tag-aliases-tab" id="tag-aliases-panel" hidden={tab!=='aliases'} className="space-y-3">
     <p className="text-sm text-muted">Manage equivalent tag spellings and your preferred leader. Source tags are preserved. The crown marks the displayed leader; stars are favorites. Preview changes before applying them.</p>
     <div className="grid gap-3 md:grid-cols-[minmax(180px,0.8fr)_minmax(0,1.7fr)]">
       <section className="border border-border rounded p-2 space-y-2" aria-label="Tag list">
@@ -174,9 +197,12 @@ export default function TagsSettings(){
           Default alias awaiting review: {row.alias} ({sourceLabel(row.source)}). <button className={button} onClick={()=>update({...draft,aliases:[...draft.aliases.filter(entry=>!relationship(entry,row)),{source:row.source,alias:row.alias,canonical:row.canonical}]})}>Review this alias</button>
         </div>)}
         <div className="flex flex-wrap gap-2">
-          <button className={button} disabled={busy||!dirty} onClick={()=>review(draft)}>Preview changes</button>
-          <button className={button} disabled={busy||!dirty} onClick={()=>update(editState(data.state))}>Discard draft</button>
-          <button className={button} disabled={busy||!data.state.previous} onClick={()=>review(editState(data.state.previous))}>Review undo</button>
+          <button className={button} disabled={busy||!dirty||stale} onClick={()=>review(draft)}>Preview changes</button>
+          <button className={button} disabled={busy||(!dirty&&!stale)} onClick={async()=>{
+            if(!stale){update(editState(data.state));return}
+            try{const next=await load();update(editState(next.state));setStale(false)}catch(error){setMessage(error.message)}
+          }}>Discard draft</button>
+          <button className={button} disabled={busy||stale||!data.state.previous} onClick={()=>review(editState(data.state.previous))}>Review undo</button>
         </div>
         {preview&&<div className="border border-accent rounded p-2 space-y-2" role="status">
           <p>{preview.catalogTitles} catalog source titles and {preview.localOverrides} local tag records affected.</p>
@@ -184,12 +210,16 @@ export default function TagsSettings(){
             <legend>Choose preference for {conflict.tag}</legend>
             {conflict.candidates.map(candidate=><label key={candidate.tag} className="block text-sm"><input type="radio" name={'conflict-'+conflict.tag} checked={draft.choices[conflict.tag]===candidate.tag} onChange={()=>setDraft(old=>({...old,choices:{...old.choices,[conflict.tag]:candidate.tag}}))}/> {candidate.tag} · {candidate.favorite?'★ ':''}{candidate.rating} · {candidate.description||'No note'}</label>)}
           </fieldset>)}
-          {preview.conflicts.length?<p className="text-muted text-xs">Review again after selecting the preference. Original notes and ratings stay stored.</p>:<button className={button} disabled={busy} onClick={save}>Apply reviewed changes</button>}
+          {preview.conflicts.length?<p className="text-muted text-xs">Review again after selecting the preference. Original notes and ratings stay stored.</p>:<button className={button} disabled={busy||stale} onClick={save}>Apply reviewed changes</button>}
         </div>}
         {message&&<p role="status" className="text-sm">{message}</p>}
         <hr className="border-border"/>
         <TagPreferences key={selected} initialTag={selected}/>
       </section>}
     </div>
+    </div>
+    {rulesVisited&&<div role="tabpanel" aria-labelledby="tag-rules-tab" id="tag-rules-panel" hidden={tab!=='rules'}>
+      <MetadataTagRules entries={data.entries} active={tab==='rules'}/>
+    </div>}
   </div>
 }

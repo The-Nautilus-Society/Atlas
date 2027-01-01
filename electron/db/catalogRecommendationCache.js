@@ -5,6 +5,7 @@ const { normalizeWeights } = require('../config/recommendationPresets')
 const { buildRatingAverageSql } = require('./ratingCategories')
 const { withWriteLock } = require('./writeLock')
 const { readTagPreferenceSnapshot } = require('./tagPreferences')
+const {createHash}=require('node:crypto')
 
 const DAY = 24 * 60 * 60 * 1000
 const CHECK_INTERVAL = 30_000
@@ -45,6 +46,19 @@ const fingerprint = async db => {
     (SELECT COUNT(*) || ':' || COALESCE(SUM(blacklist_id),0) FROM blacklist_entries) AS blacklist,
     (SELECT value FROM catalog_index_meta WHERE key='built_at') AS built,
     (SELECT COUNT(*) FROM catalog_index) AS catalogCount`)
+  const {resolver}=await require('./canonicalTags').readCanonicalTagSnapshot(db)
+  if(resolver.rulesActive){
+    // Only an actually changed derived-only local identity changes the
+    // recommendation signal. No fingerprint work on ordinary pages, or when
+    // rules are off; metadata-only edits that don't change tags do not rebuild.
+    const {readLocalRuleRows}=require('./metadataTagRulePreview')
+    const {canonicalGameTags}=require('./canonicalTags')
+    const matches=(await readLocalRuleRows(db)).flatMap(local=>{
+      const tags=canonicalGameTags(resolver,local).filter(entry=>entry.derivedOnly).map(entry=>entry.tag).sort()
+      return tags.length?[[local.record_id,tags]]:[]
+    })
+    row.localRuleMatches=createHash('sha256').update(JSON.stringify(matches)).digest('hex')
+  }
   return JSON.stringify(row)
 }
 
@@ -80,18 +94,26 @@ const usableGeneration = (state, weightKey) =>
 const getState = db => {
   let state = states.get(db)
   if (!state) {
-    state = {metadata:null, nextCheck:0, job:null, profile:null, onReady:null, cleaned:false}
+    state = {metadata:null, nextCheck:0, job:null, profile:null, onReady:null, cleaned:false, ruleMetadataEpoch:0}
     state.loaded = loadMetadata(db).then(meta => { state.metadata = meta })
     states.set(db, state)
   }
   return state
 }
 
-const check = async (db, state, weights, weightKey, tagSnapshot) => {
+const check = async (db, state, weights, weightKey, tagSnapshot, ruleMetadataEpoch) => {
   const signature = await fingerprint(db)
   const prior = state.metadata
   const age = prior ? Date.now() - prior.builtAt : Infinity
-  if (prior?.rankingVersion === RANKING_VERSION && prior.weightKey === weightKey && age < DAY && (prior.signature === signature || age < MIN_REFRESH_INTERVAL)) {
+  let ruleMatchesChanged=false
+  if(prior){
+    const next=JSON.parse(signature)
+    let previous={}
+    try{previous=JSON.parse(prior.signature)}catch{}
+    ruleMatchesChanged=next.localRuleMatches!==previous.localRuleMatches||
+      (next.localRuleMatches!=null&&next.built!==previous.built)
+  }
+  if (prior?.rankingVersion === RANKING_VERSION && prior.weightKey === weightKey && age < DAY && (prior.signature === signature || age < MIN_REFRESH_INTERVAL&&!ruleMatchesChanged)) {
     if (!state.cleaned) {
       await cleanup(db, prior.generation, prior.previous)
       state.cleaned = true
@@ -99,7 +121,7 @@ const check = async (db, state, weights, weightKey, tagSnapshot) => {
     return null
   }
   // A single coalesced profile rebuild also serves a cold Discovery queue.
-  return {signature, weightKey, profile: await getAffinityProfile(db, true, weights, tagSnapshot)}
+  return {signature,weightKey,ruleMetadataEpoch,profile:await getAffinityProfile(db,true,weights,tagSnapshot)}
 }
 
 // Stage in small writes with no lock held while computing scores. A failed
@@ -117,7 +139,7 @@ const refresh = async (db, state, build) => {
   // read snapshot. The next coalesced request can retry against the new index.
   const stamp = await all(db, "SELECT key,value FROM catalog_index_meta WHERE key IN ('built_at','stale')")
   const status = Object.fromEntries(stamp.map(row => [row.key,row.value]))
-  if (status.stale === '1' || (status.built_at ?? null) !== JSON.parse(build.signature).built) {
+  if (status.stale === '1' || (status.built_at ?? null) !== JSON.parse(build.signature).built || state.ruleMetadataEpoch!==build.ruleMetadataEpoch) {
     await cleanup(db, previous || 0, state.metadata?.previous)
     return
   }
@@ -145,7 +167,8 @@ async function requestRecommendationCache(db, onReady, inputWeights) {
   if (!state.job && (state.weightKey !== weightKey || Date.now() >= state.nextCheck)) {
     state.weightKey = weightKey
     state.nextCheck = Date.now() + CHECK_INTERVAL
-    const build = yieldTurn().then(() => check(db, state, weights, weightKey, tagSnapshot))
+    const ruleMetadataEpoch=state.ruleMetadataEpoch
+    const build = yieldTurn().then(() => check(db,state,weights,weightKey,tagSnapshot,ruleMetadataEpoch))
     state.profile = build.then(value => value?.profile || null)
     // The gallery doesn't await this promise: ensure an error is handled there
     // as well as in the background job, while cold Discovery can still retry.
@@ -158,7 +181,7 @@ async function requestRecommendationCache(db, onReady, inputWeights) {
         // A different selection can arrive while the old profile is staging.
         // Coalesce to the newest request and notify only when its generation
         // is queryable, rather than waiting for another scroll or page reload.
-        if (state.requestedWeightKey !== weightKey) {
+        if (state.requestedWeightKey !== weightKey || state.ruleMetadataEpoch!==ruleMetadataEpoch) {
           requestRecommendationCache(db, state.onReady, state.requestedWeights).catch(err =>
             console.warn('Recommendation cache refresh failed:', err.message))
         } else if (generation) {
@@ -177,4 +200,11 @@ async function readRecommendationGeneration(db, inputWeights) {
   return usableGeneration(state, JSON.stringify([normalizeWeights(inputWeights),(await readTagPreferenceSnapshot(db)).key]))
 }
 
-module.exports = {RECOMMENDATION_CACHE_DDL, requestRecommendationCache, readRecommendationGeneration}
+async function invalidateRuleMetadataRecommendations(db){
+  const {resolver}=await require('./canonicalTags').readCanonicalTagSnapshot(db)
+  if(!resolver.rulesActive)return
+  require('./catalogRecommendations').invalidateAffinityProfile(db)
+  const state=states.get(db)
+  if(state){state.nextCheck=0;state.ruleMetadataEpoch++}
+}
+module.exports = {RECOMMENDATION_CACHE_DDL, requestRecommendationCache, readRecommendationGeneration,invalidateRuleMetadataRecommendations}

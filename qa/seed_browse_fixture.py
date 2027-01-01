@@ -9,6 +9,15 @@ db = root / "application" / "data" / "data.db"
 assert root.name == "atlas-browse-disposable-qa"
 assert (root / "application" / "portable.txt").is_file()
 assert db.is_file()
+if "--metadata-rules" in sys.argv:
+    # Late disposable rule fixture, leaving earlier native counts untouched.
+    # 2 = local+public, 4 = public only, 5 = restricted, store value inferred.
+    with sqlite3.connect(db) as connection:
+        connection.execute("UPDATE atlas_data SET language='English',censored='No'")
+        connection.execute("UPDATE atlas_data SET language='Japanese',censored='Yes' WHERE atlas_id IN(2,4,5)")
+        connection.execute("INSERT INTO steam_data(steam_id,title,language,censored) VALUES(991000,'QA Inferred Store','Japanese','yes')")
+        connection.execute("INSERT INTO catalog_index_meta(key,value) VALUES('stale','1') ON CONFLICT(key) DO UPDATE SET value='1'")
+    sys.exit(0)
 if "--changelog-bulk" in sys.argv:
     # End-of-run cache-presence fixture, including a positively checked empty
     # history. It never initiates a network request or needs credentials.
