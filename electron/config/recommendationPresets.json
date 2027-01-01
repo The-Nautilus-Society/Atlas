@@ -73,6 +73,15 @@
       "description": "Strength of tags shared across your library and wishlist."
     },
     {
+      "key": "explicitTagWeight",
+      "label": "Personal tag preferences",
+      "default": 0.5,
+      "max": 3,
+      "step": 0.1,
+      "group": "match",
+      "description": "Boost or down-rank titles using your explicit tag favorites and ratings. Does not hide titles."
+    },
+    {
       "key": "creatorAffinity",
       "label": "Creator affinity",
       "default": 0.65,

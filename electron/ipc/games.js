@@ -23,6 +23,7 @@ const { recordGameLaunchStarted, recordGamePlaytime, getLibraryStats } = require
 // undefined and set-tag-override failed with "getTagState is not a function"
 // AFTER already writing the override.
 const { getTagState, clearTagOverride, getKnownTags, bulkEditTags } = require('../db/tagOverrides')
+const {readTagPreferenceSnapshot,saveTagPreference} = require('../db/tagPreferences')
 const { sanitizeChildEnv, resolveLinuxLaunch, resolveEmulatorLaunch, resolveTitleLaunch, WINDOWS_ONLY_EXTENSIONS } = require('../launchEnv')
 const { readProfile, saveProfile, planProfileLaunch, readDefaults, saveDefaults, scanRunnerVersions, resolveProfile } = require('../linuxLaunchProfiles')
 const linuxProfileRoot = () => path.join(path.dirname(app.getPath('userData')), 'linux-launch')
@@ -890,6 +891,20 @@ function registerGamesHandlers(ctx) {
       console.error('get-known-tags failed:', err)
       return []
     }
+  })
+
+  // Global preferences are separate from editing the tags assigned to one title.
+  ipcMain.handle('get-tag-preferences', async () => (await readTagPreferenceSnapshot(dbModule.db)).rows)
+
+  // Notify only after the local write commits, so other windows cannot refresh stale values.
+  ipcMain.handle('save-tag-preference', async (_,payload) => {
+    try {
+      const rows = await saveTagPreference(dbModule.db,payload)
+      BrowserWindow.getAllWindows().forEach(win=>{
+        if (!win.isDestroyed()) win.webContents.send('tag-preferences-changed',rows)
+      })
+      return {success:true,rows}
+    } catch(error) { return {success:false,error:error.message} }
   })
 
   ipcMain.handle('bulk-edit-tags', async (event, { recordIds, add, remove } = {}) => {

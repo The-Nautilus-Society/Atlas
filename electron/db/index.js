@@ -380,6 +380,7 @@ const initializeDatabase = (dataDir) => {
         md5 BLOB
       );
     `);
+    db.run(require('./tagPreferences').TAG_PREFERENCES_DDL);
     db.run(`
       CREATE TABLE IF NOT EXISTS tags
       (

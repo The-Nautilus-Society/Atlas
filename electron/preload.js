@@ -595,6 +595,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
   resetTagOverride: (recordId) => ipcRenderer.invoke("reset-tag-override", recordId),
   // Autocomplete source, ordered by how often each tag is used.
   getKnownTags: () => ipcRenderer.invoke("get-known-tags"),
+  getTagPreferences: () => ipcRenderer.invoke("get-tag-preferences"),
+  saveTagPreference: (payload) => ipcRenderer.invoke("save-tag-preference", payload),
+  onTagPreferencesChanged: (callback) => {
+    const handler = (_,rows) => callback(rows);
+    ipcRenderer.on("tag-preferences-changed", handler);
+    return () => ipcRenderer.removeListener("tag-preferences-changed", handler);
+  },
   // Applies add/remove on top of each record's own list rather than a shared
   // snapshot, so bulk tagging never flattens games onto one tag list.
   bulkEditTags: (payload) => ipcRenderer.invoke("bulk-edit-tags", payload),

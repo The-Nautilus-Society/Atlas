@@ -626,7 +626,13 @@ const App = () => {
         fetchCatalogGames({search:catalogSearchRef.current,filters:catalogQueryFiltersRef.current})
       }
     })
-    return ()=>{active=false;off?.()}
+    const offTags=window.electronAPI.onTagPreferencesChanged?.(()=>{
+      if (libraryModeRef.current === 'catalog' && browseAvailableRef.current &&
+          catalogQueryFiltersRef.current.browseSort === 'recommended') {
+        fetchCatalogGames({search:catalogSearchRef.current,filters:catalogQueryFiltersRef.current})
+      }
+    })
+    return ()=>{active=false;off?.();offTags?.()}
   },[fetchCatalogGames])
 
   useEffect(() => {

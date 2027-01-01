@@ -4,6 +4,7 @@ const { getAffinityProfile } = require('./catalogRecommendations')
 const { normalizeWeights } = require('../config/recommendationPresets')
 const { buildRatingAverageSql } = require('./ratingCategories')
 const { withWriteLock } = require('./writeLock')
+const { readTagPreferenceSnapshot } = require('./tagPreferences')
 
 const DAY = 24 * 60 * 60 * 1000
 const CHECK_INTERVAL = 30_000
@@ -12,7 +13,7 @@ const CHECK_INTERVAL = 30_000
 const MIN_REFRESH_INTERVAL = 2 * 60_000
 const CHUNK = 500
 const META_KEY = 'recommendation_cache_v1'
-const RANKING_VERSION = 4
+const RANKING_VERSION = 5
 const states = new WeakMap()
 
 // Derived, local-only scores, never title metadata. Retain the immediately
@@ -86,7 +87,7 @@ const getState = db => {
   return state
 }
 
-const check = async (db, state, weights, weightKey) => {
+const check = async (db, state, weights, weightKey, tagSnapshot) => {
   const signature = await fingerprint(db)
   const prior = state.metadata
   const age = prior ? Date.now() - prior.builtAt : Infinity
@@ -98,7 +99,7 @@ const check = async (db, state, weights, weightKey) => {
     return null
   }
   // A single coalesced profile rebuild also serves a cold Discovery queue.
-  return {signature, weightKey, profile: await getAffinityProfile(db, true, weights)}
+  return {signature, weightKey, profile: await getAffinityProfile(db, true, weights, tagSnapshot)}
 }
 
 // Stage in small writes with no lock held while computing scores. A failed
@@ -134,7 +135,8 @@ const refresh = async (db, state, build) => {
 // while one background refresh checks freshness and builds as needed.
 async function requestRecommendationCache(db, onReady, inputWeights) {
   const weights = normalizeWeights(inputWeights)
-  const weightKey = JSON.stringify(weights)
+  const tagSnapshot = await readTagPreferenceSnapshot(db)
+  const weightKey = JSON.stringify([weights,tagSnapshot.key])
   const state = getState(db)
   await state.loaded
   if (typeof onReady === 'function') state.onReady = onReady
@@ -143,7 +145,7 @@ async function requestRecommendationCache(db, onReady, inputWeights) {
   if (!state.job && (state.weightKey !== weightKey || Date.now() >= state.nextCheck)) {
     state.weightKey = weightKey
     state.nextCheck = Date.now() + CHECK_INTERVAL
-    const build = yieldTurn().then(() => check(db, state, weights, weightKey))
+    const build = yieldTurn().then(() => check(db, state, weights, weightKey, tagSnapshot))
     state.profile = build.then(value => value?.profile || null)
     // The gallery doesn't await this promise: ensure an error is handled there
     // as well as in the background job, while cold Discovery can still retry.
@@ -172,7 +174,7 @@ async function requestRecommendationCache(db, onReady, inputWeights) {
 async function readRecommendationGeneration(db, inputWeights) {
   const state = getState(db)
   await state.loaded
-  return usableGeneration(state, JSON.stringify(normalizeWeights(inputWeights)))
+  return usableGeneration(state, JSON.stringify([normalizeWeights(inputWeights),(await readTagPreferenceSnapshot(db)).key]))
 }
 
 module.exports = {RECOMMENDATION_CACHE_DDL, requestRecommendationCache, readRecommendationGeneration}
