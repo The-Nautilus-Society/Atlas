@@ -31,8 +31,26 @@ async function captureShowcase({root,output,app,main,nav,card,appear,getSettings
   }
 
   await sizeWindow('index.html',1800,1100)
-  await nav('Library').click()
+  await nav('Browse').click()
   const title='Northbound [Sample]'
+  await eventually(async()=>await loaded(main.locator('.banner-root img'))>=6,'Browse sample banner artwork did not render')
+  // The fixture starts with its filter panel explicitly open. Use the actual
+  // header and quick filter controls, not a generic sliders icon.
+  const filterHeader=main.getByRole('button',{name:'Show saved filters',exact:true})
+  await filterHeader.waitFor()
+  const tagSection=main.getByRole('button',{name:/^Tags(?:\s+\d+)?$/})
+  await tagSection.waitFor()
+  if(!await main.getByPlaceholder('Search tags...').isVisible())await tagSection.click()
+  await main.getByPlaceholder('Search tags...').waitFor()
+  const include=main.getByRole('button',{name:/^Include exploration$/i})
+  await include.waitFor()
+  await include.click()
+  await eventually(async()=>await loaded(main.locator('.banner-root img'))>=3,'Filtered sample art missing')
+  await shot(main,'filters','Atlas Browse with its tag filters and fictional sample titles','Include or exclude tags, combine criteria, sort and save filters')
+  await filterHeader.locator('..').getByRole('button',{name:'Close',exact:true}).click()
+  await filterHeader.waitFor({state:'hidden'})
+
+  await nav('Library').click()
   await card(title).first().waitFor({timeout:25000})
   await eventually(async()=>await loaded(main.locator('.banner-root img'))>=6,'Sample library banner artwork did not render')
   // Let the actual offline startup progress bar clear naturally before capturing.
@@ -40,17 +58,6 @@ async function captureShowcase({root,output,app,main,nav,card,appear,getSettings
   await main.getByText(/Error: connect ECONNREFUSED|Checking database updates/).waitFor({state:'hidden',timeout:20000})
   await shot(main,'library','Atlas library banner gallery with fictional sample titles','A searchable gallery of your game library')
 
-  await nav('Browse').click()
-  await eventually(async()=>await loaded(main.locator('.banner-root img'))>=6,'Browse sample banner artwork did not render')
-  if(!await main.getByRole('button',{name:'Tags',exact:true}).isVisible())await main.locator('button').filter({has:main.locator('.fa-sliders')}).first().click()
-  await main.getByRole('button',{name:'Tags',exact:true}).click()
-  await main.getByPlaceholder('Search tags...').waitFor()
-  await main.getByRole('button',{name:/^Include exploration$/i}).waitFor()
-  await main.getByRole('button',{name:/^Include exploration$/i}).click()
-  await eventually(async()=>await loaded(main.locator('.banner-root img'))>=3,'Filtered sample art missing')
-  await shot(main,'filters','Atlas Browse with its tag filters and fictional sample titles','Include or exclude tags, combine criteria, sort and save filters')
-  await main.locator('button').filter({has:main.locator('.fa-sliders')}).first().click()
-  await nav('Library').click()
   await card(title).first().click()
   await main.getByRole('heading',{name:title,exact:true}).waitFor()
   await eventually(async()=>await loaded(main.locator('img[src*="sample-preview-"]'))>=4,'Actual sample preview grid did not render')

@@ -18,7 +18,7 @@ assert(!fs.existsSync(data), 'No existing library may be used')
 fs.mkdirSync(data)
 fs.writeFileSync(path.join(data,'config.ini'), [
   '[Interface]', 'checkForAppUpdatesOnStartup=false', 'showReleaseNotesOnStartup=false',
-  showcase?'showFilterSidebar=false':'showFilterSidebar=true', 'showGameList=false', '[NSFW]', 'enabled=true',
+  'showFilterSidebar=true', 'showGameList=false', '[NSFW]', 'enabled=true',
   ...(showcase?['[Appearance]','navDisplayMode=iconsAndText','libraryBannerTemplate=clean-art']:[]),
   '[Extension]', 'rpcEnabled=false', '',
 ].join('\n'))
