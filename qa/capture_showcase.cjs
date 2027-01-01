@@ -40,6 +40,17 @@ async function captureShowcase({root,output,app,main,nav,card,appear,getSettings
   await main.getByText(/Error: connect ECONNREFUSED|Checking database updates/).waitFor({state:'hidden',timeout:20000})
   await shot(main,'library','Atlas library banner gallery with fictional sample titles','A searchable gallery of your game library')
 
+  await nav('Browse').click()
+  await eventually(async()=>await loaded(main.locator('.banner-root img'))>=6,'Browse sample banner artwork did not render')
+  if(!await main.getByRole('button',{name:'Tags',exact:true}).isVisible())await main.locator('button').filter({has:main.locator('.fa-sliders')}).first().click()
+  await main.getByRole('button',{name:'Tags',exact:true}).click()
+  await main.getByPlaceholder('Search tags...').waitFor()
+  await main.getByRole('button',{name:/^Include exploration$/i}).waitFor()
+  await main.getByRole('button',{name:/^Include exploration$/i}).click()
+  await eventually(async()=>await loaded(main.locator('.banner-root img'))>=3,'Filtered sample art missing')
+  await shot(main,'filters','Atlas Browse with its tag filters and fictional sample titles','Include or exclude tags, combine criteria, sort and save filters')
+  await main.locator('button').filter({has:main.locator('.fa-sliders')}).first().click()
+  await nav('Library').click()
   await card(title).first().click()
   await main.getByRole('heading',{name:title,exact:true}).waitFor()
   await eventually(async()=>await loaded(main.locator('img[src*="sample-preview-"]'))>=4,'Actual sample preview grid did not render')
@@ -66,6 +77,13 @@ async function captureShowcase({root,output,app,main,nav,card,appear,getSettings
   await eventually(async()=>await incoming.locator('img').first().evaluate(img=>img.getBoundingClientRect().bottom<=window.innerHeight),'Incoming titles are below screenshot viewport')
   await shot(main,'home','Atlas Home dashboard with sample library statistics, idle download graph and incoming titles','Local library, storage, activity and incoming recommendations')
 
+  await sizeWindow('index.html',1800,1100)
+  await nav('Downloads').click()
+  await main.getByRole('heading',{name:'Downloads',exact:true}).waitFor()
+  await main.getByText('Waiting for your browser download',{exact:true}).first().waitFor()
+  await main.getByText('Paused',{exact:true}).waitFor()
+  await shot(main,'downloads','Atlas Downloads with an idle speed graph and illustrative paused, waiting and canceled sample jobs','Manage a download queue, browser file hand-off and transfer status; sample states, no transfers')
+  await nav('Library').click()
   await appear()
   const settings=getSettings()
   await sizeWindow('settings')
@@ -77,6 +95,17 @@ async function captureShowcase({root,output,app,main,nav,card,appear,getSettings
   await shot(settings,'recommendations','Atlas Recommendations settings with editable weights and actual sample title preview','Tune recommendation weights and preview eligible titles')
 
   await settings.locator('[data-tour="settings-Appearance"]').click()
+  for(const [name,id,layout,caption] of [
+    ['Sample Midnight','sample-midnight','topnav','Custom Midnight example: violet accents, dark surfaces, rounded cards and top navigation'],
+    ['Sample Paper','sample-paper','sidebar','Custom Paper example: warm light surfaces, serif typography and sidebar navigation'],
+  ]){
+    await settings.getByRole('button',{name:new RegExp('^'+name+'(?: Active)?$')}).click()
+    await eventually(async()=>await main.evaluate(({id,layout})=>document.documentElement.dataset.theme===id&&document.documentElement.dataset.layout===layout,{id,layout}),'Theme did not propagate to the main window')
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('index.html')).focus())
+    await eventually(async()=>await loaded(main.locator('.banner-root img'))>=6,'Themed sample artwork did not render')
+    await shot(main,id==='sample-midnight'?'theme-midnight':'theme-paper','Actual Atlas library in '+name+' custom theme',caption+'; example, not a built-in preset')
+  }
+  await settings.getByRole('button',{name:/^Default(?: Active)?$/}).click()
   await settings.getByRole('button',{name:'Open Theme Builder'}).click()
   const builder=await eventually(async()=>{
     for(const page of app.windows())if(await page.getByRole('button',{name:'Play / Update',exact:true}).count().catch(()=>0))return page
@@ -86,7 +115,7 @@ async function captureShowcase({root,output,app,main,nav,card,appear,getSettings
   await builder.getByRole('button',{name:'Arcade',exact:true}).click()
   await builder.getByRole('group',{name:'Play and Update'}).waitFor()
   await shot(builder,'theme','Atlas Theme Builder Play and Update controls and animation presets','Configure the appearance and motion of the Play/Update action')
-  assert.equal(screenshots.length,6)
+  assert.equal(screenshots.length,10)
 
   // A reviewer must inspect every image before promoting this file to the
   // website's manifest.json. Never automatically set the human SFW flag.

@@ -5,7 +5,7 @@ name: Atlas Showcase Capture (official Windows package)
 on:
   push:
     branches: [dot/atlas-pages-showcase]
-    paths: [qa/showcase-target.json, .github/workflows/pages-showcase-capture.yml]
+    paths: [qa/showcase-target.json, qa/capture_showcase.cjs, .github/workflows/pages-showcase-capture.yml]
 
 permissions:
   contents: read
@@ -106,6 +106,10 @@ jobs:
             ${{ runner.temp }}/atlas-showcase-capture/atlas-showcase-evidence/home.png
             ${{ runner.temp }}/atlas-showcase-capture/atlas-showcase-evidence/recommendations.png
             ${{ runner.temp }}/atlas-showcase-capture/atlas-showcase-evidence/theme.png
+            ${{ runner.temp }}/atlas-showcase-capture/atlas-showcase-evidence/filters.png
+            ${{ runner.temp }}/atlas-showcase-capture/atlas-showcase-evidence/downloads.png
+            ${{ runner.temp }}/atlas-showcase-capture/atlas-showcase-evidence/theme-midnight.png
+            ${{ runner.temp }}/atlas-showcase-capture/atlas-showcase-evidence/theme-paper.png
             ${{ runner.temp }}/atlas-showcase-capture/atlas-showcase-evidence/manifest.unreviewed.json
             ${{ runner.temp }}/atlas-showcase-capture/atlas-showcase-evidence/results.json
           if-no-files-found: error

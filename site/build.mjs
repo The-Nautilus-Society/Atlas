@@ -136,7 +136,7 @@ export async function isReleaseRun(event,latest,resolveTag){
   return await resolveTag(release.tag_name)===run.head_sha
 }
 
-const shots=[['library','Library gallery'],['detail','Title detail'],['recommendations','Recommendation weights'],['queues','Review queues'],['home','Home dashboard'],['theme','Theme controls']]
+const shots=[['library','Library gallery'],['filters','Search and filters'],['downloads','Download manager'],['detail','Title detail'],['recommendations','Recommendation weights'],['queues','Review queues'],['home','Home dashboard'],['theme-midnight','Sample Midnight'],['theme-paper','Sample Paper'],['theme','Theme controls']]
 function figure(shot,version){
   return '<figure class="shot"><a href="screenshots/'+shot.file+'"><img src="screenshots/'+shot.file+'" width="'+shot.width+'" height="'+shot.height+'" alt="'+escape(shot.alt)+'" loading="'+(shot.id==='library'?'eager':'lazy')+'"></a><figcaption><strong>'+escape(shot.title)+'</strong>'+escape(shot.caption)+' · Sample library · '+escape(version)+'</figcaption></figure>'
 }
@@ -205,11 +205,12 @@ export async function buildSite({out,releases,resolveTag,readAsset,publicKey,pre
   }
   const logo='<img src="atlas.svg" width="88" height="88" alt=""><p>Native sample screenshots are pending review. No fabricated application images are used.</p>'
   const hero=gallery?figure(gallery.shots[0],gallery.version):'<div class="pending">'+logo+'</div>'
-  const tour=gallery?'<div class="shots">'+gallery.shots.slice(1).map(shot=>figure(shot,gallery.version)).join('')+'</div><p class="tour-note">Captured from Atlas '+escape(gallery.version)+' · '+escape(gallery.platform)+' · Synthetic sample library</p>':'<p class="notice">Screenshot capture is pending. This offline preview cannot be deployed as the public showcase.</p>'
+  const tour=gallery?'<div class="shots">'+gallery.shots.slice(1).filter(shot=>!shot.id.startsWith('theme')).map(shot=>figure(shot,gallery.version)).join('')+'</div><p class="tour-note">Captured from Atlas '+escape(gallery.version)+' · '+escape(gallery.platform)+' · Synthetic sample library</p>':'<p class="notice">Screenshot capture is pending. This offline preview cannot be deployed as the public showcase.</p>'
   const strip='<div class="release-strip"><div class="wrap release-inner">'+channels.map(({release})=>
     '<div><span class="badge '+(release.prerelease?'nightly':'')+'">'+(release.prerelease?'NIGHTLY':'STABLE')+'</span><a href="'+releaseUrl(release.tag_name)+'">'+escape(release.tag_name)+'</a></div>').join('')+
     '<p class="note">Release metadata checked '+new Date().toISOString().slice(0,10)+' UTC'+(preview?' · Offline fixture preview':'')+'</p></div></div>'
   const html=(await fs.readFile(path.join(root,'index.html'),'utf8')).replace('<!-- HERO_SCREENSHOT -->',hero)
+    .replace('<!-- THEME_SCREENSHOTS -->',gallery?'<div class="theme-shots">'+gallery.shots.filter(shot=>shot.id.startsWith('theme')).map(shot=>figure(shot,gallery.version)).join('')+'</div>':'<p class="notice">Native theme examples pending review.</p>')
     .replace('<!-- RELEASE_STRIP -->',strip).replace('<!-- TOUR_SCREENSHOTS -->',tour)
     .replace('<!-- DOWNLOADS -->','<div class="downloads-grid">'+channels.map(({release,platforms})=>releaseCard(release,platforms)).join('')+'</div>')
   await fs.mkdir(out)

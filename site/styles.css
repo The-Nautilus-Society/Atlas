@@ -10,3 +10,5 @@
 @media(max-width:730px){.wrap{width:calc(100% - 32px)}.bar-inner{flex-wrap:wrap;gap:12px;padding-block:13px}.bar nav{order:3;width:100%;justify-content:space-between;gap:10px}.bar nav a{padding-block:4px}.hero{grid-template-columns:1fr;padding-block:42px;gap:24px}.hero h1{font-size:clamp(39px,11vw,56px)}.hero-copy>p:not(.hint){font-size:16px}.section{padding-block:43px}.shots,.downloads-grid{grid-template-columns:1fr}.features{gap:10px}.features article{padding:15px}.features h3{font-size:16px}.features p{font-size:13px}.footer-inner{align-items:flex-start;flex-direction:column;gap:10px}}
 @media(max-width:390px){.features{grid-template-columns:1fr}.small-link{font-size:12px}.release-inner{gap:12px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.theme-shots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.theme-shots .shot:last-child{grid-column:1/-1}.theme-shots .shot:last-child img{max-height:650px;object-fit:contain;background:#0e120d}@media(max-width:730px){.theme-shots{grid-template-columns:1fr}.bar nav{flex-wrap:wrap}}

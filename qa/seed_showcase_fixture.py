@@ -3,6 +3,7 @@
 Original geometric sample illustrations are rendered with the Python standard
 library. No title metadata, artwork or game files are fetched from anywhere.
 """
+import json
 import math
 import pathlib
 import sqlite3
@@ -160,7 +161,46 @@ def seed():
                 cover=image_dir/"sample-cover.png"
                 render_art(cover,28,360,540)
                 con.execute("UPDATE atlas_data SET cover=? WHERE atlas_id=?",(str(cover),idx))
+        # Illustrative queue records only: no real URL, transfer or claimed bytes.
+        for n, state in enumerate(("paused", "awaiting_file", "awaiting_file", "canceled"), 1):
+            title, creator, _ = TITLES[n - 1]
+            con.execute("""INSERT INTO downloads(record_id,title,creator,version,state,queue_order,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?)""", (1000+n, f"{title} [Sample]", creator, "2.0", state, n, now, now))
         con.execute("INSERT INTO catalog_index_meta(key,value) VALUES('stale','1') ON CONFLICT(key) DO UPDATE SET value='1'")
+    # Install ordinary user theme files into this fresh fixture; the actual
+    # Appearance picker applies them. These are original showcase examples,
+    # not presets claimed to be shipped by the Atlas release.
+    theme_dir = APP / "data" / "templates" / "theme"
+    theme_dir.mkdir(parents=True, exist_ok=True)
+    for slug, theme in {
+        "sample-midnight": {
+            "name": "Sample Midnight", "buttonRadius": "lg", "cardRadius": "lg",
+            "font": "Segoe UI, sans-serif",
+            "nav": {"layout": "topnav", "displayMode": "iconsAndText", "accentBarEnabled": False,
+                    "filterSidebar": {"side": "right", "mode": "inline"}},
+            "colors": {"canvas": "#070d20", "primary": "#101b36", "secondary": "#172646",
+                       "tertiary": "#213456", "library": "#0b142d", "border": "#394c78",
+                       "selected": "#293c71", "accent": "#8e72ed", "accentBar": "#8e72ed",
+                       "accentHover": "#7357cc", "accentMuted": "#a49cda", "text": "#e9ebff",
+                       "highlight": "#474078", "muted": "#b7c1e4", "button": "#283858",
+                       "buttonHover": "#344b71", "progressBackground": "#29384e", "progressForeground": "#a28cf5",
+                       "atlasLogo": "#c4b3ff"}
+        },
+        "sample-paper": {
+            "name": "Sample Paper", "buttonRadius": "sm", "cardRadius": "md",
+            "font": "Georgia, serif",
+            "nav": {"layout": "sidebar", "displayMode": "iconsAndText", "accentBarEnabled": True},
+            "colors": {"canvas": "#f1e9da", "primary": "#e2d5bc", "secondary": "#f8f2e6",
+                       "tertiary": "#eee2ce", "library": "#faf4e9", "border": "#b8a58a",
+                       "selected": "#e0c5a0", "accent": "#87452e", "accentBar": "#87452e",
+                       "accentHover": "#693622", "accentMuted": "#97654e", "text": "#352c24",
+                       "highlight": "#b97956", "muted": "#6a5c4d", "button": "#dfcdb3",
+                       "buttonHover": "#d2b38d", "progressBackground": "#dfcdb3", "progressForeground": "#87452e",
+                       "atlasLogo": "#ffffff"}
+        },
+    }.items():
+        (theme_dir / f"{slug}.json").write_text(json.dumps(theme), encoding="utf-8")
+
 
 if __name__ == "__main__":
     seed()
