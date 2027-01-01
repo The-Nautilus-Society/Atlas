@@ -17,6 +17,28 @@ if "--related-grid" in sys.argv:
                            (",".join(["qa-row-fill"] + [f"qa-tag-{i}" for i in range(15)]),))
         connection.executemany("INSERT INTO atlas_data(atlas_id,title,creator,tags,version) VALUES(?,?,?,?,?)",
                                [(99001+i, f"QA Grid Match {i:02d}", "QA Grid Guest", "qa-row-fill", "1.0") for i in range(20)])
+        # Extend the offline mixed-media title only after its earlier four-item
+        # viewer checks. Eight total: one trailer, six screenshots, one cover.
+        preview_dir = db.parent / "images" / "102"
+        for i in range(3, 7):
+            image = preview_dir / f"qa-preview-{i}.png"
+            image.write_bytes((preview_dir / "qa-preview-1.png").read_bytes())
+            connection.execute("INSERT INTO previews(record_id,path,is_custom) VALUES(?,?,1)",
+                               (102, image.relative_to(db.parent.parent).as_posix()))
+        connection.execute("UPDATE atlas_data SET overview=?, tags=? WHERE atlas_id=2",
+                           ("<br>".join(f"QA description line {i:02d}." for i in range(1, 27)),
+                            ",".join(["arcade"] + [f"qa-media-tag-{i}" for i in range(15)])))
+        # A late-stage Cleanup deletion fixture has a dedicated directory,
+        # never the shared synthetic-install path of the earlier titles.
+        cleanup_path = root / "qa-cleanup-only"
+        cleanup_path.mkdir()
+        cleanup_exe = cleanup_path / "fixture.exe"
+        cleanup_exe.write_text("Disposable Cleanup queue test only.", encoding="utf-8")
+        connection.execute("INSERT INTO games(record_id,title,creator,engine,playstate) VALUES(?,?,?,?,?)",
+                           (104, "QA Cleanup Only", "QA Cleanup Guest", "Unknown", "dropped"))
+        connection.execute("INSERT INTO versions(record_id,version,game_path,exec_path,folder_size) VALUES(?,?,?,?,?)",
+                           (104, "1.0", str(cleanup_path), str(cleanup_exe), 1024**4))
+        connection.execute("INSERT INTO game_personal_ratings(record_id,story) VALUES(?,?)", (104, 1))
         connection.execute("INSERT INTO catalog_index_meta(key,value) VALUES('stale','1') ON CONFLICT(key) DO UPDATE SET value='1'")
     sys.exit(0)
 game_path = root / "synthetic-install"

@@ -69,19 +69,19 @@ export function CoverPanel({ game = {}, selectedVersion, hideHeading = false }) 
 
 // Actual wrapped height, not character count, decides whether a disclosure
 // is needed in the current column.
-function DescriptionText({ description }) {
+function DescriptionText({ description, showFull = false }) {
   const text = useRef(null)
   const [expanded, setExpanded] = useState(false)
   const [canExpand, setCanExpand] = useState(false)
   useLayoutEffect(() => {
     const body = text.current
-    if (!body || expanded) return
+    if (!body || expanded || showFull) return
     const measure = () => setCanExpand(body.scrollHeight > body.clientHeight + 1)
     measure()
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
     observer?.observe(body)
     return () => observer?.disconnect()
-  }, [description, expanded])
+  }, [description, expanded, showFull])
   if (!description) return <div className="text-xs text-muted">No description available</div>
   return (
     <>
@@ -93,12 +93,12 @@ function DescriptionText({ description }) {
           color: 'var(--color-text)',
           whiteSpace: 'pre-wrap',
           overflowWrap: 'anywhere',
-          ...(expanded ? {} : { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 5, overflow: 'hidden' }),
+          ...(expanded || showFull ? {} : { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 5, overflow: 'hidden' }),
         }}
       >
         {description}
       </div>
-      {(canExpand || expanded) && (
+      {!showFull && (canExpand || expanded) && (
         <button
           type="button"
           onClick={() => setExpanded(value => !value)}
@@ -115,13 +115,13 @@ function DescriptionText({ description }) {
 // Standalone description preserves access to the complete overview.
 export const hasDescription = (game = {}) => Boolean(htmlToText(game.overview))
 
-export function DescriptionPanel({ game = {}, hideHeading = false }) {
+export function DescriptionPanel({ game = {}, hideHeading = false, showFull = false }) {
   const description = htmlToText(game.overview)
   if (!description) return null
   return (
     <section aria-label="Description" className="bg-secondary border border-border p-2">
       {!hideHeading && <h2 className="mb-2 text-lg font-semibold">Description</h2>}
-      <DescriptionText description={description} />
+      <DescriptionText description={description} showFull={showFull} />
     </section>
   )
 }

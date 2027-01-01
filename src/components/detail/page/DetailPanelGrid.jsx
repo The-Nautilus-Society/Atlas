@@ -378,6 +378,8 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
 
     return (
       <div key={id} className="relative"
+        data-detail-panel={id}
+        data-detail-height-fit={fit || undefined}
         data-testid={fit ? `detail-height-fit-${id}` : undefined}
         tabIndex={fit ? 0 : undefined} aria-label={fit ? `${panelTitle(id)} scroll area` : undefined}
         style={fit ? {height:0, minHeight:120, flex:'1 1 0px', overflowY:'auto', overflowX:'hidden', outline:'1px solid var(--color-border)', outlineOffset:-1} : undefined}>
@@ -499,11 +501,12 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
               </div>
             )}
 
-            <div className={`grid gap-3 ${fitColumns.size ? 'items-stretch' : 'items-start'}`} style={{ gridTemplateColumns: template }}>
+            <div data-detail-band className={`grid gap-3 ${fitColumns.size ? 'items-stretch' : 'items-start'}`} style={{ gridTemplateColumns: template }}>
               {visibleColumns.map(colIndex => {
                 const cell = row.cells[colIndex]
                 return <div
                   key={colIndex}
+                  data-detail-column
                   className="flex flex-col gap-3 min-w-0"
                   style={{ minHeight: editing ? 60 : undefined }}
                   onDragOver={editing && drag ? (e) => { e.preventDefault(); setDropTarget({ kind: 'cell', rowIndex, colIndex, index: cell.length }) } : undefined}

@@ -17,7 +17,7 @@ const bytes=value=>{
   return (n/1024**i).toLocaleString(undefined,{maximumFractionDigits:i?1:0})+' '+units[i]
 }
 const shell='border border-border rounded bg-primary p-3 min-w-0'
-const queueColumns=[['view','Shown'],['skip','Skipped'],['keep','Kept / next'],['wishlist','Wishlisted'],['favorite','Favorited'],['favorite_after_install','Favorited after install'],['download_requested','Requested'],['download_completed','Transferred'],['installed','Installed'],['blacklist','Blacklisted'],['play','Launched']]
+const queueColumns=[['view','Shown'],['skip','Skipped'],['keep','Kept / next'],['wishlist','Wishlisted'],['favorite','Favorited'],['favorite_after_install','Favorited after install'],['download_requested','Requested'],['download_completed','Transferred'],['installed','Installed'],['blacklist','Blacklisted'],['play','Launched'],['deleted','Deleted']]
 
 function Metric({label,value,detail}) {
   return <div className="min-w-0"><p className="text-xs text-muted">{label}</p><p className="text-xl font-semibold tabular-nums text-text truncate" title={String(value)}>{value}</p>{detail&&<p className="text-xs text-muted">{detail}</p>}</div>

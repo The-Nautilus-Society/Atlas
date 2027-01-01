@@ -8,12 +8,13 @@ afterEach(()=>{cleanup();window.electronAPI=original})
 test('Home renders separate overview, periods, source details and incoming preset without repeating overview probes',async()=>{
   const getHomeOverview=vi.fn(async()=>({library:{owned:4,installed:2},storage:{knownBytes:1024,unknownPaths:1,missingPaths:2,drives:[]},
     catalog:{canonical:10,indexReady:true,lastSync:100,sources:[{label:'AtlasDB',entries:10},{label:'F95Zone',entries:3,mappings:3,linkedTitles:2},{label:'LewdCorner',entries:2,mappings:2,linkedTitles:2}]}}))
-  const getHomeActivity=vi.fn(async period=>({period,activity:{launch:{count:1}},queues:{discovery:{view:2,wishlist:1}},timeline:[]}))
+  const getHomeActivity=vi.fn(async period=>({period,activity:{launch:{count:1}},queues:{discovery:{view:2,wishlist:1},cleanup:{deleted:1}},timeline:[]}))
   const getHomeIncoming=vi.fn(async()=>({games:[{record_id:'catalog:7',catalogKey:'atlas:7',title:'QA Arrival',creator:'QA'}],reason:'latest-ids',poolSize:5}))
   window.electronAPI={getHomeOverview,getHomeActivity,getHomeIncoming}
   const onOpenGame=vi.fn()
   render(<HomePage browseAvailable presets={builtInRecommendationPresets} onOpenGame={onOpenGame}/>)
   await screen.findByRole('heading',{name:'Your library'})
+  await screen.findByRole('columnheader',{name:'Deleted'})
   const sourceDetails=await screen.findByText('Catalog Statistics')
   fireEvent.click(sourceDetails)
   expect(screen.getByText('F95Zone')).toBeTruthy()

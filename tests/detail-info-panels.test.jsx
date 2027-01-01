@@ -134,3 +134,24 @@ test('cover that fails during display also removes the whole standalone panel', 
   fireEvent.error(screen.getByAltText('Example box art'))
   expect(screen.queryByRole('region', { name: 'Cover' })).toBeNull()
 })
+
+// Persisted full-description preference bypasses measurement and disclosure;
+// turning it off restores the usual per-title expansion behavior.
+test('full description opt-in renders all lines without disclosure and preserves hidden headings', () => {
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(100)
+  const text = 'Long overview. '.repeat(100)
+  const { rerender } = render(<DescriptionPanel game={{ overview: text }} showFull hideHeading />)
+  const region = screen.getByRole('region', { name: 'Description' })
+  expect(region.firstElementChild.textContent.trim()).toBe(text.trim())
+  expect(region.firstElementChild.style.webkitLineClamp).toBe('')
+  expect(screen.queryByRole('button', { name: /Read more|Show less/ })).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Description' })).toBeNull()
+  rerender(<DescriptionPanel game={{ overview: text }} />)
+  expect(region.querySelector('div').style.webkitLineClamp).toBe('5')
+  expect(screen.getByRole('button', { name: 'Read more' })).toBeTruthy()
+  rerender(<DescriptionPanel game={{ overview: 'Short.' }} showFull />)
+  expect(screen.queryByRole('button', { name: /Read more|Show less/ })).toBeNull()
+  rerender(<DescriptionPanel game={{ overview: '&nbsp;' }} showFull />)
+  expect(screen.queryByRole('region', { name: 'Description' })).toBeNull()
+})
