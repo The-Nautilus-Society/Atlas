@@ -1941,7 +1941,7 @@ async function recommendationPreview(){
       await card('QA Installed Current').first().click()
       await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
       await main.getByRole('button',{name:'QA Unified Studio',exact:true}).first().click()
-      const page=main.getByRole('region',{name:'Creator page'})
+      const page=main.getByRole('region',{name:'Creator page',exact:true})
       await page.getByRole('heading',{name:'QA Unified Studio',exact:true}).waitFor()
       await page.getByText('Review source candidates (1)',{exact:true}).click()
       await page.getByText(/f95 thread #900006/).waitFor()
@@ -1966,7 +1966,7 @@ async function recommendationPreview(){
       await card('QA Installed Current').first().click()
       await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
       await main.getByRole('button',{name:'QA Team',exact:true}).first().click()
-      const page=main.getByRole('region',{name:'Creator page'})
+      const page=main.getByRole('region',{name:'Creator page',exact:true})
       await page.getByRole('heading',{name:'QA Team',exact:true}).waitFor()
       await page.getByRole('region',{name:'Installed titles'}).getByRole('button',{name:'Open QA Installed Current'}).waitFor()
       await page.getByRole('region',{name:'Not installed titles'}).waitFor()
@@ -1984,7 +1984,7 @@ async function recommendationPreview(){
         await card('QA Installed Current').first().click()
         await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
         await main.getByRole('button',{name:'QA Team',exact:true}).first().click()
-        const page=main.getByRole('region',{name:'Creator page'})
+        const page=main.getByRole('region',{name:'Creator page',exact:true})
         await page.getByRole('heading',{name:'QA Team',exact:true}).waitFor()
         return page
       }
