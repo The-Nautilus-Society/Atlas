@@ -82,7 +82,7 @@ test.each([['Open in F95zone Library','p-title-pageAction'],['F95Zone Library','
     window.eval(runtimeScript('content.js'))
     await ready;await new Promise(resolve=>setTimeout(resolve,0))
     const official=window.document.getElementById('official'),btn=window.document.getElementById('atlas-open-thread')
-    expect(official.nextElementSibling).toBe(btn)
+    expect(btn.nextElementSibling).toBe(official)
     expect(btn.textContent).toBe('Open in Atlas')
     const style=window.document.createElement('style')
     style.textContent='#official { background: #b91c1c; color: #fff; }'+runtimeScript('styles/overlay.css')
@@ -127,7 +127,8 @@ test('thread toolbar attaches before the library sync finishes and follows late 
     toolbar.insertAdjacentHTML('afterbegin','<a class="button" id="official">Open in F95zone Library</a>')
     await new Promise(resolve=>setTimeout(resolve,0))
     const official=window.document.getElementById('official')
-    expect(official.nextElementSibling.id).toBe('atlas-open-thread')
+    expect(toolbar.firstElementChild.id).toBe('atlas-open-thread')
+    expect(toolbar.firstElementChild.nextElementSibling).toBe(official)
     expect(official.classList.contains('atlas-hidden-official-library')).toBe(true)
     finish({games:[],settings:{},connection:'connected'})
     await new Promise(resolve=>setTimeout(resolve,0))
@@ -135,37 +136,66 @@ test('thread toolbar attaches before the library sync finishes and follows late 
   }finally{for(const observer of observers)observer.disconnect();window.close()}
 })
 
-test('maintainer refresh remains an independent optional action beside Open in Atlas',async()=>{
-  const dom=new JSDOM('<body><h1 class="p-title-value">Example</h1><div class="block-outer-opposite"><a id="official" class="button">Open in F95zone Library</a></div></body>',{url:forumThread,runScripts:'outside-only'})
+test.each([['f95',forumThread,'<a id="official" class="button">Open in F95zone Library</a>'],['lc','https://lewdcorner.com/threads/fixture.34/page-2','<a id="ignore" class="button">Ignore thread</a><a class="button">Jump to new</a><a class="button">+ Add to My Games</a><a class="button">Watch</a>']])('maintainer refresh remains independent and Atlas controls lead the %s toolbar',async(source,url,actions)=>{
+  const dom=new JSDOM('<body><h1 class="p-title-value">Example</h1><div class="block-outer-opposite">'+actions+'</div></body>',{url,runScripts:'outside-only'})
   const window=dom.window,messages=[]
-  let enabled=true,storageChanged
+  let enabled=true,storageChanged, floating=false
   const observers=[]
   const NativeMutationObserver=window.MutationObserver
   window.MutationObserver=class extends NativeMutationObserver{constructor(callback){super(callback);observers.push(this)}}
   try{
     window.chrome={
-      runtime:{getURL:file=>file,onMessage:{addListener:()=>{}},sendMessage:async message=>{messages.push(message);return message.action==='get_data'?{games:[],connection:'connected'}:{ok:true,data:{}}}},
-      storage:{local:{get:async()=>({showQueueRefresh:enabled})},onChanged:{addListener:fn=>{storageChanged=fn}}},
+      runtime:{getURL:file=>file,onMessage:{addListener:()=>{}},sendMessage:async message=>{messages.push(message);return message.action==='get_data'?{games:[],connection:'connected',settings:{thread_palette:{primary:'#132435',secondary:'#243546',border:'#567890',text:'#eeeeee',accent:'#aabbcc',muted:'url(https://invalid.test/)'}}}:{ok:true,data:{}}}},
+      storage:{local:{get:async()=>({showQueueRefresh:enabled,floatThreadActions:floating})},onChanged:{addListener:fn=>{storageChanged=fn}}},
     }
     window.eval(runtimeScript('compat.js'))
     const ready=new Promise(resolve=>window.addEventListener('load',resolve,{once:true}))
     window.eval(runtimeScript('content.js'))
     await ready;await new Promise(resolve=>setTimeout(resolve,0))
     const open=window.document.getElementById('atlas-open-thread'),refresh=window.document.getElementById('atlas-queue-btn')
+    expect(window.document.querySelector('.block-outer-opposite').firstElementChild).toBe(open)
     expect(open.nextElementSibling).toBe(refresh)
+    expect(refresh.nextElementSibling.id).toBe(source==='lc'?'ignore':'official')
     expect(open.classList.contains('atlas-has-refresh')).toBe(true)
     const style=window.document.createElement('style');style.textContent=runtimeScript('styles/overlay.css');window.document.head.appendChild(style)
     expect(window.getComputedStyle(open).height).toBe(window.getComputedStyle(refresh).height)
     expect(window.getComputedStyle(refresh).marginLeft).toBe('0px')
+    expect(window.getComputedStyle(open).marginRight).toBe('0px')
+    expect(window.getComputedStyle(refresh).marginRight).toBe('6px')
+    const toolbar=open.parentElement
+    toolbar.insertAdjacentHTML('afterbegin','<button id="late-action">New forum action</button>')
+    await new Promise(resolve=>setTimeout(resolve,0))
+    expect(toolbar.firstElementChild).toBe(open)
+    expect(open.nextElementSibling).toBe(refresh)
+    expect(refresh.nextElementSibling.id).toBe('late-action')
+    storageChanged({hideOfficialF95Library:{newValue:true}},'local')
+    expect(toolbar.querySelectorAll('.atlas-hidden-official-library')).toHaveLength(source==='f95'?1:0)
     expect(window.document.querySelectorAll('#atlas-queue-btn')).toHaveLength(1)
     refresh.click()
     await new Promise(resolve=>setTimeout(resolve,0))
-    expect(messages.find(message=>message.action==='queue_f95_refresh')).toEqual({action:'queue_f95_refresh',f95Id:34,source:'f95'})
+    expect(messages.find(message=>message.action==='queue_f95_refresh')).toEqual({action:'queue_f95_refresh',f95Id:34,source})
     expect(messages.some(message=>message.action==='open_atlas_thread')).toBe(false)
+    floating=true;storageChanged({floatThreadActions:{newValue:true}},'local')
+    await new Promise(resolve=>setTimeout(resolve,0))
+    const panel=window.document.getElementById('atlas-thread-panel')
+    expect(panel).toBeTruthy()
+    expect(messages.filter(message=>message.action==='get_data')).toEqual([{action:'get_data'},{action:'get_data',includePalette:true}])
+    expect(panel.contains(open)).toBe(true)
+    expect(open.nextElementSibling).toBe(refresh)
+    expect(window.getComputedStyle(panel).position).toBe('fixed')
+    expect(panel.style.getPropertyValue('--atlas-panel-primary')).toBe('#132435')
+    expect(panel.style.getPropertyValue('--atlas-panel-muted')).toBe('')
+    floating=false;storageChanged({floatThreadActions:{newValue:false}},'local')
+    await new Promise(resolve=>setTimeout(resolve,0))
+    expect(window.document.getElementById('atlas-thread-panel')).toBeNull()
+    expect(toolbar.firstElementChild).toBe(open)
+    expect(open.nextElementSibling).toBe(refresh)
     enabled=false;storageChanged({showQueueRefresh:{newValue:false}},'local')
     await new Promise(resolve=>setTimeout(resolve,0))
     expect(window.document.getElementById('atlas-queue-btn')).toBeNull()
     expect(open.classList.contains('atlas-has-refresh')).toBe(false)
+    expect(window.getComputedStyle(open).marginRight).toBe('6px')
+    expect(toolbar.firstElementChild).toBe(open)
     expect(window.document.getElementById('atlas-open-thread')).toBe(open)
   }finally{for(const observer of observers)observer.disconnect();window.close()}
 })

@@ -4,6 +4,7 @@
   let gamesList = []
   let atlasConnection='offline'
   let hideOfficialF95Library=false
+  let floatThreadActions=false
   let userSettings = {
     icon_glow: true,
     highlight_tags: false,
@@ -85,12 +86,13 @@
     if (!api?.runtime?.sendMessage) return
     try {
       const response = await Promise.resolve(
-        api.runtime.sendMessage({ action: 'get_data' }),
+        api.runtime.sendMessage({ action: 'get_data', ...(floatThreadActions&&extractThreadInfo(document.location.href) ? { includePalette:true } : {}) }),
       )
       if (response) {
         if (Array.isArray(response.games)) gamesList = response.games
         if (response.settings) userSettings = response.settings
         atlasConnection=response.connection||'offline'
+        renderOpenThreadButton()
       }
     } catch {
       // Background asleep, extension reloading, or no host access granted yet.
@@ -429,6 +431,36 @@
     return null
   }
 
+  // Move the same actions between the toolbar and a viewport-fixed panel;
+  // never duplicate click handlers or allow a theme to inject arbitrary CSS.
+  const floatingThreadArea=()=>{
+    let panel=document.getElementById('atlas-thread-panel')
+    if(!panel){
+      panel=document.createElement('aside')
+      panel.id='atlas-thread-panel'
+      panel.setAttribute('aria-label','Atlas thread actions')
+      const heading=document.createElement('div')
+      heading.className='atlas-panel-heading'
+      const logo=document.createElement('img')
+      logo.src=logoUrl
+      logo.alt=''
+      const caption=document.createElement('span')
+      caption.textContent='Atlas · Thread actions'
+      heading.append(logo,caption)
+      const actions=document.createElement('div')
+      actions.className='atlas-panel-actions'
+      panel.append(heading,actions)
+      document.body.appendChild(panel)
+    }
+    for(const key of ['primary','secondary','border','text','accent','muted']){
+      const value=userSettings.thread_palette?.[key]
+      const property='--atlas-panel-'+key
+      const safe=typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)?value:''
+      if(panel.style.getPropertyValue(property)!==safe)panel.style.setProperty(property,safe)
+    }
+    return panel.querySelector('.atlas-panel-actions')
+  }
+
   const renderOpenThreadButton=()=>{
     const thread=globalThis.atlasOpenThreadTarget?.(document.location.href)
     const previous=document.getElementById('atlas-open-thread')
@@ -437,10 +469,11 @@
       if(hidden!==official||!hideOfficialF95Library)hidden.classList.remove('atlas-hidden-official-library')
     }
     if(official&&hideOfficialF95Library)official.classList.add('atlas-hidden-official-library')
-    if(!thread){previous?.remove();return}
-    const area=official?.parentElement||document.querySelector('.block-outer-opposite')||document.querySelector('.p-title-pageAction')||
+    if(!thread){previous?.remove();document.getElementById('atlas-thread-panel')?.remove();return}
+    const area=floatThreadActions?floatingThreadArea():
+      official?.parentElement||document.querySelector('.block-outer-opposite')||document.querySelector('.p-title-pageAction')||
       document.querySelector('.p-title-value')?.parentElement||document.querySelector('.p-title')
-    if(!area)return
+    if(!area){document.getElementById('atlas-thread-panel')?.remove();return}
     const btn=previous||document.createElement('a')
     if(!previous){
       btn.id='atlas-open-thread'
@@ -463,18 +496,25 @@
         }
       })
     }
-    if(official){
-      if(official.nextElementSibling!==btn)official.insertAdjacentElement('afterend',btn)
-    }else if(btn.parentElement!==area)area.appendChild(btn)
+    // Both forums put the native thread actions in this toolbar; lead the
+    // row consistently instead of appending on sites without a library button.
+    if(area.firstElementChild!==btn)area.prepend(btn)
+    const refresh=document.getElementById('atlas-queue-btn')
+    if(refresh)placeQueueRefreshButton(refresh)
+    if(!floatThreadActions)document.getElementById('atlas-thread-panel')?.remove()
   }
 
   const init = async () => {
     // The thread action itself does not need a library download or live RPC.
     // Put it on the page promptly, including when Atlas is asleep.
     renderOpenThreadButton()
-    const dataReady=fetchAtlasData()
-    try { hideOfficialF95Library=(await api.storage.local.get(['hideOfficialF95Library']))?.hideOfficialF95Library===true } catch {}
+    try {
+      const prefs=await api.storage.local.get(['hideOfficialF95Library','floatThreadActions'])
+      hideOfficialF95Library=prefs?.hideOfficialF95Library===true
+      floatThreadActions=prefs?.floatThreadActions===true
+    } catch {}
     renderOpenThreadButton()
+    const dataReady=fetchAtlasData()
 
     // MutationObserver to render badges dynamically when user navigates or loads AJAX content
     const observer = new MutationObserver(() => {
@@ -490,6 +530,11 @@
         if(area==='local'&&changes.hideOfficialF95Library){
           hideOfficialF95Library=changes.hideOfficialF95Library.newValue===true
           renderOpenThreadButton()
+        }
+        if(area==='local'&&changes.floatThreadActions){
+          floatThreadActions=changes.floatThreadActions.newValue===true
+          renderOpenThreadButton()
+          if(floatThreadActions)fetchAtlasData()
         }
         if (area === 'local' && changes.showQueueRefresh) {
           addQueueRefreshButton()

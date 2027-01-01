@@ -370,7 +370,7 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request && request.action === 'get_data') {
     Promise.all([
       rpcCall('GET', '/api/games', null),
-      rpcCall('GET', '/api/settings', null),
+      rpcCall('GET', request.includePalette===true?'/api/settings?appearance=1':'/api/settings', null),
     ])
       .then(async ([resG, resS]) => {
         const games = resG ? await resG.json() : []

@@ -13,6 +13,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnOpenAtlas = document.getElementById('btnOpenAtlas');
   const btnRefresh = document.getElementById('btnRefresh');
   const chkHideOfficialLibrary = document.getElementById('chkHideOfficialLibrary');
+  const chkFloatThreadActions = document.getElementById('chkFloatThreadActions');
   let activeTabUrl = '';
 
   const pairingBox = document.getElementById('pairingBox');
@@ -236,6 +237,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch { chkHideOfficialLibrary.checked=false; }
     chkHideOfficialLibrary.addEventListener('change',()=>api.storage.local.set({
       hideOfficialF95Library:chkHideOfficialLibrary.checked,
+    }).catch(()=>{}));
+  }
+
+  if (chkFloatThreadActions) {
+    try { chkFloatThreadActions.checked=(await api.storage.local.get(['floatThreadActions']))?.floatThreadActions===true; }
+    catch { chkFloatThreadActions.checked=false; }
+    chkFloatThreadActions.addEventListener('change',()=>api.storage.local.set({
+      floatThreadActions:chkFloatThreadActions.checked,
     }).catch(()=>{}));
   }
 

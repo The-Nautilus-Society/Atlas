@@ -2,6 +2,7 @@
 
 const http = require('http')
 const crypto = require('crypto')
+const { maintenanceTheme } = require('../ui/maintenanceWindows')
 
 // The extension's ID is pinned by the "key" field in extension/manifest.json,
 // so it is identical on every install and can be named here. Without that key
@@ -72,6 +73,7 @@ let server = null
 let openThreadWindow = null
 let activePort = 57096
 let getConfigFn = null
+let themeTemplatesDir = null
 let syncedExtensionVersion = null
 
 const THREAD_ID_PATTERNS = {
@@ -428,13 +430,20 @@ function handleRequest(req, res) {
     if (pathname === '/settings' || pathname === '/api/settings') {
       const config = getConfigFn ? getConfigFn() : {}
       const extConfig = config.Extension || {}
-      sendJson(res, 200, {
+      const settings = {
         icon_glow: extConfig.iconGlow ?? true,
         highlight_tags: extConfig.highlightTags ?? false,
         tags_highlights: extConfig.tagHighlights ?? {},
         background_add: extConfig.backgroundAdd ?? true,
         rpc_port: activePort,
-      })
+      }
+      // Only the opted-in overlay gets six validated solid colors, not the
+      // theme file, fonts, gradients, names or paths.
+      if(reqUrl.searchParams.get('appearance')==='1'){
+        maintenanceTheme(config,themeTemplatesDir,['primary','secondary','border','text','accent','muted'])
+          .then(theme=>sendJson(res,200,{...settings,thread_palette:theme.colors}))
+          .catch(()=>sendJson(res,200,settings))
+      }else sendJson(res,200,settings)
       return
     }
     if (pathname === '/status' || pathname === '/api/status') {
@@ -512,6 +521,7 @@ function handleRequest(req, res) {
 function startExtensionServer(options = {}) {
   const port = options.port || activePort
   getConfigFn = options.getConfig || null
+  themeTemplatesDir = options.themeTemplatesDir || null
 
   if (server) {
     stopExtensionServer()
