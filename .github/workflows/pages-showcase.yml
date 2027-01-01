@@ -1,0 +1,74 @@
+name: Atlas Showcase Pages
+
+# Official releases are published with GITHUB_TOKEN, which does not dispatch
+# most secondary events. Workflow completion provides the automatic trigger;
+# the builder verifies the matching published tag/run before any deployment.
+on:
+  workflow_run:
+    workflows: [Atlas Release, Atlas Nightly Prerelease]
+    branches: [main, nightly]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-showcase-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'The-Nautilus-Society/Atlas' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+        ((github.event.workflow_run.name == 'Atlas Release' && github.event.workflow_run.head_branch == 'main') ||
+         (github.event.workflow_run.name == 'Atlas Nightly Prerelease' && github.event.workflow_run.head_branch == 'nightly'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      deploy: ${{ steps.build.outputs.deploy }}
+    steps:
+      # Never checkout untrusted workflow_run commits or consume their artifacts.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: node --test site/test-build.mjs
+      - name: Verify public releases and build reviewed showcase
+        id: build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node site/build.mjs "$RUNNER_TEMP/atlas-pages"
+      - if: steps.build.outputs.deploy == 'true'
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - if: steps.build.outputs.deploy == 'true'
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: ${{ runner.temp }}/atlas-pages
+
+  deploy:
+    if: needs.build.outputs.deploy == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy verified static artifact
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

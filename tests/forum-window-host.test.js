@@ -20,6 +20,7 @@ const installStubs = ({ loadError = null } = {}) => {
     constructor() {
       this.isDestroyed = () => false
       this.on = () => {}
+      this.setAudioMuted = vi.fn()
       this.loadURL = vi.fn(async () => {
         if (loadError) throw new Error(loadError)
       })
@@ -68,6 +69,15 @@ afterEach(() => {
 const rejected = (promise) => expect(promise).rejects.toThrow('Timed out')
 
 describe('fetchThreadHtmlViaWindow host option', () => {
+  it('mutes automatic forum page audio before navigation', async () => {
+    const { forumWindowFetch, windows } = installStubs()
+    await rejected(forumWindowFetch.fetchThreadHtmlViaWindow('3272', '', { timeoutMs: 30 }))
+    const contents = windows[0].webContents
+    expect(contents.setAudioMuted).toHaveBeenCalledWith(true)
+    expect(contents.setAudioMuted.mock.invocationCallOrder[0])
+      .toBeLessThan(contents.loadURL.mock.invocationCallOrder[0])
+  })
+
   it('names the requested host when the thread load itself fails', async () => {
     const { forumWindowFetch } = installStubs({ loadError: 'boom' })
 

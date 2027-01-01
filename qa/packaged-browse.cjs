@@ -8,7 +8,9 @@ const { spawnSync } = require('node:child_process')
 const root = path.resolve(process.env.ATLAS_QA_ROOT)
 const exe = path.resolve(process.env.ATLAS_QA_EXE)
 const output = path.resolve(process.env.ATLAS_QA_OUTPUT)
+const showcase=process.env.ATLAS_QA_SHOWCASE==='1'
 assert.equal(path.basename(root), 'atlas-browse-disposable-qa')
+if(showcase)assert(fs.existsSync(path.join(root,'showcase-provenance.json')),'Expected separately verified release package provenance')
 assert.equal(path.dirname(exe), path.join(root, 'application'))
 assert(fs.existsSync(path.join(path.dirname(exe), 'portable.txt')))
 const data = path.join(path.dirname(exe), 'data')
@@ -17,6 +19,7 @@ fs.mkdirSync(data)
 fs.writeFileSync(path.join(data,'config.ini'), [
   '[Interface]', 'checkForAppUpdatesOnStartup=false', 'showReleaseNotesOnStartup=false',
   'showFilterSidebar=true', 'showGameList=false', '[NSFW]', 'enabled=true',
+  ...(showcase?['[Appearance]','navDisplayMode=iconsAndText','libraryBannerTemplate=clean-art']:[]),
   '[Extension]', 'rpcEnabled=false', '',
 ].join('\n'))
 const env = { ...process.env,
@@ -242,14 +245,20 @@ async function recommendationPreview(){
     await check('Cold packaged startup and disposable DB',async()=>{
       await launch()
       assert(fs.existsSync(path.join(data,'data.db')))
-      await shot(main,'01-empty-library')
+      if(!showcase)await shot(main,'01-empty-library')
       await close()
-      const run=spawnSync('python',['qa/seed_browse_fixture.py',root],{stdio:'inherit'})
+      const run=spawnSync('python',[showcase?'qa/seed_showcase_fixture.py':'qa/seed_browse_fixture.py',root],{stdio:'inherit'})
       assert.equal(run.status,0,'Fixture seed failed')
       await launch()
       await eventually(async()=>(await api(main,'getCatalogIndexStatus')).ready,'Index not ready',60000)
     })
     assert(main,'First launch or fixture setup failed')
+    if(showcase){
+      assert(!results.some(r=>r.status==='FAIL'),'Cold packaged startup must pass')
+      const {captureShowcase}=require('./capture_showcase.cjs')
+      await check('Actual reviewed-release native showcase capture',()=>captureShowcase({root,output,app,main,nav,card,appear,getSettings:()=>settings,eventually}))
+      return
+    }
     if(process.env.ATLAS_QA_UPDATE_QUEUE_ONLY==='1'){await check('Actual visual Update Queue',visualUpdateQueue);await check('Actual draft preview',recommendationPreview,()=>settings);return}
     await check('Real catalog IPC: installed, updates, discovery, provider membership and LC eligibility',async()=>{
       const installed=await expectedKeys({installState:'installed'},['atlas:1','atlas:2'])

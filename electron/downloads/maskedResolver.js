@@ -269,6 +269,8 @@ function resolveMaskedLinkImpl(maskedUrl, options = {}) {
     });
 
     const contents = win.webContents;
+    // Download gates may play countdown or completion sounds even while hidden.
+    contents.setAudioMuted(true);
     const ses = contents.session;
 
     // Every URL we observe, with where it came from and whether it kept a

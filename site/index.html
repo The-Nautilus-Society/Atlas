@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Atlas is an open-source desktop application for organizing, discovering and launching your game library.">
+  <meta name="color-scheme" content="dark">
+  <title>Atlas · Your game library, your way</title>
+  <link rel="icon" href="atlas.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="bar">
+    <div class="wrap bar-inner">
+      <a class="brand" href="./" aria-label="Atlas home"><img src="atlas.svg" width="30" height="30" alt=""><span>ATLAS</span></a>
+      <nav aria-label="Main navigation">
+        <a href="#features">Features</a><a href="#themes">Themes</a><a href="#tour">Tour</a><a href="#downloads">Downloads</a><a href="#support">Help</a>
+      </nav>
+      <a class="small-link" href="https://github.com/The-Nautilus-Society/Atlas">Source on GitHub ↗</a>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero wrap">
+      <div class="hero-copy">
+        <span class="eyebrow"><span class="dot"></span> Open source · Local library</span>
+        <h1>Your game library,<br> <em>your way.</em></h1>
+        <p>Manage your entire game collection, find exactly what you want with powerful filters, download and organize updates, and make the whole client your own.</p>
+        <div class="actions"><a class="button primary" href="#downloads">Download Atlas</a><a class="button secondary" href="#tour">Explore the app</a></div>
+        <p class="hint">Windows &amp; Linux · GPLv3 · No game files hosted by Atlas</p>
+      </div>
+      <div class="hero-shot"><!-- HERO_SCREENSHOT --></div>
+    </section>
+    <!-- RELEASE_STRIP -->
+    <section class="section wrap" id="features">
+      <div class="section-heading"><p class="eyebrow">Built for a growing collection</p><h2>Everything your library needs.</h2><p>Keep the titles you already have close, make finding new ones easier, and stay in control of what gets downloaded.</p></div>
+      <div class="features">
+        <article><span class="tile-index" aria-hidden="true">01 / LIBRARY</span><h3>Organize and launch</h3><p>Import installed games, launch the version you choose, track playtime and play state, and organize favorites, wishlists and collections.</p></article>
+        <article><span class="tile-index" aria-hidden="true">02 / SOURCES</span><h3>Bring your collection together</h3><p>Import and map existing game folders and supported storefront libraries, including Steam and GOG. Edit title metadata and artwork, retain multiple installed versions and use AtlasDB-backed metadata where available.</p></article>
+        <article><span class="tile-index" aria-hidden="true">03 / FILTERS</span><h3>Find exactly what you want</h3><p>Search titles, creators, descriptions, IDs and links. Combine include/exclude tags with AND/OR logic, status, engine, ratings, play state and other quick filters. Save filter combinations for later.</p></article>
+        <article><span class="tile-index" aria-hidden="true">04 / DOWNLOADS</span><h3>Downloads in one place</h3><p>Review supported mirrors, queue transfers, reorder, pause or resume, and see live throughput. Bring browser-downloaded archives into the same queue, then review installation and version choices. Availability depends on the provider.</p></article>
+        <article><span class="tile-index" aria-hidden="true">05 / DISCOVERY</span><h3>Find what interests you</h3><p>Explore related titles, tune and preview recommendation weights, and step through Discovery, Play and Cleanup queues at your own pace.</p><small>Nightly feature set shown</small></article>
+        <article><span class="tile-index" aria-hidden="true">06 / UPDATES</span><h3>Review before downloading</h3><p>Review available title updates or uninstalled wishlist entries in their detail pages, then choose supported download links. Downloads remain your choice.</p><small>Nightly feature set shown</small></article>
+        <article><span class="tile-index" aria-hidden="true">07 / DESIGN</span><h3>Make Atlas fit your library</h3><p>Change the entire interface with your own themes: colors and gradients, typography, navigation, corner radii, button and text effects, banner layouts and animated Play/Update presets.</p><small>Nightly feature set shown</small></article>
+        <article><span class="tile-index" aria-hidden="true">08 / OVERVIEW</span><h3>See your library at a glance</h3><p>Home shows locally recorded activity, storage snapshots, queue outcomes, download speed and incoming recommendations.</p><small>Nightly feature set shown</small></article>
+        <article><span class="tile-index" aria-hidden="true">09 / MODS</span><h3>Keep track of your modifications</h3><p>Optional reusable mod records and per-installed-version marks help track what you have applied. Atlas does not install mods automatically.</p><small>Nightly feature set shown</small></article>
+        <article><span class="tile-index" aria-hidden="true">10 / BACKUPS</span><h3>Look after your library data</h3><p>Verified library database backups and restore preparation. Signed Windows ZIP updates are available for supported writable installations.</p><a href="https://github.com/The-Nautilus-Society/Atlas/blob/main/docs/LIBRARY_BACKUP.md">Backup guidance ↗</a></article>
+        <article><span class="tile-index" aria-hidden="true">11 / TAGS</span><h3>Make your tags your own</h3><p>Search aliases, choose your preferred tag names, rate and favorite tags, and apply optional metadata rules with previews and undo.</p><small>Nightly feature set shown</small></article>
+        <article><span class="tile-index" aria-hidden="true">12 / CREATORS</span><h3>Explore a creator's catalog</h3><p>Open dedicated creator pages, separate installed and missing titles, and review confirmed identity aliases and attributed links.</p><small>Nightly feature set shown</small></article>
+        <article><span class="tile-index" aria-hidden="true">13 / ARTWORK</span><h3>Keep your artwork in shape</h3><p>Mixed preview panels, adaptive thumbnails and an opt-in artwork repair tool preserve valid AVIF and animated WebP while reducing eligible GIF sizes.</p><small>Nightly feature set shown</small></article>
+        <article><span class="tile-index" aria-hidden="true">14 / EXTENSION</span><h3>Open a title from the browser</h3><p>The paired browser extension opens supported title threads in your Atlas Library or Browse view. The official forum button can optionally be hidden.</p><small>Nightly feature set shown</small></article>
+      </div>
+      <p class="fine">Availability differs by version and platform. Check the published release notes before choosing Stable or Nightly.</p>
+    </section>
+    <section class="section tour" id="themes">
+      <div class="wrap">
+        <div class="section-heading"><p class="eyebrow">Your library, your style</p><h2>Not just a different accent color.</h2><p>Make Atlas look like a different client. The live Theme Builder controls surfaces and gradients, fonts, rounded corners, sidebar or top-bar navigation, filter placement, logos and effects. Save or share your own theme files, and combine them with custom banner and detail layouts.</p></div>
+        <!-- THEME_SCREENSHOTS -->
+        <p class="tour-note">Midnight and Paper are custom showcase examples applied through Atlas, not additional factory presets. All imagery is from our fictional sample library.</p>
+      </div>
+    </section>
+    <section class="section" id="tour">
+      <div class="wrap">
+        <div class="section-heading"><p class="eyebrow">A closer look</p><h2>Explore Atlas in action.</h2><p>Actual desktop captures use a safe, synthetic sample library. Screenshots do not show anyone's personal collection or private data.</p></div>
+        <!-- TOUR_SCREENSHOTS -->
+      </div>
+    </section>
+    <section class="section wrap" id="downloads">
+      <div class="section-heading"><p class="eyebrow">Get Atlas</p><h2>Choose your release.</h2><p>Stable is the normal release channel. Nightly includes newer changes for testers and may contain regressions.</p></div>
+      <!-- DOWNLOADS -->
+      <aside class="notice"><strong>Updating an existing installation?</strong><p>Some older or protected Windows installations need a one-time manual update bridge. Follow the official <a href="https://github.com/The-Nautilus-Society/Atlas/blob/main/docs/windows-staged-updater.md">signed Windows update instructions</a>. Keep a private backup and update only the intended installation.</p></aside>
+      <a class="text-link" href="https://github.com/The-Nautilus-Society/Atlas/releases">All versions &amp; full changelogs ↗</a>
+    </section>
+    <section class="section wrap" id="support">
+      <div class="section-heading"><p class="eyebrow">Questions &amp; support</p><h2>Get started with confidence.</h2></div>
+      <div class="faq">
+        <details><summary>Do I have to move my existing games?</summary><p>Atlas supports importing existing game files and managing local game paths. Review the import or move options before making changes.</p></details>
+        <details><summary>Where is my library stored?</summary><p>Atlas uses a local SQLite library database. Optional metadata and third-party integrations need their own network access. Keep your database and configuration backups private.</p></details>
+        <details><summary>Does Atlas host games or provide automatic access?</summary><p>No. Game and linked media access depends on the third-party provider, available mirrors, account access and the applicable rules. Atlas manages your library and supported download workflows.</p></details>
+        <details><summary>Can I restore everything from a library backup?</summary><p>Library database backups do not include all game files, external saves or artwork. Read the backup and restore guidance before choosing how to protect your data.</p></details>
+        <details><summary>Which operating systems are supported?</summary><p>See the current release cards for Windows and Linux packages. The showcase does not promise compatibility on unlisted operating systems or unsupported hardware.</p></details>
+      </div>
+      <div class="actions"><a class="button secondary" href="https://github.com/The-Nautilus-Society/Atlas/issues">Report an issue ↗</a><a class="button secondary" href="https://discord.gg/XpTHvYbYyz">Community Discord ↗</a></div>
+    </section>
+  </main>
+  <footer class="footer"><div class="wrap footer-inner"><a class="brand" href="./"><img src="atlas.svg" width="25" height="25" alt=""> Atlas</a><p>An open-source project from The Nautilus Society.</p><div class="footer-links"><a href="https://github.com/The-Nautilus-Society/Atlas/blob/main/LICENSE">GPLv3 license</a><a href="https://github.com/The-Nautilus-Society/Atlas/graphs/contributors">Contributors</a><a href="https://github.com/The-Nautilus-Society/Atlas/releases">Releases</a></div></div></footer>
+</body>
+</html>

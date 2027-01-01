@@ -1,0 +1,115 @@
+{
+  "version": "0.9.22-nightly.627",
+  "commit": "ee2ad7b0dd909e9a0aef25347cd9f5a36c3ef206",
+  "platform": "windows-x64",
+  "packageAsset": "Atlas-0.9.22-nightly.627-windows-x64.zip",
+  "packageSha256": "528e77c7556c50526cbad78b7eab8bc1877c3ddbed86db8942dd0d6e54563b10",
+  "sampleData": true,
+  "sfwReviewed": true,
+  "capturedAt": "2027-01-01T18:03:22.506Z",
+  "staticIconAssets": {
+    "css/all.min.css": "c22cfb6520a7fdbb738632834019acf47c78b1279462c0eb4cb83bae83ecb5a7",
+    "webfonts/fa-brands-400.ttf": "5656d596bc597165a42182f67b2b9f17d2ae47a9e3ef1b042b9a729739730705",
+    "webfonts/fa-brands-400.woff2": "3a8924cd5203a28628716aedb5cef0943da4c3b44e3ffcee90ab06387b41c490",
+    "webfonts/fa-regular-400.ttf": "5d02dc9b858e3c85a794f87e379857f4fedc4e26cf15001714a9a0e0b1d2294d",
+    "webfonts/fa-regular-400.woff2": "2bccecf0bc7e96cd5ce4003abeb3ae9ee4a3d19158c4e6edfd2df32d2f0d5721",
+    "webfonts/fa-solid-900.ttf": "fbbf06d7437aa30f3cd44c968380193545a8fc3eadfb7ad897bbb101eefec5a2",
+    "webfonts/fa-solid-900.woff2": "9fc85f3a4544ab0d570c7f8f9bbb88db8d92c359b2707580ea8b07c75673eae2",
+    "webfonts/fa-v4compatibility.ttf": "09663a36fc05e7190af8324b855105c5bb511ad94f94b81b34afee503279eca2",
+    "webfonts/fa-v4compatibility.woff2": "4d4a2d7fd1c6684845cb174fdd7fc073bd64cb741286fb247f8b76c2b7b852c4"
+  },
+  "screenshots": [
+    {
+      "id": "filters",
+      "file": "filters.png",
+      "width": 1800,
+      "height": 1100,
+      "sha256": "f0793d9b68140c4371aa770ec4ef3db75b9d0a68a35b37f006a773ffe5ffdaf8",
+      "alt": "Atlas Browse with its tag filters and fictional sample titles",
+      "caption": "Include or exclude tags, combine criteria, sort and save filters"
+    },
+    {
+      "id": "library",
+      "file": "library.png",
+      "width": 1800,
+      "height": 1100,
+      "sha256": "61ad347f4464ca4b0a3a0e64d92c5439c3f96efe312006934818c8d899dce5b7",
+      "alt": "Atlas library banner gallery with fictional sample titles",
+      "caption": "A searchable gallery of your game library"
+    },
+    {
+      "id": "detail",
+      "file": "detail.png",
+      "width": 1800,
+      "height": 1100,
+      "sha256": "a9bf5a66f01b9b34cc6310e87052c5bf0fb03db7d607e0b9df1e50f4e01fe064",
+      "alt": "Atlas detail page with a fictional title, original sample artwork and preview panels",
+      "caption": "Configurable title details and preview panels"
+    },
+    {
+      "id": "queues",
+      "file": "queues.png",
+      "width": 1800,
+      "height": 1100,
+      "sha256": "f50de49718557125eea5e967d212e5ad99ad5e40fbcfebd9180d627701542deb",
+      "alt": "Atlas Queues menu over the sample title detail page",
+      "caption": "Choose an appropriate review or discovery queue"
+    },
+    {
+      "id": "home",
+      "file": "home.png",
+      "width": 1800,
+      "height": 1400,
+      "sha256": "dc2b4f63dbb04f36ec216ddda40443cddbaff2d3fffa7245f772f23047db7807",
+      "alt": "Atlas Home dashboard with sample library statistics, idle download graph and incoming titles",
+      "caption": "Local library, storage, activity and incoming recommendations"
+    },
+    {
+      "id": "downloads",
+      "file": "downloads.png",
+      "width": 1800,
+      "height": 1100,
+      "sha256": "1ebe35c625443ecb14a4d7944acf4d9de650bce21de98e9400f0aba91b60b0ec",
+      "alt": "Atlas Downloads with an idle speed graph and illustrative paused, waiting and canceled sample jobs",
+      "caption": "Manage a download queue, browser file hand-off and transfer status; sample states, no transfers"
+    },
+    {
+      "id": "recommendations",
+      "file": "recommendations.png",
+      "width": 1440,
+      "height": 1000,
+      "sha256": "e4f82cb7ddf475d3fb04b0cb81c2ea5f73fe14616a301811af2aeeb5f9515bf7",
+      "alt": "Atlas Recommendations settings with editable weights and actual sample title preview",
+      "caption": "Tune recommendation weights and preview eligible titles"
+    },
+    {
+      "id": "theme-midnight",
+      "file": "theme-midnight.png",
+      "width": 1800,
+      "height": 1100,
+      "sha256": "131606b1a7dd2be2abe1ca9b3a86f410b65e798deaf25dba23fc4fd30553e731",
+      "alt": "Actual Atlas library in Sample Midnight custom theme",
+      "caption": "Custom Midnight example: violet accents, dark surfaces, rounded cards and top navigation; example, not a built-in preset"
+    },
+    {
+      "id": "theme-paper",
+      "file": "theme-paper.png",
+      "width": 1800,
+      "height": 1100,
+      "sha256": "62485360bfe9127535f2fa838cf6c29368b6bb3467ab50bcd8fa07e11f53e996",
+      "alt": "Actual Atlas library in Sample Paper custom theme",
+      "caption": "Custom Paper example: warm light surfaces, serif typography and sidebar navigation; example, not a built-in preset"
+    },
+    {
+      "id": "theme",
+      "file": "theme.png",
+      "width": 1440,
+      "height": 1000,
+      "sha256": "335f12e83384c32c01b2b41a9060e156d7518e020d89212c23cf5168298f5994",
+      "alt": "Atlas Theme Builder Play and Update controls and animation presets",
+      "caption": "Configure the appearance and motion of the Play/Update action"
+    }
+  ],
+  "reviewedBy": "CuddleBear",
+  "reviewedAt": "2027-01-01T18:14:32Z"
+}

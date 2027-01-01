@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Mute embedded download and thread-fetch windows before they load, so queued downloads do not play provider-page sounds. Download progress and any manual browser handoff remain visible (#655).
+
+- Prepare the Atlas GitHub Pages showcase: feature overview, genuine reviewed native sample-library captures, theme examples, and verified Stable/Nightly download cards. Automatic refresh follows official releases after the site is promoted to main (#647).
+
 - Browser extension 1.2.3: recognize the full official forum library button label, place Open in Atlas directly beside it, and use a distinct high-contrast style. The opt-in hide setting remains reversible (#514).
 
 - Add opt-in metadata tag rules in Tags settings: combine exact metadata conditions with AND/OR, review affected unique Library and Browse titles before saving, and display generated tags separately from manual/source tags. Rules are reversible and inferred storefront content ratings do not count as verified censorship (#637).
