@@ -5,6 +5,7 @@ const getDb = () => dbModule.db
 const { collectGameMedia, cleanupGameMedia, cleanupGameArtworkFolder } = require('./media')
 const { withTransaction, withWriteLock } = require('./writeLock')
 const { normalizePlaystate } = require('./playstates')
+const {recordHomeActivity} = require('./homeActivity')
 const { OVERRIDE_FIELDS, OVERRIDE_COLUMNS, extractOverridePatch,
         inheritedSelect, INHERITED_JOINS, sameValue,
         BASE_FIELDS, BASE_COLUMNS, baseSourceSelect,
@@ -491,7 +492,9 @@ const clearGameOverrides = async (recordId, fields = null) => {
   }
 }
 
-const recordGameLaunchStarted = (recordId, version, timestamp) => {
+// Historical external-library state also uses this timestamp writer.
+// Only the actual runtime launcher opts in to recording a Home launch.
+const recordGameLaunchStarted = (recordId, version, timestamp, {recordActivity=false}={}) => {
   return new Promise((resolve, reject) => {
     getDb().serialize(() => {
       getDb().run(
@@ -515,7 +518,8 @@ const recordGameLaunchStarted = (recordId, version, timestamp) => {
             reject(err);
             return;
           }
-          resolve({ success: true });
+          if (recordActivity && this.changes) recordHomeActivity(getDb(),'launch',recordId,1).then(()=>resolve({success:true}));
+          else resolve({ success: true });
         },
       );
     });
@@ -551,7 +555,8 @@ const recordGamePlaytime = (recordId, version, minutes) => {
             reject(err);
             return;
           }
-          resolve({ success: true });
+          if (this.changes) recordHomeActivity(getDb(),'playtime',recordId,playMinutes).then(()=>resolve({success:true}));
+          else resolve({ success: true });
         },
       );
     });

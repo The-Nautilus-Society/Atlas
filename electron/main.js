@@ -2481,6 +2481,8 @@ app.whenReady().then(async () => {
 
   // Initialize database
   initializeDatabase(dataDir)
+  // Queue session fences before the visible client or transfer runner starts.
+  require('./db/homeActivity').initializeHomeSession(dbIndex.db).catch(err => console.warn('Home session:',err.message))
 
   // Floors the Last Seen watermarks. They read MAX(atlas_id) from atlas_data,
   // which the index rebuild never empties.

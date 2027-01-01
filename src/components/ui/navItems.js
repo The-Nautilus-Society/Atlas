@@ -13,7 +13,7 @@ import { BROWSE_MODE_ENABLED } from '../../features.js'
 
 export function getNavItems({
   onToggleGameList, onCheckDbUpdates, onBrowseCatalog, onOpenWishlist,
-  onToggleSearchSidebar, onOpenCollections, onOpenDownloads,
+  onToggleSearchSidebar, onOpenCollections, onOpenDownloads, onOpenHome,
   // Runtime gate for the Browse nav item: requires BOTH the build-time
   // BROWSE_MODE_ENABLED flag AND the user's per-install NSFW opt-in
   // (see App.jsx's browseAvailable / electron/ipc/settings.js's
@@ -23,6 +23,13 @@ export function getNavItems({
   browseModeAvailable = BROWSE_MODE_ENABLED,
 }) {
   return [
+    {
+      name: 'Home',
+      group: 'main',
+      viewBox: '0 0 24 24',
+      path: ['<path d="M2 11 12 2l10 9-2 2-1-1v9h-5v-7h-4v7H5v-9l-1 1z"/>'],
+      onClick: () => onOpenHome?.(),
+    },
     {
       // Was "Home" — renamed to "Library" everywhere (Sidebar's icon rail
       // and TopNav's left-hand group both use this same entry) since it's
@@ -164,8 +171,10 @@ export function getNavItems({
 // (detail metadata clicks) switch modes without a rail click, and a stale
 // flag kept both lit at once. Everything else follows the click flag;
 // List is a view toggle, not a destination, so it never highlights.
-export function navItemIsActive(itemName, { libraryMode = 'local', favoritesActive = false, collectionsActive = false, downloadsActive = false, queuesActive = false, selected = null } = {}) {
+export function navItemIsActive(itemName, { libraryMode = 'local', favoritesActive = false, collectionsActive = false, downloadsActive = false, queuesActive = false, homeActive = false, selected = null } = {}) {
+  if (itemName === 'Home') return homeActive && !queuesActive
   if (itemName === 'Queues') return queuesActive
+  if (homeActive && ['Library','Browse','Favorites','Collections','Downloads'].includes(itemName)) return false
   if (queuesActive && ['Library','Browse','Favorites','Collections','Downloads'].includes(itemName)) return false
   if (itemName === 'Downloads') return downloadsActive
   // Downloads is a full view over the library, so the destination buttons

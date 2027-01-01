@@ -68,8 +68,8 @@ describe('filter sidebar persistence', () => {
     expect(app).toContain('const filterSidebarTouchedRef = useRef(false)')
   })
 
-  it('keeps Download and detail masking on the derived view flag', () => {
-    expect(app).toContain('const showSearchSidebarInView = showSearchSidebar && libraryView !== \'downloads\'')
+  it('keeps Download, Home and detail masking on the derived view flag', () => {
+    expect(app).toContain('const showSearchSidebarInView = showSearchSidebar && ![\'downloads\',\'home\'].includes(libraryView)')
     expect(app).toContain('{showSearchSidebarInView && !selectedGame')
   })
 })

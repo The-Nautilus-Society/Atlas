@@ -1,6 +1,7 @@
 import { builtInRecommendationPresets, readRecommendationPresets, availableRecommendationPreset, presetsForMode } from './utils/recommendationPresets.js'
 import { Component, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import ContextMenu from './components/ui/ContextMenu.jsx'
+import HomePage from './components/ui/HomePage.jsx'
 import { buildGameContextMenu } from './components/library/gameContextMenu.js'
 import { AutoSizer, Grid } from 'react-virtualized'
 import Sidebar from './components/ui/Sidebar.jsx'
@@ -360,9 +361,9 @@ const App = () => {
   const [libraryView, setLibraryView] = useState('grid')
   // Downloads needs the full width, but hiding a panel there must not discard
   // the visibility the user chose for the other views.
-  const showGameListInView = showGameList && libraryView !== 'downloads'
-  const showLibrarySidebarInView = showLibrarySidebar && libraryView !== 'downloads'
-  const showSearchSidebarInView = showSearchSidebar && libraryView !== 'downloads'
+  const showGameListInView = showGameList && !['downloads','home'].includes(libraryView)
+  const showLibrarySidebarInView = showLibrarySidebar && !['downloads','home'].includes(libraryView)
+  const showSearchSidebarInView = showSearchSidebar && !['downloads','home'].includes(libraryView)
 
   const {
     activeFilters, handleFilterChange,
@@ -469,6 +470,9 @@ const App = () => {
     } else if (snapshot.view === 'collections') {
       setLibraryMode('local')
       setLibraryView('collections')
+    } else if (snapshot.view === 'home') {
+      setLibraryMode('local')
+      setLibraryView('home')
     } else if (snapshot.view === 'downloads') {
       setLibraryMode('local')
       setLibraryView('downloads')
@@ -685,7 +689,7 @@ const App = () => {
     (activeFilters?.collectionIds?.length || 0) === 1
       ? collections.find((c) => String(c.id) === String(activeFilters.collectionIds[0])) || null
       : null
-  const viewTitle =
+  const viewTitle = libraryView === 'home' ? 'Home' :
     libraryMode === 'catalog'
       ? 'Browse'
       : libraryMode === 'wishlist'
@@ -878,6 +882,15 @@ const App = () => {
     goBackToLibrary()
   }, [goBackToLibrary, activeSavedFilterId, libraryMode, libraryView, filtersForView, activeFilters, handleFilterChange, recordNavigation])
 
+
+  // Home is its own dashboard view; opening it keeps library filters and
+  // never changes the user's startup or banner/panel preferences.
+  const openHome = useCallback(() => {
+    recordNavigation('home',null,{savedFilterId:'',collectionId:null})
+    setLibraryMode('local')
+    setLibraryView('home')
+    setSelectedGame(null)
+  },[recordNavigation])
 
   // ── Collection handlers ────────────────────────────────────────────────────
   // Expand/collapse state is a UI preference, persisted alongside the other
@@ -2788,6 +2801,8 @@ const App = () => {
                     onToggleGameList={toggleGameList}
                     onCheckDbUpdates={openLibraryRefreshModal}
                     onGoHome={goHome}
+                    onOpenHome={openHome}
+                    homeActive={libraryView === 'home'}
                     onBrowseCatalog={browseCatalog}
                     onOpenWishlist={openFavorites}
                     onToggleSearchSidebar={toggleSearchSidebar}
@@ -2824,6 +2839,8 @@ const App = () => {
                     onToggleGameList={toggleGameList}
                     onCheckDbUpdates={openLibraryRefreshModal}
                     onGoHome={goHome}
+                    onOpenHome={openHome}
+                    homeActive={libraryView === 'home'}
                     onBrowseCatalog={browseCatalog}
                     onOpenWishlist={openFavorites}
                     onToggleSearchSidebar={toggleSearchSidebar}
@@ -2886,6 +2903,8 @@ const App = () => {
             onToggleGameList={toggleGameList}
             onCheckDbUpdates={openLibraryRefreshModal}
             onGoHome={goHome}
+            onOpenHome={openHome}
+            homeActive={libraryView === 'home'}
             onBrowseCatalog={browseCatalog}
             onOpenWishlist={openFavorites}
             onToggleSearchSidebar={toggleSearchSidebar}
@@ -3020,7 +3039,7 @@ const App = () => {
                 onClick={startDiscovery} className="rounded px-3 py-1 bg-button hover:bg-buttonHover text-text disabled:opacity-40">Start Discovery Queue</button>
             </div>
           )}
-          {!selectedGame && libraryView !== 'collections' && activeCollection && (
+          {!selectedGame && !['collections','home'].includes(libraryView) && activeCollection && (
             <div className="flex-shrink-0 mx-3 mb-1 mt-3 flex items-center gap-3 rounded border border-border bg-secondary px-4 py-2 text-sm text-text">
               <span className="flex-1">
                 Showing <strong>{activeCollection.name}</strong>
@@ -3041,7 +3060,7 @@ const App = () => {
               </button>
             </div>
           )}
-          {!selectedGame && invalidMappingCount > 0 && !mappingBannerDismissed && (
+          {!selectedGame && libraryView !== 'home' && invalidMappingCount > 0 && !mappingBannerDismissed && (
             <div className="flex-shrink-0 mx-3 mt-3 mb-1 flex items-center gap-3 rounded border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-text">
               <i className="fas fa-triangle-exclamation text-amber-400" aria-hidden="true"></i>
               <span className="flex-1">
@@ -3063,7 +3082,7 @@ const App = () => {
               </button>
             </div>
           )}
-          {!selectedGame && mergeableCount > 0 && !mergeBannerDismissed && (
+          {!selectedGame && libraryView !== 'home' && mergeableCount > 0 && !mergeBannerDismissed && (
             <div className="flex-shrink-0 mx-3 mt-3 mb-1 flex items-center gap-3 rounded border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-text">
               <i className="fas fa-layer-group text-amber-400" aria-hidden="true"></i>
               <span className="flex-1">
@@ -3123,6 +3142,10 @@ const App = () => {
               onMetadataSearch={handleMetadataSearch}
               defaultSearchMode={detailClickSearchMode}
             />
+          ) : libraryView === 'home' ? (
+            <HomePage browseAvailable={browseAvailable} presets={recommendationPresets} onOpenGame={selectGame}
+              onLibrary={goHome} onBrowse={browseCatalog} onWishlist={openWishlist}
+              onDownloads={openDownloads} onStartQueue={startQueue}/>
           ) : libraryView === 'downloads' ? (
             <DownloadsPage
               gamesByRecordId={gamesByRecordId}

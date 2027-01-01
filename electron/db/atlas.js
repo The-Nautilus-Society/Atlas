@@ -716,6 +716,8 @@ const insertJsonData = async (jsonData, tableName) => {
   // key identical to the match key and also avoids the "NULL until next app
   // start" gap (the old SQL migration only populated NULLs at startup).
   const isAtlas = tableName === 'atlas_data';
+  // Legacy atlas_data rebuilds discard triggers. Restore this before real sync.
+  if (isAtlas) await new Promise(resolve => getDb().run(require('./homeActivity').HOME_CATALOG_TRIGGER, err => { if (err) console.warn('Home arrivals:',err.message); resolve(); }));
   const writeColumns = isAtlas && !columns.includes('normalized_title')
     ? [...columns, 'normalized_title']
     : columns;

@@ -1493,7 +1493,7 @@ const CATALOG_INDEX_JOINS = `
 
 const queryCatalogIndex = async ({
   search = {}, filters = {}, offset = 0, limit = 250,
-  includeTotal = false, countOnly = false, scope = undefined, ranking = null,
+  includeTotal = false, countOnly = false, scope = undefined, ranking = null, candidateKeys = null,
 } = {}) => {
   if (scope === undefined) {
     if (needsCatalogScope(filters)) {
@@ -1505,7 +1505,10 @@ const queryCatalogIndex = async ({
       scope = await readCatalogLibraryScope(getDb(), { validate: false, indexedAliases: true })
     }
   }
-  const { where, params } = buildIndexWhere(search, filters, scope, ['creator', 'similar'].includes(ranking?.mode))
+  const built = buildIndexWhere(search, filters, scope, ['creator', 'similar'].includes(ranking?.mode))
+  // Home ranks a fixed recent pool BEFORE LIMIT, without altering saved filters.
+  const where = candidateKeys === null ? built.where : built.where + (built.where ? ' AND ' : 'WHERE ') + 'ci.catalog_key IN (SELECT value FROM json_each(?))'
+  const params = candidateKeys === null ? built.params : [...built.params,JSON.stringify(candidateKeys)]
   let total = null
   if (includeTotal || countOnly) {
     const row = await dbGet(

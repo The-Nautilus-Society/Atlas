@@ -1,6 +1,6 @@
 export const HISTORY_LIMIT = 50
 
-export const VIEWS = ['library', 'browse', 'favorites', 'collections', 'downloads', 'wishlist', 'detail']
+export const VIEWS = ['home', 'library', 'browse', 'favorites', 'collections', 'downloads', 'wishlist', 'detail']
 
 export function createHistory() {
   return { entries: [], index: -1 }

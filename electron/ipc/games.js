@@ -3,6 +3,8 @@
 const { resolveRecommendationWeights } = require('../config/recommendationPresets')
 const {getLocalQueue} = require('../db/localQueues')
 const {recordQueueEvent} = require('../db/queueEvents')
+const {getHomeActivity} = require('../db/homeActivity')
+const {getHomeOverview,readHomeIncoming} = require('../db/homeOverview')
 const dbModule = require('../db')
 
 const { readBrowseBlacklist, editBrowseBlacklist, applyBrowseBlacklist } = require('../config/browseBlacklistRules')
@@ -117,7 +119,7 @@ async function startPlaySession(recordId, version, trackPlaytime = true) {
   if (!recordId || !version) return null
   const startedAtMs = Date.now()
   const startedAtSeconds = Math.floor(startedAtMs / 1000)
-  await recordGameLaunchStarted(recordId, version, startedAtSeconds)
+  await recordGameLaunchStarted(recordId, version, startedAtSeconds, {recordActivity:true})
   emitGameUpdated(recordId)
 
   const key = runKey(recordId, version)
@@ -553,6 +555,23 @@ function registerGamesHandlers(ctx) {
   ipcMain.handle('record-queue-event', async (_,event) => ({
     success:await recordQueueEvent(dbModule.db,event),
   }))
+
+  // Overview is a live snapshot; period changes don't repeat disk probes.
+  ipcMain.handle('get-home-overview', async () => getHomeOverview(dbModule.db,{includeCatalog:BROWSE_MODE_ENABLED && ctx.appConfig?.NSFW?.enabled===true}))
+  // App session fences are captured at startup rather than first Home open.
+  ipcMain.handle('get-home-activity', async (_,period) => getHomeActivity(dbModule.db,period))
+  // Public cards honor Browse opt-in, access tier and acquisition exclusions.
+  ipcMain.handle('get-home-incoming', async (_,preset) => {
+    if(!BROWSE_MODE_ENABLED || ctx.appConfig?.NSFW?.enabled!==true) return {games:[],reason:'browse-disabled'}
+    const filters=applyBrowseBlacklist({installState:'discovery',browseSort:'recommended'},ctx.appConfig)
+    const weights=resolveRecommendationWeights(ctx.appConfig?.Recommendations?.presets,preset)
+    const result=await readHomeIncoming(dbModule.db,weights,filters)
+    if(!result.keys.length) return {...result,games:[]}
+    const hydrated=await getCatalogGames(getAssetBasePath(),process.defaultApp,{hydrateKeys:result.keys,filters,mediaStorageMode:getMediaStorageMode()})
+    const games=await withBrowsePresentation(hydrated.games||[])
+    const byKey=new Map(games.map(game=>[game.catalogKey,game]))
+    return {...result,games:result.keys.map(key=>byKey.get(key)).filter(Boolean)}
+  })
 
   // The direct launcher still uses the same source access and acquisition filters.
   ipcMain.handle('get-catalog-games', async (event, args = {}) => {
