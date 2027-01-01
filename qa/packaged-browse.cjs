@@ -340,7 +340,10 @@ async function recommendationPreview(){
         },'Selected duplicate did not resolve')
         assert.equal(result.state,'already_queued')
         assert.equal(result.id,pausedId)
-        assert.equal((await api(main,'downloadsList',{})).filter(row=>row.url===selectedUrl).length,1)
+        const listed=await api(main,'downloadsList',{})
+        assert.equal(listed.success,true)
+        assert.equal(listed.items.filter(row=>row.url===selectedUrl).length,1)
+        console.log('PASS paired named theme palette and exact paused mirror receipt; no host requests')
       }finally{
         if(pausedId)await api(main,'downloadsRemove',{id:pausedId,deleteFile:false})
         await api(main,'saveSettings',{Appearance:previousAppearance})
