@@ -72,6 +72,8 @@ const defaultSavedFilterState = {
   installState: 'installed',
   multipleInstalledVersions: false,
   minInstalledVersions: 2,
+  modId: null,
+  modState: 'any',
 }
 
 const savedFilterArrayKeys = [
@@ -164,6 +166,8 @@ const normalizeSavedFilterState = (filters = {}) => {
   merged.minInstalledVersions = Number.isFinite(minInstalledVersions)
     ? Math.max(2, Math.min(99, minInstalledVersions))
     : 2
+  merged.modId = Number.isSafeInteger(Number(merged.modId)) && Number(merged.modId)>0 ? Number(merged.modId) : null
+  merged.modState = ['any','listed','installed','no-installed'].includes(merged.modState) ? merged.modState : 'any'
   if (!['installed', 'uninstalled', 'all', 'discovery'].includes(merged.installState)) {
     merged.installState = merged.includeUninstalled ? 'all' : 'installed'
   }

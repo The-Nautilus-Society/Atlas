@@ -104,6 +104,7 @@ const SearchSidebar = ({
   isCatalogMode = false,
   isWishlistMode = false,
   isFavoritesMode = false,
+  modFilterStatus = null,
   userSavedFilters = [],
   onSavedFilterSaved,
   onSortChange,
@@ -130,6 +131,16 @@ const SearchSidebar = ({
   recommendationPresets = builtInRecommendationPresets,
 }) => {
   const [tagSearch, setTagSearch] = useState("");
+  const [modCatalog,setModCatalog]=useState([])
+  const [modSearch,setModSearch]=useState('')
+  useEffect(()=>{
+    if(!isVisible||isCatalogMode||isWishlistMode||!window.electronAPI.listModsCatalog)return
+    let current=true
+    const load=()=>window.electronAPI.listModsCatalog().then(rows=>{if(current)setModCatalog(rows)}).catch(err=>console.error('Could not load local mod catalog:',err))
+    load()
+    const unsubscribe=window.electronAPI.onTitleModsChanged?.(load)
+    return()=>{current=false;unsubscribe?.()}
+  },[isVisible,isCatalogMode,isWishlistMode])
   const [highlightedTagIndex, setHighlightedTagIndex] = useState(-1);
   const [isSaveFormOpen, setIsSaveFormOpen] = useState(false);
   const [saveName, setSaveName] = useState("");
@@ -152,6 +163,10 @@ const SearchSidebar = ({
     useDebouncedSearch({ value: searchText, onSearchChange, resetInputSignal })
 
   const selectedFilters = normalizeFilterState(activeFilters);
+  const modMatches=modCatalog.filter(mod=>(mod.name+' '+mod.type).toLowerCase().includes(modSearch.trim().toLowerCase()))
+  const modChoices=modMatches.slice(0,50)
+  const currentMod=modCatalog.find(mod=>mod.id===selectedFilters.modId)
+  if(currentMod&&!modChoices.some(mod=>mod.id===currentMod.id))modChoices.unshift(currentMod)
   // Applied-value counts shared by each section's badge, auto-open and (for
   // Tags) its applied-chips row, so the three cannot disagree by editing
   // one include/exclude sum and missing the other.
@@ -1148,6 +1163,20 @@ const SearchSidebar = ({
               )}
             </div>
           </Collapsible>
+          {!isCatalogMode&&!isWishlistMode&&<Collapsible title="Mods" activeCount={Number(Boolean(selectedFilters.modId))+Number(selectedFilters.modState!=='any')}>
+            <div className="space-y-2 p-2 text-sm">
+              <label className="block">Search mods<input type="search" aria-label="Search mods" value={modSearch} onChange={event=>setModSearch(event.target.value)} className="w-full bg-secondary text-text border border-border rounded px-1"/></label>
+              <label className="block">Mod<select aria-label="Filter by mod" value={selectedFilters.modId||''} onChange={event=>updateFilters({modId:event.target.value?Number(event.target.value):null})} className="w-full bg-secondary text-text border border-border rounded">
+                <option value="">Any mod</option>{modChoices.map(mod=><option key={mod.id} value={mod.id}>{mod.name} ({mod.type})</option>)}
+              </select></label>
+              {modMatches.length>50&&<p className="text-xs text-muted">Narrow your search for more matches.</p>}
+              <label className="block">Mod state<select aria-label="Mod tracking state" value={selectedFilters.modState} onChange={event=>updateFilters({modState:event.target.value})} className="w-full bg-secondary text-text border border-border rounded">
+                <option value="any">Any state</option><option value="listed">Linked or listed</option><option value="installed">Marked installed</option><option value="no-installed">Listings, no installed mods</option>
+              </select></label>
+              <p className="text-xs text-muted">Installed means explicitly marked on an actually installed version. With Any mod, no installed mods means no known mod is marked on any installed version.</p>
+              {modFilterStatus==='loading'?<p role="status" className="text-xs text-muted">Checking mod tracking…</p>:modFilterStatus&&modFilterStatus!=='ready'?<p role="alert" className="text-xs text-danger">Mod filter unavailable: {modFilterStatus}</p>:null}
+            </div>
+          </Collapsible>}
 
         </div>
           </>

@@ -18,6 +18,12 @@ export const settingsIcons = [
     viewBox: "0 0 24 24",
   },
   {
+    name: "Mods",
+    icon: "mods_icon",
+    path: "M3 3h7v3a2 2 0 0 0 4 0V3h7v7h-3a2 2 0 0 0 0 4h3v7h-7v-3a2 2 0 0 0-4 0v3H3v-7h3a2 2 0 0 0 0-4H3z",
+    viewBox: "0 0 24 24",
+  },
+  {
     // Browse titles the user hid. Sits beside Library because it is about which
     // games are shown, and it is the only place a blacklisted title can be
     // brought back from.

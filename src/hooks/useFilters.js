@@ -123,6 +123,8 @@ export const defaultFilters = {
   // Threshold for multipleInstalledVersions (#149); 2 keeps the old toggle's
   // "more than one" meaning for filters saved before the count existed.
   minInstalledVersions: 2,
+  modId: null,
+  modState: 'any',
   // Which unseen titles to show, resolved in main against the watermark there;
   // the renderer only carries the choice. null = no constraint.
   lastSeen: null,
@@ -353,6 +355,8 @@ export const normalizeFilterState = (filters = {}) => {
   merged.minInstalledVersions = Number.isFinite(minInstalledVersions)
     ? Math.max(2, Math.min(99, minInstalledVersions))
     : 2
+  merged.modId = Number.isSafeInteger(Number(merged.modId)) && Number(merged.modId)>0 ? Number(merged.modId) : null
+  merged.modState = ['any','listed','installed','no-installed'].includes(merged.modState) ? merged.modState : 'any'
   if (!['installed', 'uninstalled', 'all', 'discovery'].includes(merged.installState)) {
     merged.installState = merged.includeUninstalled ? 'all' : 'installed'
   }
@@ -1439,9 +1443,32 @@ export function useFilters(games, includeUninstalledRef, fetchGames, setSelected
   )
 
   const collectionIdsByRecord = filterOptions?.collectionIdsByRecord
+  const {modId,modState}=activeFilters
+  const modFilterActive=Boolean(modId||modState!=='any')
+  const modFilterKey=modFilterActive?JSON.stringify([modId,modState]):null
+  const [modResult,setModResult]=useState(null)
+  useEffect(()=>{
+    if(!modFilterActive){setModResult(null);return}
+    let active=true,revision=0
+    const load=async()=>{
+      const request=++revision
+      try {
+        const ids=await window.electronAPI.getModFilterRecordIds({modId,state:modState})
+        if(active&&request===revision)setModResult({key:modFilterKey,ids:new Set(ids)})
+      }catch(error){
+        if(active&&request===revision)setModResult({key:modFilterKey,ids:new Set(),error:error.message})
+      }
+    }
+    load()
+    const unsubscribe=window.electronAPI.onTitleModsChanged?.(load)
+    return()=>{active=false;unsubscribe?.()}
+  },[modFilterActive,modFilterKey,modId,modState,games])
   const filteredGames = useMemo(() => {
-    return filterGamesWithState(games, activeFilters, { collectionIdsByRecord })
-  }, [games, activeFilters, collectionIdsByRecord])
+    // Local library is already fully loaded; apply IDs before grid virtualization,
+    // counts and sorting. Never use the result of a previous selected filter.
+    const source=modFilterActive?(modResult?.key===modFilterKey?games.filter(g=>modResult.ids.has(Number(g.record_id))):[]):games
+    return filterGamesWithState(source, activeFilters, { collectionIdsByRecord })
+  }, [games, activeFilters, collectionIdsByRecord,modFilterActive,modResult,modFilterKey])
 
   const installedGameCount = useMemo(
     () => games.filter((game) => game.hasInstalledVersion !== false).length,
@@ -1454,6 +1481,7 @@ export function useFilters(games, includeUninstalledRef, fetchGames, setSelected
     setActiveFilters,
     handleFilterChange,
     filteredGames,
+    modFilterStatus:modFilterActive?(modResult?.key===modFilterKey?modResult.error||'ready':'loading'):null,
     installedGameCount,
     uninstalledGameCount,
   }
