@@ -96,6 +96,8 @@ test('modified backup prevents activation, and a request cannot target the secon
 
 // Actual Electron (not ordinary Node) virtualizes .asar even in Node mode.
 // Before the physical-fs fix the signed inventory falsely rejected app.asar.
+// On a cold runner Electron may download its runtime on first require. Allow
+// bounded time for that setup, without relaxing either digest assertion.
 test.runIf(process.platform === 'win32')('verifies physical ASAR bytes inside the real Electron Node runtime', async () => {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-asar-test-')))
   try {
@@ -110,7 +112,7 @@ test.runIf(process.platform === 'win32')('verifies physical ASAR bytes inside th
     expect(child.status, child.stderr).toBe(0)
     expect(child.stdout.trim()).toBe(expected)
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
-})
+}, 60_000)
 
 // A crash between renames leaves a reachable signed transaction state. The
 // independent helper restores the missing executable, never the user library.
