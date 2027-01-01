@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Creator pages use larger responsive title cards and a bounded mix of cached preview highlights from the creator's titles, beside the library on wider windows. Creator membership is cached per database revision; only matching game paths are validated. Creator Settings lists accessible source credits with instant filtering, sorting, and a virtualized list. Bundled spelling suggestions require an exact mapped title and explicit review; no identities are merged automatically (#646).
+
 - Browser extension 1.2.6: select a supported mirror directly from a game thread using Download in Atlas, with confirmation only after the real queue row exists; compact AtlasDB refresh icon, consistent action sizing on both forums, and separate active-theme sync for the floating panel (#662).
 
 - Browser extension 1.2.5: safely reload outdated unpacked extensions after a paired Atlas version check, and style Open in Atlas and the optional maintainer Refresh as one coordinated toolbar group at the left of the thread actions on both F95Zone and LewdCorner (#660). Optional theme-colored fixed bottom-right thread actions panel. Reload 1.2.5 once to enable future automatic reloads; existing forum tabs are not force-refreshed.

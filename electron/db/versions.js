@@ -1388,6 +1388,9 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   const scopeRequired = needsCatalogScope(resolved.filters)
   const blacklistActive = !scopeRequired && await hasCatalogBlacklist(getDb())
   const loadScope = async (indexedAliases = false) => {
+    // Creator pages already collect acquisition keys for local grouping. Reuse
+    // the same revisioned membership instead of making a second full scan.
+    if(resolved.filters?.creatorRemoteOnly===true&&!discovery&&!relatedMode&&resolved.filters?.updateAvailable!==true) return require('./creatorPage').creatorLibraryScope(getDb(),indexedAliases)
     const scope = await readCatalogLibraryScope(getDb(), {
       validate: scopeRequired && !discovery && resolved.filters?.creatorRemoteOnly!==true, indexedAliases,
       // Validating queued candidates needs only exact memberships and aliases

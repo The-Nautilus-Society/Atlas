@@ -25,13 +25,32 @@ function sourceQuery(source,role,access){
   const spec=provider[source]
   return {spec,credit:name(source,role),gate:allowed(source,access)}
 }
-async function searchCreatorCredits(db,{source='local',role='developer',query=''}={},access={}){
+// Group exact, accessible source credits once per list refresh. The renderer
+// can filter and sort the compact labels without querying SQLite on keystrokes.
+async function creatorOverview(db,source,role,access){
+  const sources=source==='all'?(role==='publisher'?['steam','gog']:Object.keys(provider)):[source]
+  const {resolver}=await readCreatorSnapshot(db)
+  const groups=await Promise.all(sources.map(async source=>{
+    const {spec,credit,gate}=sourceQuery(source,role,access)
+    if(gate==='0=1')return []
+    const rows=await all(db,`SELECT ${credit} AS rawName,COUNT(*) AS count FROM ${spec.table} p
+      WHERE (${gate}) AND (${credit}) IS NOT NULL GROUP BY rawName COLLATE BINARY`)
+    return rows.map(row=>({...row,source,role,creatorId:resolver.aliasOwner({source,role,rawName:row.rawName},'source')}))
+  }))
+  return groups.flat()
+}
+async function searchCreatorCredits(db,{source='local',role='developer',query='',mode,exact=false}={},access={}){
+  if(mode==='overview')return creatorOverview(db,source,role,access)
+  if(mode==='suggestions')return require('./creatorSuggestions').readBundledCreatorSuggestions(db,access,authorizeCreatorCredit)
   const {spec,credit,gate}=sourceQuery(source,role,access)
   const search=String(query).trim().slice(0,200)
   if(!search)return []
+  // Selecting one overview label must not broaden its title review to other
+  // similar spellings or incidental matches in titles.
+  const predicate=exact===true?`(${credit})=? COLLATE BINARY`:`(INSTR(LOWER(${credit}),LOWER(?))>0 OR INSTR(LOWER(p.${spec.title}),LOWER(?))>0)`
   const rows=await all(db,`SELECT p.${spec.id} AS id,p.${spec.title} AS title,${credit} AS rawName FROM ${spec.table} p
-    WHERE (${gate}) AND (${credit}) IS NOT NULL AND (INSTR(LOWER(${credit}),LOWER(?))>0 OR INSTR(LOWER(p.${spec.title}),LOWER(?))>0)
-    ORDER BY rawName COLLATE NOCASE,title COLLATE NOCASE,id LIMIT 101`,[search,search])
+    WHERE (${gate}) AND (${credit}) IS NOT NULL AND ${predicate}
+    ORDER BY rawName COLLATE NOCASE,title COLLATE NOCASE,id LIMIT 101`,exact===true?[search]:[search,search])
   const {resolver}=await readCreatorSnapshot(db)
   return rows.slice(0,100).map(row=>{
     const entry={source,role,subjectKey:source+':'+row.id,rawName:row.rawName}

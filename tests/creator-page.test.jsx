@@ -53,3 +53,51 @@ test('open creator page clears already shown restricted data on existing metadat
   expect(screen.queryByRole('button',{name:'Open Restricted QA'})).toBeNull()
   expect(getCreatorPage).toHaveBeenCalledTimes(2)
 })
+
+
+test('creator highlights sample a bounded mix of titles without delaying title cards or requesting provider metadata',async()=>{
+  let resolveFirst
+  const installed=Array.from({length:5},(_,i)=>({record_id:i+1,title:`Installed ${i+1}`,banner_url:`https://local.test/title-${i+1}.jpg`}))
+  const owned=Array.from({length:5},(_,i)=>({record_id:i+11,title:`Owned ${i+1}`}))
+  const catalog=Array.from({length:5},(_,i)=>({catalogKey:`atlas:${i+21}`,atlas_id:i+21,title:`Catalog ${i+1}`,isCatalogEntry:true}))
+  const getCreatorPage=vi.fn(async()=>({identity:'creator-id:8',name:'Creator',creatorId:8,installed,owned,catalog,
+    totals:{installed:5,owned:5,catalog:5},offset:0,limit:100,browseAvailable:true}))
+  const images=id=>[{type:'video',url:`https://media.test/${id}.mp4`},{type:'image',source:'custom',url:`https://media.test/custom-${id}.jpg`},
+    ...Array.from({length:3},(_,i)=>({type:'image',url:`https://media.test/${id}/shot-${i}.jpg`}))]
+  const getPreviewsMeta=vi.fn(id=>id===1?new Promise(resolve=>{resolveFirst=()=>resolve(images(id))}):Promise.resolve(images(id)))
+  const getBrowsePreviewUrls=vi.fn(async({atlas_id})=>images(atlas_id).map(row=>row.url).filter(url=>!url.includes('custom-')))
+  const ensureSteamBrowseMedia=vi.fn()
+  const open=vi.fn()
+  window.electronAPI={getCreatorPage,getPreviewsMeta,getBrowsePreviewUrls,ensureSteamBrowseMedia}
+  render(<CreatorPage game={{record_id:1}} browseAvailable onBack={()=>{}} onOpenGame={open}/>)
+  const card=await screen.findByRole('button',{name:'Open Installed 1'})
+  expect(card.querySelector('img').loading||card.querySelector('img').getAttribute('loading')).toBe('lazy')
+  expect(getPreviewsMeta.mock.calls.map(([id])=>id)).toEqual([1,11,2,12])
+  expect(getBrowsePreviewUrls.mock.calls.map(([row])=>row.atlas_id)).toEqual([21,22])
+  expect(ensureSteamBrowseMedia).not.toHaveBeenCalled()
+  await act(async()=>resolveFirst())
+  const highlights=screen.getByRole('region',{name:'Creator highlights'})
+  const tiles=within(highlights).getAllByRole('button')
+  expect(tiles).toHaveLength(12)
+  expect(tiles.slice(0,6).map(tile=>tile.getAttribute('aria-label'))).toEqual([
+    'Open preview from Installed 1','Open preview from Owned 1','Open preview from Catalog 1',
+    'Open preview from Installed 2','Open preview from Owned 2','Open preview from Catalog 2'])
+  expect([...highlights.querySelectorAll('img')].every(img=>img.getAttribute('loading')==='lazy'&&!/custom-|\.mp4/.test(img.src))).toBe(true)
+  fireEvent.click(tiles[2])
+  expect(open).toHaveBeenCalledWith(catalog[0])
+})
+
+test('creator highlights discard pending preview results after source access changes',async()=>{
+  let refresh,resolvePreview,allowed=true
+  const getCreatorPage=vi.fn(async()=>({identity:'creator-id:1',name:'Creator',creatorId:1,installed:[],owned:[],
+    catalog:allowed?[{catalogKey:'atlas:5',atlas_id:5,title:'Restricted QA',isCatalogEntry:true}]:[],totals:{installed:0,owned:0,catalog:allowed?1:0},offset:0,limit:100,browseAvailable:true}))
+  const getBrowsePreviewUrls=vi.fn(()=>new Promise(resolve=>{resolvePreview=resolve}))
+  window.electronAPI={getCreatorPage,getBrowsePreviewUrls,onMetadataChanged:callback=>{refresh=callback;return ()=>{}}}
+  render(<CreatorPage game={{record_id:1}} browseAvailable onBack={()=>{}} onOpenGame={()=>{}}/>)
+  await screen.findByRole('button',{name:'Open Restricted QA'})
+  expect(getBrowsePreviewUrls).toHaveBeenCalledTimes(1)
+  allowed=false
+  await act(async()=>refresh())
+  await act(async()=>resolvePreview(['https://media.test/old-preview.jpg']))
+  expect(screen.queryByRole('button',{name:'Open preview from Restricted QA'})).toBeNull()
+})
