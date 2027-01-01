@@ -179,3 +179,46 @@ test('adaptive previews and full description are independent opt-ins saved throu
   await waitFor(() => expect(JSON.parse(config.Appearance.detailPanelPrefs)).toMatchObject({ description: { showFull: true }, previews: { adaptiveColumns: true, maxWidth: 0 } }))
   expect(screen.getByRole('region', { name: 'Description' }).querySelector('div').style.webkitLineClamp).toBe('')
 })
+
+test('derived-only tag panel appears without raw tags and never persists automatic tags through the pencil editor',async()=>{
+  const derived={tag:'space ship',display:'Space Ship',ruleIds:['rule-1'],derivedOnly:true}
+  const raw={tag:'action',display:'Action'}
+  let tags=[]
+  const tagState=()=>({tags,entries:tags.map(tag=>({tag:tag.toLowerCase(),display:tag})),catalogTags:[],overridden:true})
+  const setTagOverride=vi.fn(async ({tags:next})=>{tags=next;return {success:true,...tagState()}})
+  window.electronAPI={getPreviews:async()=>[],onGameUpdated:()=>()=>{},getConfig:async()=>({Appearance:{}}),getTagState:async()=>tagState(),setTagOverride,getKnownTags:async()=>[]}
+  const onMetadataSearch=vi.fn()
+  const record={record_id:72,title:'Rule fixture',versions:[],canonicalTags:[derived]}
+  const view=render(<GameDetailPage game={record} onMetadataSearch={onMetadataSearch}/>)
+  const panel=()=>within(screen.getByRole('region',{name:'Tags'}))
+  const tag=await screen.findByRole('button',{name:'Space Ship'})
+  expect(tag.title).toContain('Rule-derived')
+  expect(panel().getByText('1 tags')).toBeTruthy()
+  fireEvent.click(tag)
+  expect(onMetadataSearch).toHaveBeenCalledWith(expect.objectContaining({field:'tag',value:'space ship'}),expect.anything())
+  await act(async()=>fireEvent.click(panel().getByRole('button',{name:'Edit tags'})))
+  expect(panel().getByText('No tags')).toBeTruthy()
+  expect(panel().queryByRole('button',{name:'Remove Space Ship'})).toBeNull()
+  const editor=panel().getByPlaceholderText(/add a tag/i)
+  fireEvent.change(editor,{target:{value:'Action'}})
+  fireEvent.keyDown(editor,{key:'Enter'})
+  await waitFor(()=>expect(setTagOverride).toHaveBeenCalledWith({recordId:72,tags:['Action']}))
+  view.rerender(<GameDetailPage game={{...record,canonicalTags:[derived,raw]}} onMetadataSearch={onMetadataSearch}/>)
+  fireEvent.click(panel().getByRole('button',{name:'Done editing'}))
+  expect(panel().getByText('2 tags')).toBeTruthy()
+  expect(panel().getByRole('button',{name:'Space Ship'}).title).toContain('Rule-derived')
+  expect(panel().getByRole('button',{name:'Action'}).title).not.toContain('Rule-derived')
+  // The same canonical identity may be contributed by both a rule and a raw tag.
+  view.rerender(<GameDetailPage game={{...record,canonicalTags:[derived,{...raw,ruleIds:['rule-2'],derivedOnly:false}]}} onMetadataSearch={onMetadataSearch}/>)
+  expect(panel().getByText('2 tags')).toBeTruthy()
+  expect(panel().getByRole('button',{name:'Action'}).title).toContain('also present in source or manual tags')
+  await act(async()=>fireEvent.click(panel().getByRole('button',{name:'Edit tags'})))
+  expect(panel().getByRole('button',{name:'Remove Action'})).toBeTruthy()
+  expect(panel().queryByRole('button',{name:'Remove Space Ship'})).toBeNull()
+  // Disable the rules: the raw tag survives, while the derived-only one disappears.
+  view.rerender(<GameDetailPage game={{...record,canonicalTags:[raw]}} onMetadataSearch={onMetadataSearch}/>)
+  fireEvent.click(panel().getByRole('button',{name:'Done editing'}))
+  expect(panel().getByText('1 tags')).toBeTruthy()
+  expect(panel().queryByRole('button',{name:'Space Ship'})).toBeNull()
+  expect(panel().getByRole('button',{name:'Action'}).title).not.toContain('Rule-derived')
+})

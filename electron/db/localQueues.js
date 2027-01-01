@@ -9,6 +9,7 @@ const {rankUpdateQueue}=require('../utils/updateRanking.mjs')
 const {readTagPreferenceSnapshot,explicitTagSignal}=require('./tagPreferences')
 const {splitTagSources}=require('./tagTokens')
 const {readCanonicalTagSnapshot,canonicalGameTags}=require('./canonicalTags')
+const {readLocalRuleRows}=require('./metadataTagRulePreview')
 
 const all = (db, sql, params = []) => new Promise((resolve, reject) =>
   db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || [])))
@@ -96,12 +97,13 @@ async function getLocalQueue(db, {mode, weights, hydrateKeys, excludedKeys = [],
   if(mode==='update'){
     const {scores}=weights.updateTags>0?await readTagPreferenceSnapshot(db):{scores:new Map()}
     const {resolver}=await readCanonicalTagSnapshot(db)
+    const ruleRows=resolver.rulesActive&&weights.updateTags>0?new Map((await readLocalRuleRows(db)).map(row=>[row.record_id,row])):null
     const eligible=candidates.flatMap(row=>{
       const versions=versionsByRecord.get(row.record_id)||[]
       if(!hasPhysicalUpdate(row,installedVersionsByRecord))return []
       return [{...row,effectivePlaystate:effectiveTitlePlaystate(row.playstate,versions),
         totalPlaytime:Math.max(number(row.total_playtime),versions.reduce((n,v)=>n+number(v.version_playtime),0)),
-        personalRatingOverall:row.personal_rating,updateTagScore:explicitTagSignal(resolver.active?canonicalGameTags(resolver,row).map(entry=>entry.tag):row.tag_override!=null?splitTagSources(row.tag_override):splitTagSources(row.local_tags,row.atlas_tags,row.f95_tags,row.lc_tags),scores),lewdcornerLikes:row.lc_likes,lewdcornerViews:row.lc_views}]
+        personalRatingOverall:row.personal_rating,updateTagScore:explicitTagSignal(resolver.active?canonicalGameTags(resolver,ruleRows?.get(row.record_id)||row).map(entry=>entry.tag):row.tag_override!=null?splitTagSources(row.tag_override):splitTagSources(row.local_tags,row.atlas_tags,row.f95_tags,row.lc_tags),scores),lewdcornerLikes:row.lc_likes,lewdcornerViews:row.lc_views}]
     })
     const ranked=rankUpdateQueue(eligible,weights)
     // The walkthrough snapshots every candidate, not just the preview's first

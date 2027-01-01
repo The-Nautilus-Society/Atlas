@@ -1671,6 +1671,99 @@ async function recommendationPreview(){
       assert(!(await api(main,'getTagPreferences')).some(row=>row.tag==='arcade'))
       await editor.getByRole('button',{name:'Done'}).click()
     })
+    await check('Actual metadata tag rules preview, save, filter, provenance and reversible removal',async()=>{
+      await close()
+      assert.equal(spawnSync('python',['qa/seed_browse_fixture.py',root,'--metadata-rules'],{stdio:'inherit'}).status,0)
+      await launch()
+      await eventually(async()=>(await api(main,'getCatalogIndexStatus')).ready,'Rule fixture index not ready')
+      const raw=await api(main,'getTagState',102),provider=(await api(main,'getGame',102)).atlas_tags
+      const key='qa metadata rule'
+      const filtered=()=>api(main,'getCatalogGames',{filters:{tags:[key]},includeTotal:true,limit:20})
+      // Discovery exhaustion earlier intentionally persists one wishlist and
+      // one blacklist entry. Rule preview counts all accessible titles, while
+      // ordinary Browse must continue respecting the user's blacklist.
+      const hidden=await api(main,'getBlacklistEntries')
+      assert.equal(hidden.length,1)
+      assert([4,6].includes(hidden[0].atlas_id),'Unexpected persisted Discovery blacklist identity')
+      const allMatches=['atlas:2','atlas:4']
+      const visibleMatches=allMatches.filter(match=>match!==`atlas:${hidden[0].atlas_id}`)
+      assert.equal((await filtered()).total,0)
+      const openRules=async()=>{
+        await appear()
+        await settings.locator('[data-tour="settings-Tags"]').click()
+        await settings.getByRole('tab',{name:'Rules',exact:true}).click()
+        await settings.getByRole('button',{name:'Add rule',exact:true}).waitFor()
+      }
+      await openRules()
+      await settings.getByRole('button',{name:'Add rule',exact:true}).click()
+      const enabled=settings.getByRole('checkbox',{name:'Enable rule 1'})
+      assert.equal(await enabled.isChecked(),false)
+      await settings.getByRole('combobox',{name:'Target tag 1'}).fill(key)
+      await settings.getByRole('textbox',{name:'Rule 1 condition 1 value'}).fill('Japanese')
+      await settings.getByRole('button',{name:'Add condition',exact:true}).click()
+      await settings.getByRole('combobox',{name:'Rule 1 condition 2 field'}).selectOption('censored')
+      await settings.getByRole('combobox',{name:'Rule 1 condition 2 value'}).selectOption('yes')
+      await enabled.check()
+      await settings.getByText('Library: 1 matching · 1 additions · 0 removals',{exact:true}).waitFor()
+      await settings.getByText('Browse: 2 matching · 2 additions · 0 removals',{exact:true}).waitFor()
+      assert.equal((await filtered()).total,0,'Preview wrote derived tags before Save')
+      assert.deepEqual((await api(main,'getMetadataTagRules')).rules,[])
+      await settings.getByRole('button',{name:'Save reviewed rules'}).click()
+      await settings.getByText('Metadata tag rules saved.',{exact:true}).waitFor()
+      await eventually(async()=> (await api(main,'getCatalogIndexStatus')).ready,'Rules index rebuild not ready')
+      const expectMatches=async(expected)=>{
+        const match=await filtered()
+        assert.deepEqual(match.games.map(row=>row.catalogKey).sort(),expected)
+        assert.equal(match.total,expected.length)
+      }
+      await expectMatches(visibleMatches)
+      // Reveal the known fixture hide temporarily to prove every previewed
+      // accessible match was indexed; restore the original hide for later QA.
+      if(visibleMatches.length!==allMatches.length){
+        try{
+          assert((await api(main,'removeBlacklistEntry',hidden[0].identity_key)).removed)
+          await expectMatches(allMatches)
+        }finally{
+          assert((await api(main,'addBlacklistEntry',hidden[0])).success)
+        }
+        assert.deepEqual((await api(main,'getBlacklistEntries')).map(row=>row.identity_key),hidden.map(row=>row.identity_key))
+        await expectMatches(visibleMatches)
+      }
+      const generated=game=>game.canonicalTags?.find(entry=>entry.tag===key)
+      assert(generated(await api(main,'getGame',102))?.derivedOnly)
+      assert.deepEqual((await api(main,'getTagState',102)).tags,raw.tags)
+      assert.equal((await api(main,'getGame',102)).atlas_tags,provider)
+      await shot(settings,'metadata-rules-preview')
+      await settings.close();settings=null
+      await nav('Library').click()
+      await card('QA Installed Current').first().click()
+      await main.getByRole('heading',{name:'QA Installed Current',exact:true}).waitFor()
+      const tags=main.getByRole('region',{name:'Tags'}),chip=tags.getByRole('button',{name:'QA Metadata Rule',exact:true})
+      if(!await chip.isVisible())await tags.getByRole('button',{name:/^\+\d+ more$/}).click()
+      await chip.waitFor()
+      assert.match(await chip.getAttribute('title'),/Rule-derived/)
+      await shot(main,'metadata-rule-provenance')
+      await tags.getByRole('button',{name:'Edit tags',exact:true}).click()
+      assert.equal(await tags.getByRole('button',{name:'Remove QA Metadata Rule'}).count(),0)
+      await tags.getByRole('button',{name:'Done editing',exact:true}).click()
+      // Local metadata override is live, while the public Browse source stays unchanged.
+      await api(main,'updateGame',{record_id:102,language:'English'})
+      assert(!generated(await api(main,'getGame',102)))
+      await expectMatches(visibleMatches)
+      assert((await api(main,'clearGameOverrides',102,['language'])).success)
+      assert(generated(await api(main,'getGame',102)))
+      await openRules()
+      await settings.getByRole('checkbox',{name:'Enable rule 1'}).uncheck()
+      await settings.getByText('Library: 0 matching · 0 additions · 1 removals',{exact:true}).waitFor()
+      await settings.getByText('Browse: 0 matching · 0 additions · 2 removals',{exact:true}).waitFor()
+      await settings.getByRole('button',{name:'Save reviewed rules'}).click()
+      await settings.getByText('Metadata tag rules saved.',{exact:true}).waitFor()
+      await eventually(async()=> (await api(main,'getCatalogIndexStatus')).ready,'Rules removal rebuild not ready')
+      assert.equal((await filtered()).total,0)
+      assert(!generated(await api(main,'getGame',102)))
+      assert.deepEqual((await api(main,'getTagState',102)).tags,raw.tags)
+      assert.equal((await api(main,'getGame',102)).atlas_tags,provider)
+    },()=>settings||main)
   }catch(error){
     results.push({name:'Harness',status:'FAIL',error:error.stack});console.error(error.stack)
   }finally{

@@ -960,6 +960,7 @@ ${lewdCornerSelectFields}
         COALESCE(game_metadata_overrides.latest_version, atlas_data.version) as latestVersion,
         COALESCE(game_metadata_overrides.category, NULLIF(atlas_data.category, ''), NULLIF(steam_data.category, ''), gog_data.category) AS category,
         COALESCE(game_metadata_overrides.censored, NULLIF(atlas_data.censored, ''), NULLIF(steam_data.censored, ''), gog_data.censored) AS censored,
+        CASE WHEN game_metadata_overrides.censored IS NOT NULL THEN 'local' WHEN NULLIF(atlas_data.censored,'') IS NOT NULL THEN 'atlas' END AS censoredSource,
         COALESCE(game_metadata_overrides.genre, NULLIF(atlas_data.genre, ''), NULLIF(steam_data.genre, ''), gog_data.genre) AS genre,
         COALESCE(game_metadata_overrides.language, NULLIF(atlas_data.language, ''), NULLIF(steam_data.language, ''), gog_data.language) AS language,
         COALESCE(game_metadata_overrides.os, NULLIF(atlas_data.os, ''), NULLIF(steam_data.os, ''), gog_data.os) AS os,
@@ -1131,6 +1132,7 @@ ${lewdCornerSelectFields}
         COALESCE(game_metadata_overrides.latest_version, atlas_data.version) as latestVersion,
         COALESCE(game_metadata_overrides.category, NULLIF(atlas_data.category, ''), NULLIF(steam_data.category, ''), gog_data.category) AS category,
         COALESCE(game_metadata_overrides.censored, NULLIF(atlas_data.censored, ''), NULLIF(steam_data.censored, ''), gog_data.censored) AS censored,
+        CASE WHEN game_metadata_overrides.censored IS NOT NULL THEN 'local' WHEN NULLIF(atlas_data.censored,'') IS NOT NULL THEN 'atlas' END AS censoredSource,
         COALESCE(game_metadata_overrides.genre, NULLIF(atlas_data.genre, ''), NULLIF(steam_data.genre, ''), gog_data.genre) AS genre,
         COALESCE(game_metadata_overrides.language, NULLIF(atlas_data.language, ''), NULLIF(steam_data.language, ''), gog_data.language) AS language,
         COALESCE(game_metadata_overrides.os, NULLIF(atlas_data.os, ''), NULLIF(steam_data.os, ''), gog_data.os) AS os,
@@ -1499,6 +1501,56 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
 
 const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = null, recommendationGeneration = 0) => {
   const {resolver}=await require('./canonicalTags').readCanonicalTagSnapshot(getDb())
+  const search = options.search && typeof options.search === 'object' ? options.search : {};
+  let searchText = String(search.text || '').trim();
+  // Same shared registry as the catalog_index fast path and the renderer's JS
+  // filter — see electron/db/searchFields.js.
+  let searchFields = resolveSearchFields(search);
+  const prefixedSearch = searchText.match(/^([a-z][a-z0-9]*):\s*(.+)$/i);
+  if (prefixedSearch) {
+    const prefix = prefixedSearch[1].toLowerCase();
+    const prefixFields = SEARCH_PREFIX_FIELDS[prefix];
+    if (prefixFields) {
+      searchText = prefixedSearch[2].trim();
+      searchFields = prefixFields;
+    } else if (prefix === 'url') {
+      searchText = prefixedSearch[2].trim();
+      searchFields = ['url'];
+    }
+  }
+  // Same URL routing as the catalog_index path and the renderer -- see
+  // electron/db/urlIdExtractor.js. Only when no explicit prefix claimed
+  // the text, so `title:` and `url:` are not overridden by a URL in their
+  // argument.
+  const urlId = prefixedSearch && SEARCH_PREFIX_FIELDS[prefixedSearch[1].toLowerCase()]
+    ? null
+    : extractUrlId(searchText);
+  if (urlId) {
+    searchFields = [urlId.field];
+    searchText = urlId.query;
+  }
+  const buildLikeTerm = (value) => `%${escapeLike(value).toLowerCase()}%`;
+  // Same splitting as catalogIndex.js and the renderer (#192, #226).
+  const searchTerms = searchText
+    .split(/\s+/)
+    .map((term) => term.trim())
+    .filter((term) => term && !term.startsWith('-'))
+    .flatMap((term) => term.split(/[_-]+/).filter(Boolean));
+  // Only rule output keys relevant to this query need an exact live projection.
+  // A ready index supplies hydration keys, so that lookup stays page-bounded.
+  const filters = options.filters && typeof options.filters === 'object' ? options.filters : {}
+  const ruleTargets=resolver.rulesActive?new Set(resolver.ruleTargets):new Set()
+  const wanted=new Set()
+  if(ruleTargets.size){
+    for(const tag of [...normalizeTagList(filters.tags),...normalizeTagList(filters.excludedTags)])for(const key of resolver.queryKeys(tag))if(ruleTargets.has(key))wanted.add(key)
+    if(searchFields.includes('tags'))for(const term of searchTerms)for(const key of resolver.searchKeys(term))if(ruleTargets.has(key))wanted.add(key)
+  }
+  const ruleMatches=wanted.size?await require('./catalogIndex').readRuleCatalogMatches(resolver,[...wanted],options.hydrateKeys):new Map()
+  const catalogTagPredicate=keys=>{
+    const raw=canonicalCatalogPredicates(resolver,keys)
+    const derived=[...new Set(keys.flatMap(key=>ruleMatches.get(key)||[]))]
+    return derived.length?{sql:`(${raw.sql}) OR catalog.catalogKey IN (SELECT value FROM json_each(?))`,params:[...raw.params,JSON.stringify(derived)]}:raw
+  }
   return new Promise((resolve, reject) => {
     const rawOffset = Number.parseInt(options.offset, 10);
     const rawLimit = Number.parseInt(options.limit, 10);
@@ -1508,41 +1560,6 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
       : 250;
     const includeTotal = options.includeTotal === true;
     const countOnly = options.countOnly === true;
-    const search = options.search && typeof options.search === 'object' ? options.search : {};
-    let searchText = String(search.text || '').trim();
-    // Same shared registry as the catalog_index fast path and the renderer's JS
-    // filter — see electron/db/searchFields.js.
-    let searchFields = resolveSearchFields(search);
-    const prefixedSearch = searchText.match(/^([a-z][a-z0-9]*):\s*(.+)$/i);
-    if (prefixedSearch) {
-      const prefix = prefixedSearch[1].toLowerCase();
-      const prefixFields = SEARCH_PREFIX_FIELDS[prefix];
-      if (prefixFields) {
-        searchText = prefixedSearch[2].trim();
-        searchFields = prefixFields;
-      } else if (prefix === 'url') {
-        searchText = prefixedSearch[2].trim();
-        searchFields = ['url'];
-      }
-    }
-    // Same URL routing as the catalog_index path and the renderer -- see
-    // electron/db/urlIdExtractor.js. Only when no explicit prefix claimed
-    // the text, so `title:` and `url:` are not overridden by a URL in their
-    // argument.
-    const urlId = prefixedSearch && SEARCH_PREFIX_FIELDS[prefixedSearch[1].toLowerCase()]
-      ? null
-      : extractUrlId(searchText);
-    if (urlId) {
-      searchFields = [urlId.field];
-      searchText = urlId.query;
-    }
-    const buildLikeTerm = (value) => `%${escapeLike(value).toLowerCase()}%`;
-    // Same splitting as catalogIndex.js and the renderer (#192, #226).
-    const searchTerms = searchText
-      .split(/\s+/)
-      .map((term) => term.trim())
-      .filter((term) => term && !term.startsWith('-'))
-      .flatMap((term) => term.split(/[_-]+/).filter(Boolean));
     const searchParams = [];
     // A steamId search also reaches through atlas_external_steam, which holds
     // EVERY appid for a game rather than the single MIN(steam_id) the tile
@@ -1563,10 +1580,10 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
         searchParams.push(...fields.map(() => likeTerm));
         const parts = fields.map(
           (field) => `LOWER(COALESCE(CAST(${field} AS TEXT), '')) LIKE ? ESCAPE '\\'`);
-        if(resolver.active&&searchFields.includes('tags')){
+        if((resolver.active||resolver.rulesActive)&&searchFields.includes('tags')){
           const keys=resolver.searchKeys(term)
           if(keys.length){
-            const predicate=canonicalCatalogPredicates(resolver,keys)
+            const predicate=catalogTagPredicate(keys)
             parts.push(predicate.sql)
             searchParams.push(...predicate.params)
           }
@@ -1585,7 +1602,6 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
         unionColumnsForSearchFieldIds(searchFields), searchTerms,
         { withSteamAliases: searchFields.includes('steamId') });
     }
-    const filters = options.filters && typeof options.filters === 'object' ? options.filters : {};
     const filterParams = [];
     const filterWhereParts = [];
 
@@ -1642,8 +1658,8 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
         const token = stripSpaces(normalized)
         if (!token) continue
         const perFieldClauses = []
-        if (resolver.active) {
-          const predicate=canonicalCatalogPredicates(resolver,resolver.queryKeys(normalized))
+        if (resolver.active||resolver.rulesActive) {
+          const predicate=catalogTagPredicate(resolver.queryKeys(normalized))
           perFieldClauses.push(predicate.sql)
           filterParams.push(...predicate.params)
         } else for (const field of tagFields) {
@@ -2011,6 +2027,7 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
           atlas_data.version as latestVersion,
           COALESCE(NULLIF(atlas_data.category, ''), MIN(steam_data.category)) AS category,
           COALESCE(NULLIF(atlas_data.censored, ''), MIN(steam_data.censored)) AS censored,
+          CASE WHEN NULLIF(atlas_data.censored,'') IS NOT NULL THEN 'atlas' END AS censoredSource,
           COALESCE(NULLIF(atlas_data.genre, ''), MIN(steam_data.genre)) AS genre,
           COALESCE(NULLIF(atlas_data.language, ''), MIN(steam_data.language)) AS language,
           COALESCE(NULLIF(atlas_data.os, ''), MIN(steam_data.os)) AS os,
@@ -2111,6 +2128,7 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
           NULL as latestVersion,
           steam_data.category AS category,
           steam_data.censored AS censored,
+          NULL AS censoredSource,
           steam_data.genre AS genre,
           steam_data.language AS language,
           steam_data.os AS os,
@@ -2229,6 +2247,7 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
           NULL as latestVersion,
           gog_data.category AS category,
           gog_data.censored AS censored,
+          NULL AS censoredSource,
           gog_data.genre AS genre,
           gog_data.language AS language,
           gog_data.os AS os,
@@ -2319,6 +2338,7 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
           NULL as latestVersion,
           NULL AS category,
           NULL AS censored,
+          NULL AS censoredSource,
           NULL AS genre,
           NULL AS language,
           NULL AS os,

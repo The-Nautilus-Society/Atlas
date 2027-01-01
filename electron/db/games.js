@@ -271,6 +271,7 @@ const updateGame = async (game, { recordBaseEdits = false } = {}) => {
     }
 
     resetCachedFilterOptions();
+    if(require('./metadataTagRules').RULE_FIELDS.some(field=>hasKey(game,field)))await require('./catalogRecommendationCache').invalidateRuleMetadataRecommendations(getDb());
     console.log(`Updated game ${game.title ?? ""} with record_id: ${recordId}`);
     return recordId;
   } catch (err) {
@@ -485,6 +486,7 @@ const clearGameOverrides = async (recordId, fields = null) => {
     }
 
     resetCachedFilterOptions()
+    if(require('./metadataTagRules').RULE_FIELDS.some(field=>cleared.includes(field)))await require('./catalogRecommendationCache').invalidateRuleMetadataRecommendations(getDb())
     return { success: true, cleared, skipped }
   } catch (err) {
     console.error("Error resetting game fields:", err)

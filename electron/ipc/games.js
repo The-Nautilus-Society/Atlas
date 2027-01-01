@@ -25,6 +25,7 @@ const { recordGameLaunchStarted, recordGamePlaytime, getLibraryStats } = require
 // AFTER already writing the override.
 const { getCanonicalTagEditorState, canonicalEditorInput, clearTagOverride, getKnownTags, getKnownTagEntries, bulkEditTags } = require('../db/tagOverrides')
 const {readCanonicalTagSnapshot,canonicalGameTags,readTagManager,previewCanonicalTagState,saveCanonicalTagState}=require('../db/canonicalTags')
+const {getMetadataTagRules,previewMetadataTagRules,saveMetadataTagRules}=require('../db/metadataTagRulePreview')
 const {readTagPreferenceSnapshot,saveTagPreference} = require('../db/tagPreferences')
 const { sanitizeChildEnv, resolveLinuxLaunch, resolveEmulatorLaunch, resolveTitleLaunch, WINDOWS_ONLY_EXTENSIONS } = require('../launchEnv')
 const { readProfile, saveProfile, planProfileLaunch, readDefaults, saveDefaults, scanRunnerVersions, resolveProfile } = require('../linuxLaunchProfiles')
@@ -977,24 +978,51 @@ function registerGamesHandlers(ctx) {
     try{return {success:true,...await previewCanonicalTagState(dbModule.db,payload?.revision,payload?.state)}}
     catch(error){return {success:false,error:error.message}}
   })
+  const notifyTagRevision=async before=>{
+    const after=await readCanonicalTagSnapshot(dbModule.db)
+    require('../db/games').resetCachedFilterOptions()
+    const notify=()=>BrowserWindow.getAllWindows().forEach(win=>{
+      if(!win.isDestroyed())win.webContents.send('canonical-tags-changed')
+    })
+    notify()
+    if(before.generation!==after.generation){
+      require('../db/catalogRecommendations').invalidateAffinityProfile(dbModule.db)
+      rebuildCatalogIndex({queue:true,onProgress:progress=>BrowserWindow.getAllWindows().forEach(win=>{
+        if(!win.isDestroyed())win.webContents.send('catalog-index-progress',progress)
+      })}).then(notify).catch(error=>console.warn('Canonical tag index rebuild failed:',error.message))
+    }
+  }
   // CAS the reviewed revision and rebuild only if canonical matching changed.
   ipcMain.handle('save-tag-mappings',async(_,payload)=>{
     try{
       const before=await readCanonicalTagSnapshot(dbModule.db)
       const state=await saveCanonicalTagState(dbModule.db,payload?.revision,payload?.state)
-      const after=await readCanonicalTagSnapshot(dbModule.db)
-      require('../db/games').resetCachedFilterOptions()
-      const notify=()=>BrowserWindow.getAllWindows().forEach(win=>{
-        if(!win.isDestroyed())win.webContents.send('canonical-tags-changed')
-      })
-      notify()
-      if(before.generation!==after.generation){
-        require('../db/catalogRecommendations').invalidateAffinityProfile(dbModule.db)
-        rebuildCatalogIndex({queue:true,onProgress:progress=>BrowserWindow.getAllWindows().forEach(win=>{
-          if(!win.isDestroyed())win.webContents.send('catalog-index-progress',progress)
-        })}).then(notify).catch(error=>console.warn('Canonical tag index rebuild failed:',error.message))
-      }
+      await notifyTagRevision(before)
       return {success:true,state}
+    }catch(error){return {success:false,error:error.message}}
+  })
+  // Metadata rules share the canonical revision; aliases and raw tags remain
+  // untouched. Draft previews are local read-only and abort superseded work.
+  ipcMain.handle('get-metadata-tag-rules',async()=>getMetadataTagRules(dbModule.db))
+  const rulePreviews=new WeakMap()
+  // One preview per sender; never include protected/disabled Browse sources.
+  ipcMain.handle('preview-metadata-tag-rules',async(event,payload)=>{
+    const sender=event.sender
+    rulePreviews.get(sender)?.abort()
+    const controller=new AbortController()
+    rulePreviews.set(sender,controller)
+    try{return {success:true,...await previewMetadataTagRules(dbModule.db,payload?.revision,payload?.rules,{
+      includeCatalog:BROWSE_MODE_ENABLED&&ctx.appConfig?.NSFW?.enabled===true,signal:controller.signal,
+    })}}catch(error){return {success:false,error:error.message}}
+    finally{if(rulePreviews.get(sender)===controller)rulePreviews.delete(sender)}
+  })
+  // Explicit Save commits only the structured rules from the reviewed revision.
+  ipcMain.handle('save-metadata-tag-rules',async(_,payload)=>{
+    try{
+      const before=await readCanonicalTagSnapshot(dbModule.db)
+      const result=await saveMetadataTagRules(dbModule.db,payload?.revision,payload?.rules)
+      await notifyTagRevision(before)
+      return {success:true,...result}
     }catch(error){return {success:false,error:error.message}}
   })
 

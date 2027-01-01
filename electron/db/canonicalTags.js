@@ -5,6 +5,7 @@ const { defaultTagDisplay } = require('../utils/tagDisplay.mjs')
 const {createHash}=require('node:crypto')
 const {DEFAULT_TAG_ALIASES}=require('./canonicalTagDefaults')
 const { withDbTransaction } = require('./writeLock')
+const {normalizeMetadataTagRules,createMetadataTagEvaluator}=require('./metadataTagRules')
 
 // Sparse client-owned overlay. Provider fields and preference rows remain raw;
 // a future projection rebuild consumes the whole immutable revision.
@@ -22,6 +23,9 @@ const key = value => {
 const pair = (source, tag) => JSON.stringify([source, tag])
 
 function createCanonicalTagResolver(state = {}) {
+  const rules=normalizeMetadataTagRules(state.rules||[])
+  const evaluateRules=createMetadataTagEvaluator(rules)
+  const rulesActive=rules.some(rule=>rule.enabled)
   const aliases = new Map(), names = new Map(), displayKeys = new Map(), targets = new Set()
   for (const entry of state.names || []) {
     const tag = key(entry.tag)
@@ -106,8 +110,33 @@ function createCanonicalTagResolver(state = {}) {
   }
   const queryLabels=entries=>[...new Set(entries.flatMap(entry=>[entry.tag,entry.display,...aliasesByQueryKey.get(entry.tag)||[]]))]
   const display=tag=>names.get(tag)||defaultTagDisplay(tag)
-  const queryMap=()=>Object.fromEntries([...new Set([...aliasesByQueryKey.keys(),...names.keys()])].map(tag=>[tag,queryLabels([{tag,display:display(tag)}])]))
-  const searchCandidates=new Set([...targets,...displayKeys.keys(),...aliasesByQueryKey.values()].flatMap(x=>x instanceof Set?[...x]:[x]))
+  // Rule targets are canonical identities, not display-leader spellings.
+  // Renaming a leader changes presentation only, never rule membership.
+  const ruleTargets=[...new Set(rules.filter(rule=>rule.enabled).map(rule=>resolve('local',rule.tag)))]
+  const derivedTags=metadata=>{
+    // A locally registered Games+ only title can still exist in Library, but
+    // inaccessible provider metadata must not produce new visible tag facts.
+    if(metadata?.lcWithheld&&!metadata.f95_id&&!metadata.steam_id&&!metadata.gog_id)return []
+    const result=new Map()
+    for(const {tag:raw,ruleIds} of evaluateRules(metadata)){
+      const tag=resolve('local',raw)
+      if(!result.has(tag))result.set(tag,{tag,display:display(tag),ruleIds:[],derivedOnly:true})
+      result.get(tag).ruleIds.push(...ruleIds)
+    }
+    return [...result.values()]
+  }
+  const projectDerived=(metadata,rawEntries)=>{
+    if(!rulesActive)return rawEntries
+    const entries=new Map(rawEntries.map(entry=>[entry.tag,entry]))
+    for(const derived of derivedTags(metadata)){
+      const raw=entries.get(derived.tag)
+      entries.set(derived.tag,raw?{...raw,ruleIds:derived.ruleIds,derivedOnly:false}:derived)
+    }
+    return [...entries.values()]
+  }
+  const projectTags=(metadata,...sources)=>projectDerived(metadata,canonicalize(...sources))
+  const queryMap=()=>Object.fromEntries([...new Set([...aliasesByQueryKey.keys(),...names.keys(),...ruleTargets])].map(tag=>[tag,queryLabels([{tag,display:display(tag)}])]))
+  const searchCandidates=new Set([...targets,...displayKeys.keys(),...aliasesByQueryKey.values(),...ruleTargets,...ruleTargets.map(tag=>normalizeTagText(display(tag)))].flatMap(x=>x instanceof Set?[...x]:[x]))
   const searchKeys=term=>{
     const needle=normalizeTagText(term)
     if(!needle)return []
@@ -115,7 +144,7 @@ function createCanonicalTagResolver(state = {}) {
     return [...new Set([...candidates].filter(label=>label.includes(needle)).flatMap(queryKeys))]
   }
   const preferenceKey = raw => displayKeys.get(normalizeTagText(raw)) || resolve('local',raw)
-  return {resolve,canonicalize,queryKeys,sourceTerms,tagText,queryLabels,queryMap,display,searchKeys,preferenceKey,active:!!(aliases.size||names.size)}
+  return {resolve,canonicalize,queryKeys,sourceTerms,tagText,queryLabels,queryMap,display,searchKeys,preferenceKey,rules,rulesActive,ruleTargets,derivedTags,projectTags,projectDerived,active:!!(aliases.size||names.size||rulesActive)}
 }
 
 // A preference is local user data; explicit local/global aliases apply, but
@@ -177,7 +206,15 @@ function composeTagMappings(state, rawRows=[], defaults=DEFAULT_TAG_ALIASES) {
     })
     resolver=build(aliases)
   }
-  const generation=createHash('sha256').update(JSON.stringify(aliases.slice().sort((a,b)=>pair(a.source,a.alias).localeCompare(pair(b.source,b.alias))))).digest('hex')
+  const hash=createHash('sha256').update(JSON.stringify(aliases.slice().sort((a,b)=>pair(a.source,a.alias).localeCompare(pair(b.source,b.alias)))))
+  // Preserve the old generation when all rules are disabled. Draft edits,
+  // disabled rules, leader renames and provenance-only reordering do not
+  // invalidate a catalog merely because the canonical revision changed.
+  const effectiveRules=[...new Set(resolver.rules.filter(rule=>rule.enabled).map(rule=>JSON.stringify({
+    tag:resolver.resolve('local',rule.tag),match:rule.match,conditions:rule.conditions.map(condition=>JSON.stringify(condition)).sort(),
+  })))].sort()
+  if(effectiveRules.length)hash.update('\0rules:').update(JSON.stringify(effectiveRules))
+  const generation=hash.digest('hex')
   return {resolver,aliases,pending,generation}
 }
 
@@ -193,7 +230,7 @@ async function readCanonicalTagState(db) {
     // Older standalone fixtures/legacy databases may not have initialized yet.
     if (!/no such table: canonical_tag_state/.test(error.message)) throw error
   }
-  return row ? {revision:row.revision,...JSON.parse(row.state)} : {revision:0,names:[],aliases:[],choices:{},disabled:[],previous:null}
+  return row ? {rules:[],revision:row.revision,...JSON.parse(row.state)} : {revision:0,names:[],aliases:[],choices:{},disabled:[],rules:[],previous:null}
 }
 
 const snapshots = new WeakMap()
@@ -210,10 +247,11 @@ function readCanonicalTagSnapshot(db) {
 }
 
 function cleanTagState(state) {
-  const {names=[],aliases=[],choices={},disabled=[]}=state||{}
+  const {names=[],aliases=[],choices={},disabled=[],rules=[]}=state||{}
   if(!Array.isArray(names)||!Array.isArray(aliases)||!Array.isArray(disabled)||!choices||typeof choices!=='object'||Array.isArray(choices)||
       names.length>5000||aliases.length>5000||disabled.length>5000||Object.keys(choices).length>5000)throw Error('Invalid tag mappings')
   const clean={
+    rules:normalizeMetadataTagRules(rules),
     names:names.map(entry=>({tag:key(entry.tag),display:typeof entry.display==='string'?entry.display.trim():''})),
     aliases:aliases.map(entry=>({source:entry.source,alias:key(entry.alias),canonical:key(entry.canonical)})),
     choices:Object.fromEntries(Object.entries(choices).map(([tag,choice])=>[key(tag),key(choice)])),
@@ -231,18 +269,20 @@ async function rawPreferenceRows(db){
 }
 // Compare-and-swap prevents a stale preview (including an undo) replacing a
 // more recent mapping. Store the preference choice, never overwrite either row.
-async function saveCanonicalTagState(db, expectedRevision, state) {
+async function saveCanonicalTagState(db, expectedRevision, state, {ruleEdit=false}={}) {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision<0) throw Error('Invalid tag revision')
-  const clean = cleanTagState(state)
-  const resolver = createCanonicalTagResolver(clean)
   const saved = await withDbTransaction('canonicalTags.save',db,async run=>{
     const current = await readCanonicalTagState(db)
     if (current.revision!==expectedRevision) throw Error('Tag mappings changed. Review again.')
+    // Alias editors and their undo must not overwrite a separately saved rule
+    // draft. Rules update the same CAS revision but leave aliases/undo intact.
+    const clean=ruleEdit?cleanTagState({...current,rules:state.rules}):cleanTagState({...state,rules:current.rules||[]})
+    const resolver=createCanonicalTagResolver(clean)
     const rows = await rawPreferenceRows(db)
     const {conflicts} = projectTagPreferences(resolver,rows,clean.choices)
     if (conflicts.length) throw Error('Resolve conflicting tag preferences first')
     const revision = expectedRevision+1
-    const previous=cleanTagState(current)
+    const previous=ruleEdit?current.previous:cleanTagState(current)
     const stored={...clean,previous}
     await run(`INSERT INTO canonical_tag_state(singleton,revision,state) VALUES(1,?,?)
       ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision,state=excluded.state`,
@@ -256,7 +296,7 @@ async function saveCanonicalTagState(db, expectedRevision, state) {
 async function previewCanonicalTagState(db,expectedRevision,state) {
   const current=await readCanonicalTagState(db)
   if(current.revision!==expectedRevision)throw Error('Tag mappings changed. Review again.')
-  const clean=cleanTagState(state)
+  const clean=cleanTagState({...state,rules:current.rules||[]})
   const rawRows=await rawPreferenceRows(db)
   const proposed=composeTagMappings({...clean,revision:expectedRevision},rawRows)
   const before=composeTagMappings(current,rawRows)
@@ -303,6 +343,7 @@ async function readTagManager(db) {
   }
   for(const entry of effectiveAliases)include(entry.canonical)
   for(const entry of state.names)include(entry.tag)
+  for(const tag of resolver.ruleTargets)include(tag)
   for(const entry of rows)include(entry.tag)
   const mappedGlossary=new Map()
   for(const entry of effectiveAliases){
@@ -331,7 +372,7 @@ async function readTagManager(db) {
 // Local tag_mappings historically caches provider terms as well as user tags.
 // Don't resolve a cached copy as a separate local tag if the provider supplied
 // the same raw token. Explicit overrides remain source-less/local user edits.
-function canonicalGameTags(resolver, row) {
+function canonicalRawGameTags(resolver, row) {
   if (row.tag_override != null && !row.isCatalogEntry) return resolver.canonicalize(['local',row.tag_override])
   const standalone = row.isCatalogEntry && row.atlas_id == null
   if(standalone&&row.source==='lewdcorner'&&row.lcWithheld)return []
@@ -346,4 +387,8 @@ function canonicalGameTags(resolver, row) {
   }
   return resolver.canonicalize(...sources)
 }
-module.exports = {readTagManager,DEFAULT_TAG_ALIASES,composeTagMappings,previewCanonicalTagState,canonicalGameTags,CANONICAL_TAGS_DDL,createCanonicalTagResolver,projectTagPreferences,readCanonicalTagState,readCanonicalTagSnapshot,saveCanonicalTagState}
+function canonicalGameTags(resolver,row) {
+  if(row.isCatalogEntry&&row.atlas_id==null&&row.source==='lewdcorner'&&row.lcWithheld)return []
+  return resolver.projectDerived(row,canonicalRawGameTags(resolver,row))
+}
+module.exports = {canonicalRawGameTags,readTagManager,DEFAULT_TAG_ALIASES,composeTagMappings,previewCanonicalTagState,canonicalGameTags,CANONICAL_TAGS_DDL,createCanonicalTagResolver,projectTagPreferences,readCanonicalTagState,readCanonicalTagSnapshot,saveCanonicalTagState}

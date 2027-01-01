@@ -609,6 +609,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getTagManager: () => ipcRenderer.invoke("get-tag-manager"),
   previewTagMappings: payload => ipcRenderer.invoke("preview-tag-mappings",payload),
   saveTagMappings: payload => ipcRenderer.invoke("save-tag-mappings",payload),
+  getMetadataTagRules:()=>ipcRenderer.invoke('get-metadata-tag-rules'),
+  previewMetadataTagRules:payload=>ipcRenderer.invoke('preview-metadata-tag-rules',payload),
+  saveMetadataTagRules:payload=>ipcRenderer.invoke('save-metadata-tag-rules',payload),
   onCanonicalTagsChanged: callback => {
     const handler=()=>callback()
     ipcRenderer.on("canonical-tags-changed",handler)

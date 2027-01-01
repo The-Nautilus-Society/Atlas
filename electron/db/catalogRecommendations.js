@@ -2,7 +2,8 @@
 
 const { readCatalogLibraryScope } = require('./catalogLibraryScope')
 const { splitTagSources } = require('./tagTokens')
-const {readCanonicalTagSnapshot}=require('./canonicalTags')
+const {readCanonicalTagSnapshot,canonicalGameTags}=require('./canonicalTags')
+const {readLocalRuleRows}=require('./metadataTagRulePreview')
 const { PERSONAL_RATING_COLUMNS } = require('./ratingCategories')
 const { normalizeWeights } = require('../config/recommendationPresets')
 const defaults = normalizeWeights()
@@ -45,14 +46,18 @@ const projectedFeatures = (db, keys) => all(db, `SELECT catalog_key, creator, en
   ORDER BY CASE WHEN catalog_key LIKE 'atlas:%' THEN 0 ELSE 1 END, catalog_key`,
   [JSON.stringify([...keys])])
 
+const featureTags=(row,local,resolver)=>{
+  if(!resolver?.active)return splitTagSources(row?.tags_filter,local?.local_tags,local?.override_tags)
+  if(resolver.rulesActive&&local?.ruleRow)return canonicalGameTags(resolver,local.ruleRow).map(entry=>entry.tag)
+  if(local?.override_tags!=null)return resolver.canonicalize(['local',local.override_tags]).map(entry=>entry.tag)
+  const provider=new Set(splitTagSources(row?.tags_text))
+  const localOnly=splitTagSources(local?.local_tags).filter(tag=>!provider.has(tag)).join(',')
+  return [...new Set([...splitTagSources(row?.tags_filter),...resolver.canonicalize(['local',localOnly]).map(entry=>entry.tag)])]
+}
 const features = (row, local, resolver) => ({
   creator: normalizeCreator(row?.creator) || normalizeCreator(local?.creator),
   engine: normalizeCreator(row?.engine) || normalizeCreator(local?.engine),
-  tags: resolver?.active
-    ? local?.override_tags != null
-      ? resolver.canonicalize(['local',local.override_tags]).map(entry=>entry.tag)
-      : [...new Set([...splitTagSources(row?.tags_filter),...resolver.canonicalize(['local',splitTagSources(local?.local_tags).filter(tag=>!splitTagSources(row?.tags_text).includes(tag)).join(',')]).map(entry=>entry.tag)])]
-    : splitTagSources(row?.tags_filter, local?.local_tags, local?.override_tags),
+  tags:featureTags(row,local,resolver),
 })
 
 // Resolve explicitly blacklisted titles to one current catalog tile per
@@ -85,8 +90,10 @@ const readBlacklistedFeatures = async db => {
 // the full catalog or replace the saved profile.
 const readAffinityInputs=async db=>{
   const scope=await readCatalogLibraryScope(db,{validate:true,indexedAliases:true,excludeWishlist:true,includeUnmapped:true})
-  const [localRows,rows,blacklisted]=await Promise.all([localFeatures(db),projectedFeatures(db,new Set([...scope.recordsByKey.keys(),...scope.wishlistKeys])),readBlacklistedFeatures(db)])
-  return {scope,localRows,rows,blacklisted}
+  const {resolver}=await readCanonicalTagSnapshot(db)
+  const [localRows,rows,blacklisted,ruleRows]=await Promise.all([localFeatures(db),projectedFeatures(db,new Set([...scope.recordsByKey.keys(),...scope.wishlistKeys])),readBlacklistedFeatures(db),resolver.rulesActive?readLocalRuleRows(db):[]])
+  const byRecord=new Map(ruleRows.map(row=>[row.record_id,row]))
+  return {scope,localRows:localRows.map(row=>({...row,ruleRow:byRecord.get(row.record_id)})),rows,blacklisted}
 }
 const readAffinity=async(db,preferences,explicitTags,inputs,signal)=>{
   const {scope,localRows,rows,blacklisted}=inputs||await readAffinityInputs(db)
@@ -339,6 +346,7 @@ const readRelatedProfile = async (db, scope, identity, mode) => {
   const source = rows[0]
   if (!source && !local) return null
   const {resolver}=await readCanonicalTagSnapshot(db)
+  if(local&&resolver.rulesActive)local.ruleRow=(await readLocalRuleRows(db,new Set([local.record_id])))[0]
   const item = features(source, local,resolver)
   // The exact shared creator is excluded from similarity, including in
   // split-row mode. Unknown is absence, not a shared creator identity.

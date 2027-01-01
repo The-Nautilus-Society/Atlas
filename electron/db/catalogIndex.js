@@ -181,10 +181,17 @@ const joinText = (...parts) => {
   }
   return seen.size ? Array.from(seen).join(' ') : null
 }
-const projectedTags = (resolver,rawText,...sources) => {
+// Rule metadata is identical to the hydrated title, including the escaped
+// engine display value; storefront inferred censorship never gains provenance.
+const ruleMetadata = row => ({
+  language:row.language, censored:row.censored, censoredSource:row.censoredSource,
+  engine:row.engine==null?null:String(row.engine).replace(/''/g,"'"), category:row.category, status:row.status,
+})
+const projectedTags = (resolver,row,rawText,...sources) => {
   const raw = sources.map(([,value])=>value)
   if (!resolver?.active) return [rawText, buildTagsFilterValue(...raw)]
-  return [rawText,resolver.canonicalize(...sources).map(entry=>entry.tag).join(',')]
+  const entries=resolver.projectTags(ruleMetadata(row),...sources)
+  return [rawText,entries.map(entry=>entry.tag).join(',')]
 }
 
 
@@ -632,11 +639,12 @@ const ATLAS_SOURCE_QUERY = `
     a.engine, a.status, a.release_date, a.tags AS atlas_tags,
     COALESCE(NULLIF(a.category, ''), MIN(s.category))          AS category,
     COALESCE(NULLIF(a.censored, ''), MIN(s.censored))          AS censored,
+    CASE WHEN NULLIF(a.censored,'') IS NOT NULL THEN 'atlas' END AS censoredSource,
     COALESCE(NULLIF(a.language, ''), MIN(s.language))          AS language,
     f.f95_id, f.tags AS f95_tags, f.rating AS f95_rating, f.likes AS f95_likes,
     f.thread_updated, f.thread_publish_date, f.f95_latest_order,
     f.site_url AS f95_site_url,
-    l.lc_id, l.tags AS lc_tags, l.prefixes AS lc_prefixes,
+    l.lc_id, COALESCE(l.tier,'')<>'Free' AS lc_restricted, l.tags AS lc_tags, l.prefixes AS lc_prefixes,
     l.rating AS lc_rating, l.likes AS lc_likes,
     l.thread_updated AS lc_thread_updated, l.register_date AS lc_register_date,
     l.site_url AS lc_site_url,
@@ -657,6 +665,98 @@ const ATLAS_SOURCE_QUERY = `
   LEFT JOIN steam_data      s ON s.atlas_id = a.atlas_id
   LEFT JOIN gog_data        g ON g.atlas_id = a.atlas_id
 `
+
+const STEAM_WHERE = `
+    FROM steam_data sd
+    LEFT JOIN atlas_data a ON sd.atlas_id = a.atlas_id
+    WHERE (sd.atlas_id IS NULL OR a.atlas_id IS NULL)
+      AND NOT EXISTS (
+        SELECT 1 FROM atlas_external_steam aes WHERE aes.steam_appid = sd.steam_id
+      )`
+
+const GOG_WHERE = `
+    FROM gog_data gd
+    LEFT JOIN atlas_data a ON gd.atlas_id = a.atlas_id
+    WHERE (gd.atlas_id IS NULL OR a.atlas_id IS NULL)`
+
+const LC_WHERE = `
+    FROM lewdcorner_data ld
+    LEFT JOIN atlas_data a ON ld.atlas_id = a.atlas_id
+    WHERE (ld.atlas_id IS NULL OR a.atlas_id IS NULL)`
+
+
+// The preview and live fallback use the same source precedence and orphan
+// identities as the index, but never hydrate artwork, paths or provider content
+// from an inaccessible LC thread. Keyset batches bound the transient scan.
+async function* readRuleCatalogProjectionRows({signal,keys,chunkSize=CHUNK_SIZE}={}) {
+  const restricted=Array.isArray(keys)
+  const buckets={atlas:[],steam:[],gog:[],lewdcorner:[]}
+  if(restricted)for(const key of keys){
+    const match=/^(atlas|steam|gog|lewdcorner):([0-9]+)$/.exec(String(key))
+    if(match&&Number.isSafeInteger(Number(match[2])))buckets[match[1]].push(Number(match[2]))
+  }
+  const branches=[
+    ['atlas','atlas_id','a.atlas_id',ATLAS_SOURCE_QUERY,'WHERE',' GROUP BY a.atlas_id'],
+    ['steam','steam_id','sd.steam_id',`SELECT sd.steam_id,sd.title,sd.engine,sd.release_state AS status,sd.category,sd.censored,sd.language,sd.tags ${STEAM_WHERE}`,'AND',''],
+    ['gog','gog_id','gd.gog_id',`SELECT gd.gog_id,gd.title,gd.engine,gd.release_state AS status,gd.category,gd.censored,gd.language,gd.tags ${GOG_WHERE}`,'AND',''],
+    ['lewdcorner','lc_id','ld.lc_id',`SELECT ld.lc_id,COALESCE(ld.tier,'')<>'Free' AS lc_restricted,ld.tags,ld.prefixes ${LC_WHERE}`,'AND',''],
+  ]
+  for(const [source,idField,column,query,keyword,group] of branches){
+    if(restricted&&!buckets[source].length)continue
+    let after=null
+    for(;;){
+      if(signal?.aborted)return
+      const clauses=[],params=[]
+      if(restricted){clauses.push(`${column} IN (SELECT value FROM json_each(?))`);params.push(JSON.stringify(buckets[source]))}
+      if(after!==null){clauses.push(`${column}>?`);params.push(after)}
+      const condition=clauses.length?` ${keyword} ${clauses.join(' AND ')}`:''
+      const rows=await dbAll(`${query}${condition}${group} ORDER BY ${column} LIMIT ?`,[...params,chunkSize])
+      if(!rows.length)break
+      after=rows.at(-1)[idField]
+      const batch=[]
+      const access=hasGamesPlusAccess()
+      for(const row of rows){
+        const isRestrictedLc=row.lc_id!=null&&!access&&row.lc_restricted
+        if(isRestrictedLc&&(source==='lewdcorner'||(!row.f95_id&&!row.steam_id&&!row.gog_id)))continue
+        const sources=source==='atlas'?[['atlas',row.atlas_tags],['f95',row.f95_tags],...(!isRestrictedLc?[['lewdcorner',row.lc_tags],['lewdcorner',row.lc_prefixes]]:[])]:source==='lewdcorner'?[['lewdcorner',row.tags],['lewdcorner',row.prefixes]]:[[source,row.tags]]
+        batch.push({key:`${source}:${row[idField]}`,title:source==='lewdcorner'?syntheticTitle(source,row[idField]):row.title,metadata:ruleMetadata(row),sources})
+      }
+      if(signal?.aborted)return
+      if(batch.length)yield batch
+      await yieldToLoop()
+      if(rows.length<chunkSize)break
+    }
+  }
+}
+
+// During an index rebuild, use the same rule evaluator and a bound set of
+// catalog keys rather than reimplementing Unicode matching in SQL. Index-ready
+// page hydration supplies only its own keys; a full fallback scan is shared
+// across concurrent count/page calls and expires on any DB mutation or access
+// change. ponytail: short lease for rebuild windows, not a second index.
+const fallbackRuleCache=new WeakMap()
+async function readRuleCatalogMatches(resolver,wanted,keys){
+  const targets=[...new Set(wanted)].sort()
+  if(!resolver.rulesActive||!targets.length)return new Map()
+  const pageKeys=Array.isArray(keys)&&keys.length?keys:undefined
+  const scan=async()=>{
+    const result=new Map(targets.map(tag=>[tag,[]]))
+    for await(const batch of readRuleCatalogProjectionRows({keys:pageKeys}))for(const row of batch){
+      for(const entry of resolver.derivedTags(row.metadata))if(result.has(entry.tag))result.get(entry.tag).push(row.key)
+    }
+    return result
+  }
+  if(pageKeys)return scan()
+  const db=getDb(),stamp=await dbGet('SELECT total_changes() AS changes,(SELECT data_version FROM pragma_data_version) AS version')
+  const signature=JSON.stringify([targets,stamp,hasGamesPlusAccess()])
+  const existing=fallbackRuleCache.get(db)
+  if(existing?.resolver===resolver&&existing.signature===signature&&Date.now()-existing.at<5000)return existing.pending
+  const pending=scan()
+  const entry={resolver,signature,at:Date.now(),pending}
+  fallbackRuleCache.set(db,entry)
+  pending.catch(()=>{if(fallbackRuleCache.get(db)===entry)fallbackRuleCache.delete(db)})
+  return pending
+}
 
 const projectAtlasRow = (row, nowMs, resolver) => {
   const threadUpdatedMs = parseDateToMs(row.thread_updated || row.lc_thread_updated)
@@ -687,7 +787,7 @@ const projectAtlasRow = (row, nowMs, resolver) => {
     row.status ?? null,
     row.censored ?? null,
     row.language ?? null,
-    ...projectedTags(resolver,joinText(row.atlas_tags,row.f95_tags,row.lc_tags,row.lc_prefixes),['atlas',row.atlas_tags],['f95',row.f95_tags],['lewdcorner',row.lc_tags],['lewdcorner',row.lc_prefixes]),
+    ...projectedTags(resolver,row,joinText(row.atlas_tags,row.f95_tags,row.lc_tags,row.lc_prefixes),['atlas',row.atlas_tags],['f95',row.f95_tags],['lewdcorner',row.lc_tags],['lewdcorner',row.lc_prefixes]),
     joinText(title, row.short_name, row.creator, row.engine, row.status, row.category),
     row.f95_site_url || row.lc_site_url || null,
     bestOf(row.f95_rating, row.lc_rating),
@@ -887,13 +987,6 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs, resolver })
     counts[key] = done
   }
 
-  const STEAM_WHERE = `
-    FROM steam_data sd
-    LEFT JOIN atlas_data a ON sd.atlas_id = a.atlas_id
-    WHERE (sd.atlas_id IS NULL OR a.atlas_id IS NULL)
-      AND NOT EXISTS (
-        SELECT 1 FROM atlas_external_steam aes WHERE aes.steam_appid = sd.steam_id
-      )`
 
   await runBranch('steam',
     `SELECT COUNT(*) AS c ${STEAM_WHERE}`,
@@ -916,16 +1009,12 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs, resolver })
         row.local_record_id ?? null, row.local_record_id != null ? 1 : 0,
         title, title, creator, row.engine ?? null, row.category ?? null,
         row.status ?? null, row.censored ?? null, row.language ?? null,
-        ...projectedTags(resolver,joinText(row.tags),['steam',row.tags]), joinText(title, creator, row.engine, row.status, row.category),
+        ...projectedTags(resolver,row,joinText(row.tags),['steam',row.tags]), joinText(title, creator, row.engine, row.status, row.category),
         null, null, null,
         2, null, 2, null, dateTier(releaseMs, now), releaseMs, null, 1, null,
       ]
     }, 'steamRows')
 
-  const GOG_WHERE = `
-    FROM gog_data gd
-    LEFT JOIN atlas_data a ON gd.atlas_id = a.atlas_id
-    WHERE (gd.atlas_id IS NULL OR a.atlas_id IS NULL)`
 
   await runBranch('gog',
     `SELECT COUNT(*) AS c ${GOG_WHERE}`,
@@ -946,16 +1035,12 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs, resolver })
         row.local_record_id ?? null, row.local_record_id != null ? 1 : 0,
         title, title, creator, row.engine ?? null, row.category ?? null,
         row.status ?? null, row.censored ?? null, row.language ?? null,
-        ...projectedTags(resolver,joinText(row.tags),['gog',row.tags]), joinText(title, creator, row.engine, row.status, row.category),
+        ...projectedTags(resolver,row,joinText(row.tags),['gog',row.tags]), joinText(title, creator, row.engine, row.status, row.category),
         row.store_url ?? null, null, null,
         2, null, 2, null, dateTier(releaseMs, now), releaseMs, null, 0, null,
       ]
     }, 'gogRows')
 
-  const LC_WHERE = `
-    FROM lewdcorner_data ld
-    LEFT JOIN atlas_data a ON ld.atlas_id = a.atlas_id
-    WHERE (ld.atlas_id IS NULL OR a.atlas_id IS NULL)`
 
   await runBranch('lewdcorner',
     `SELECT COUNT(*) AS c ${LC_WHERE}`,
@@ -978,7 +1063,7 @@ const rebuildOrphanBranches = async ({ onProgress, chunkSize, nowMs, resolver })
         null, null, null, row.lc_id, null,
         row.local_record_id ?? null, row.local_record_id != null ? 1 : 0,
         title, title, FALLBACK_CREATOR, null, null, null, null, null,
-        ...projectedTags(resolver,joinText(row.tags,row.prefixes),['lewdcorner',row.tags],['lewdcorner',row.prefixes]), joinText(title, FALLBACK_CREATOR),
+        ...projectedTags(resolver,row,joinText(row.tags,row.prefixes),['lewdcorner',row.tags],['lewdcorner',row.prefixes]), joinText(title, FALLBACK_CREATOR),
         row.site_url ?? null, toNumberOrNull(row.rating), toNumberOrNull(row.likes),
         dateTier(tuMs, now), tuMs, dateTier(tpMs, now), tpMs, 2, null, null, 0, null,
       ]
@@ -1124,6 +1209,8 @@ module.exports = {
   rebuildAtlasExternalSteam,
   refreshCatalogIndexForAtlasIds,
   refreshCatalogIndexInstallState,
+  readRuleCatalogProjectionRows,
+  readRuleCatalogMatches,
   LAST_SEEN_ATLAS_ID_KEY,
   LAST_TRACKED_ATLAS_ID_KEY,
   readWatermark,
