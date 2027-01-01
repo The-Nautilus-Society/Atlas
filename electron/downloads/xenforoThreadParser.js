@@ -85,7 +85,7 @@ const {
 // in its place. KIND_MARKERS already knew about it; the parser just was not
 // asking.
 const { classifyGroup } = require("./groupClassifier");
-const { modThreadUrl } = require("./modListingUrl");
+const { modThreadUrl, discoveredModUrl } = require("./modListingUrl");
 
 // ── Sites ────────────────────────────────────────────────────────────────────
 const SITES = {
@@ -726,10 +726,9 @@ function extractPostSections(body) {
   return changelog.join("\n\n").slice(0, 200_000);
 }
 
-// Only explicit mod headings or named mod spoilers in the first post are
-// evidence of a listing. Never treat a download mirror, reply, hidden clone,
-// generic "here" link, or mention inside an unrelated spoiler as a mod.
-function extractModListings(body,threadId) {
+// Known catalog names are evidence anywhere in the first post. Unknown
+// mods still require a dedicated section; generic mirrors are not listings.
+function extractModListings(body,threadId,catalog=[]) {
   body=body.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,'');
   const markers=postHeadings(body);
   const spoilers=[];
@@ -752,9 +751,30 @@ function extractModListings(body,threadId) {
     else sections.push({...heading,end:next?.index??body.length});
   }
   const mods=new Map();
+  const normalize=name=>String(name||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const names=catalog.map(mod=>({...mod,key:normalize(mod.name)})).filter(mod=>mod.key.length>=3);
+  // Prefer the longest whole-name match; duplicate catalog names are
+  // ambiguous and must not silently assign a different user's mod ID.
+  const known=label=>{
+    const key=normalize(label);
+    const matches=names.filter(mod=>(' '+key+' ').includes(' '+mod.key+' ')).sort((a,b)=>b.key.length-a.key.length);
+    return matches[0]&&matches[0].key.length!==matches[1]?.key.length?matches[0]:null;
+  };
+  for(const node of walkElements(body)) {
+    if(node.tag!=='a'||node.hidden)continue;
+    const label=stripTags(node.html).trim(),mod=known(label);
+    if(!mod)continue;
+    const href=node.attrs.href||'';
+    const url=discoveredModUrl(href.startsWith('#post-')?`https://f95zone.to/threads/${threadId}/${href}`:href);
+    if(!url||url===modThreadUrl(`https://f95zone.to/threads/${threadId}/`))continue;
+    const version=label.match(/\s*[\[(]((?:v(?:ersion)?\s*)\d[\w.\-]*)[\])]\s*$/i)?.[1]||'';
+    mods.set(url+'\n'+mod.id,{modId:mod.id,name:mod.name,type:mod.type,url,version});
+    if(mods.size>=100)return [...mods.values()];
+  }
   const add=(label,url)=>{
     const match=label.match(/\s*[\[(]((?:v(?:ersion)?\s*)\d[\w.\-]*)[\])]\s*$/i);
     const name=(match?label.slice(0,match.index):label).trim();
+    if(url&&known(label))return;
     if(name.length<3||name.length>160||/^(?:here|click here|link|mod|thread|download|view|more info|https?:\/\/.*)$/i.test(name))return;
     // Without a direct link be stricter: only short, explicitly named mod
     // list items, not prose, download instructions or keywords in other text.
@@ -818,7 +838,7 @@ function creatorLinkCandidates(body, source, cfg) {
   }
   return [...found.values()].slice(0,20);
 }
-function parseThreadDownloads(html, site = "f95") {
+function parseThreadDownloads(html, site = "f95", modCatalog = []) {
   const cfg = SITES[site] || SITES.f95;
   const out = {
     threadId: null,
@@ -863,9 +883,11 @@ function parseThreadDownloads(html, site = "f95") {
   if(out.loggedIn===true&&out.threadId)out.creatorLinks=creatorLinkCandidates(body,source,cfg);
   if (site === "f95") {
     out.changelog = extractPostSections(body);
-    if (out.loggedIn === true && out.threadId) out.mods = extractModListings(body,out.threadId);
+    if (out.loggedIn === true && out.threadId) out.mods = extractModListings(body,out.threadId,modCatalog);
   }
 
+  // Named catalog mod links are only tracking metadata, never game mirrors.
+  const modUrls=new Set(out.mods.filter(mod=>mod.modId&&mod.url).map(mod=>mod.url));
   const buckets = {
     downloads: out.downloads,
     patches: out.patches,
@@ -994,6 +1016,7 @@ function parseThreadDownloads(html, site = "f95") {
     if (tag !== "a") continue;
     const href = node.attrs.href;
     if (!href) continue;
+    if(modUrls.size&&modUrls.has(discoveredModUrl(href)))continue;
     // A link before any platform line settles it: the held line was a fragment
     // marker after all, so fold it in as one before this link is bucketed.
     flushPendingPart();

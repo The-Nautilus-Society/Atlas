@@ -2,7 +2,7 @@
 
 const fs=require('fs')
 const { withTransaction } = require('./writeLock')
-const { safeModUrl, modThreadUrl } = require('../downloads/modListingUrl')
+const { safeModUrl, modThreadUrl, discoveredModUrl } = require('../downloads/modListingUrl')
 const { compareVersionStrings } = require('../utils/versionCompare')
 const {readLocalVersionScope}=require('./catalogLibraryScope')
 
@@ -19,6 +19,9 @@ const MOD_SCHEMA = [
   'CREATE TABLE IF NOT EXISTS mod_version_keys(record_id INTEGER NOT NULL,version TEXT NOT NULL,installation_key TEXT NOT NULL UNIQUE,PRIMARY KEY(record_id,version))',
   'CREATE TABLE IF NOT EXISTS version_mods(installation_key TEXT NOT NULL,mod_id INTEGER NOT NULL,mod_version TEXT NOT NULL DEFAULT \'\',notes TEXT NOT NULL DEFAULT \'\',updated_at INTEGER NOT NULL,PRIMARY KEY(installation_key,mod_id))',
   'CREATE TABLE IF NOT EXISTS f95_mod_listings(f95_id TEXT NOT NULL,mod_id INTEGER NOT NULL,advertised_version TEXT NOT NULL DEFAULT \'\',fetched_at INTEGER NOT NULL,PRIMARY KEY(f95_id,mod_id))',
+  // One refreshed set per source/title and stable catalog ID. Existing
+  // source_key URLs remain readable until a successful new observation.
+  'CREATE TABLE IF NOT EXISTS f95_mod_listing_urls(f95_id TEXT NOT NULL,mod_id INTEGER NOT NULL,urls TEXT NOT NULL,PRIMARY KEY(f95_id,mod_id))',
   // INSERT also handles REPLACE even when SQLite implicit delete triggers are disabled.
   `CREATE TRIGGER IF NOT EXISTS mod_version_insert AFTER INSERT ON versions BEGIN ${clearVersion('NEW')} ${newVersion} END`,
   `CREATE TRIGGER IF NOT EXISTS mod_version_delete AFTER DELETE ON versions BEGIN ${clearVersion('OLD')} END`,
@@ -48,13 +51,23 @@ const assertRecord = async (db,recordId) => {
 // Discoveries are scoped by the title's real local provider mappings, not a
 // renderer-supplied thread ID. A shared mod can be listed by several games.
 const THREAD_SCOPE = `SELECT CAST(f95_id AS TEXT) FROM f95_zone_mappings WHERE record_id=? AND f95_id>0 UNION SELECT CAST(f.f95_id AS TEXT) FROM atlas_mappings m JOIN f95_zone_data f ON f.atlas_id=m.atlas_id WHERE m.record_id=? AND f.f95_id>0`
-const scopedMods = async (db,recordId) => (await all(db,`SELECT m.id,m.name,m.type,m.url,m.source_key, (SELECT t.url FROM title_mod_urls t WHERE t.record_id=? AND t.mod_id=m.id) AS titleUrl, EXISTS(SELECT 1 FROM title_mods t WHERE t.record_id=? AND t.mod_id=m.id) AS manual,
+const scopedMods = async (db,recordId) => {
+  const links=await all(db,`SELECT l.mod_id,u.urls,m.source_key FROM f95_mod_listings l JOIN mods m ON m.id=l.mod_id LEFT JOIN f95_mod_listing_urls u ON u.f95_id=l.f95_id AND u.mod_id=l.mod_id WHERE l.f95_id IN (${THREAD_SCOPE}) ORDER BY l.f95_id`,[recordId,recordId])
+  const urlsByMod=new Map()
+  for(const {mod_id,urls,source_key} of links) {
+    const existing=urlsByMod.get(mod_id)||[]
+    const observed=urls?JSON.parse(urls):[modThreadUrl(source_key?.split('\n')[0])].filter(Boolean)
+    urlsByMod.set(mod_id,[...new Set([...existing,...observed])])
+  }
+  return (await all(db,`SELECT m.id,m.name,m.type,m.url, (SELECT t.url FROM title_mod_urls t WHERE t.record_id=? AND t.mod_id=m.id) AS titleUrl, EXISTS(SELECT 1 FROM title_mods t WHERE t.record_id=? AND t.mod_id=m.id) AS manual,
   MAX(l.fetched_at) AS fetchedAt, (SELECT x.advertised_version FROM f95_mod_listings x WHERE x.mod_id=m.id AND x.f95_id IN (${THREAD_SCOPE}) ORDER BY x.fetched_at DESC LIMIT 1) AS advertisedVersion
   FROM mods m LEFT JOIN f95_mod_listings l ON l.mod_id=m.id AND l.f95_id IN (${THREAD_SCOPE})
   WHERE l.mod_id IS NOT NULL OR EXISTS(SELECT 1 FROM title_mods t WHERE t.record_id=? AND t.mod_id=m.id)
-  GROUP BY m.id ORDER BY lower(m.name),m.id`,[recordId,recordId,recordId,recordId,recordId,recordId,recordId])).map(({source_key,...mod})=>({
-  ...mod, discoveredUrl:mod.fetchedAt==null?null:modThreadUrl(source_key?.split('\n')[0])
-}))
+  GROUP BY m.id ORDER BY lower(m.name),m.id`,[recordId,recordId,recordId,recordId,recordId,recordId,recordId])).map(mod=>{
+    const discoveredUrls=urlsByMod.get(mod.id)||[]
+    return {...mod,discoveredUrls,discoveredUrl:discoveredUrls[0]||null}
+  })
+}
 
 // The renderer receives an opaque key and must return it when marking a
 // version, so a stale rowid or a re-registered same-name build cannot inherit.
@@ -180,18 +193,28 @@ async function setVersionMod(db,input={}) {
 async function saveDiscoveredMods(db,threadId,listings,fetchedAt=Date.now()) {
   if (!/^[1-9]\d*$/.test(String(threadId))||!Array.isArray(listings)||!listings.length) return false
   return withTransaction('mods.discovered',(sql,params)=>run(db,sql,params),async()=>{
+    const observed=new Map()
     for (const item of listings.slice(0,100)) {
-      const name=text(item.name,160),url=item.url?modThreadUrl(item.url):null
+      const name=text(item.name,160),url=item.url?(validId(item.modId)?discoveredModUrl(item.url):modThreadUrl(item.url)):null
       if (!name||(item.url&&!url)||url===modThreadUrl(`https://f95zone.to/threads/${threadId}/`)) continue
       // Generic unlinked mod names are distinct by source game thread. A
       // direct shared mod thread/post reference can be reused across titles.
       const sourceKey=(url||'f95:'+threadId)+'\n'+name.toLowerCase()
-      const existing=await one(db,'SELECT id FROM mods WHERE source_key=?',[sourceKey])||await findNamedMod(db,name,url)
+      const catalogMatch=validId(item.modId)?await one(db,'SELECT id FROM mods WHERE id=? AND lower(name)=lower(?)',[item.modId,name]):null
+      if(validId(item.modId)&&!catalogMatch)continue
+      const existing=catalogMatch||await one(db,'SELECT id FROM mods WHERE source_key=?',[sourceKey])||await findNamedMod(db,name,url)
       const modId=existing?.id||(await run(db,'INSERT INTO mods(name,type,url,source_key) VALUES(?,?,?,?)',[name,text(item.type,80)||'Other',null,sourceKey])).id
-      if (existing) await run(db,'UPDATE mods SET source_key=? WHERE id=? AND source_key IS NULL',[sourceKey,modId])
+      if (existing&&!catalogMatch) await run(db,'UPDATE mods SET source_key=? WHERE id=? AND source_key IS NULL',[sourceKey,modId])
+      const prior=await one(db,'SELECT fetched_at FROM f95_mod_listings WHERE f95_id=? AND mod_id=?',[String(threadId),modId])
+      if(prior&&prior.fetched_at>fetchedAt)continue
+      if(!observed.has(modId))observed.set(modId,new Set())
+      if(url)observed.get(modId).add(url)
       await run(db,`INSERT INTO f95_mod_listings(f95_id,mod_id,advertised_version,fetched_at) VALUES(?,?,?,?) ON CONFLICT(f95_id,mod_id) DO UPDATE SET advertised_version=CASE WHEN excluded.advertised_version<>'' THEN excluded.advertised_version ELSE f95_mod_listings.advertised_version END,fetched_at=excluded.fetched_at WHERE excluded.fetched_at>=f95_mod_listings.fetched_at`,[String(threadId),modId,text(item.version,120),fetchedAt])
     }
-    return true
+    // Replace positively observed URL sets atomically, not one link at a
+    // time. An empty/unrecognized snapshot still preserves past evidence.
+    for(const [modId,urls] of observed) if(urls.size) await run(db,`INSERT INTO f95_mod_listing_urls(f95_id,mod_id,urls) VALUES(?,?,?) ON CONFLICT(f95_id,mod_id) DO UPDATE SET urls=excluded.urls`,[String(threadId),modId,JSON.stringify([...urls])])
+    return observed.size>0
   },{immediate:true})
 }
 

@@ -225,6 +225,7 @@ let installAfterDownload = false
 let activeAppUpdateBranch = null
 let windowsStage = null
 let windowsStageAbort = null
+let selectedWindowsStageAbort = null
 let cachingWindowsManifest = false
 
 // Data always lives beside the executable. There is no AppData fallback: the old
@@ -708,6 +709,10 @@ function getUpdateFooterAction(status) {
 }
 
 function sendUpdateStatus(status, source = 'unknown') {
+  // An independent latest-version check cannot replace the progress/target
+  // of an exact signed release already selected from the changelog.
+  if(selectedWindowsStageAbort&&!selectedWindowsStageAbort.signal.aborted&&
+      !source.startsWith('selected-zip-')&&source!=='signed-zip-restart'&&source!=='update-branch-changed')return
   const previousStatus = lastUpdateStatus?.status || 'idle'
   const nextStatus = status.status || 'idle'
   lastUpdateStatus = { ...status, branch: activeAppUpdateBranch || getConfiguredAppUpdateBranch() }
@@ -978,11 +983,12 @@ function selectedReleaseContext() {
   const branch=getConfiguredAppUpdateBranch()
   return {supported:WINDOWS_STAGED_ENABLED&&process.platform==='win32'&&process.arch==='x64'&&app.isPackaged,
     reason:'Exact-version installation requires the signed Windows x64 updater. Check for updates to install the latest release.',
-    currentVersion:app.getVersion(),branch,baseline:getInstalledVersionForBranch(branch)}
+    currentVersion:app.getVersion(),branch,baseline:getInstalledVersionForBranch(branch),
+    busy:Boolean(selectedWindowsStageAbort&&!selectedWindowsStageAbort.signal.aborted)}
 }
 
-// The renderer supplies a version only. Re-fetch official metadata, secure
-// user confirmation and perform the same signed staging/cold backup as latest.
+// The explicit Install & restart card is consent, like the normal updater.
+// Re-fetch official metadata and perform the same signed staging/cold backup.
 async function installSelectedWindowsRelease(ctx,version) {
   const context=selectedReleaseContext()
   const reason=selectedReleaseReason(context,version)
@@ -990,30 +996,36 @@ async function installSelectedWindowsRelease(ctx,version) {
   if(windowsStageAbort||hasPendingAppUpdate(path.dirname(process.execPath)))return {success:false,error:'Finish the pending Atlas update first.'}
   const controller=new AbortController()
   windowsStageAbort=controller
+  selectedWindowsStageAbort=controller
+  let lastProgress=0
+  sendUpdateStatus({status:'downloading',version,percent:0},'selected-zip-start')
   const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(30*60*1000)])
   const isCurrent=()=>windowsStageAbort===controller&&!signal.aborted&&app.getVersion()===context.currentVersion&&
     activeAppUpdateBranch===context.branch&&getConfiguredAppUpdateBranch()===context.branch&&
     getInstalledVersionForBranch(context.branch)===context.baseline&&!hasPendingAppUpdate(path.dirname(process.execPath))
   try {
-    return await installSelectedRelease({context,version,isCurrent,
+    const result=await installSelectedRelease({context,version,isCurrent,
       preflight:()=>{if(updateMaintenanceBusy(ctx))throw Error('Finish active imports, inspections or database maintenance before restarting.')},
       verify:(target,branch)=>verifyOfficialRelease({repoUrl:appRepo.repoUrl,version:target,branch,
         signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])}),
-      confirm:async(target,selected)=>{
-        const answer=await dialog.showMessageBox({
-          type:'question',title:'Install Atlas v'+target,
-          message:'Install Atlas v'+target+' ('+selected.branch+')?',
-          detail:'Installed version: v'+selected.currentVersion+'. Atlas will download and verify this exact version, back up your library and restart. Your update channel stays unchanged.',
-          buttons:['Cancel','Install v'+target],defaultId:0,cancelId:0,noLink:true
-        })
-        return answer.response===1
-      },
       stage:(target,branch,baseline)=>stageWindowsRelease({installExe:process.execPath,currentVersion:context.currentVersion,
         nextVersion:target,nextChannel:branch,baseline,publicKey:loadWindowsUpdatePin(),repoUrl:appRepo.repoUrl,
-        signal,requireActivationProtocol:true,cacheDir:dataDir}),
+        signal,requireActivationProtocol:true,cacheDir:dataDir,
+        onProgress:({phase,bytes,total})=>{
+          const now=Date.now()
+          if(now-lastProgress<250&&phase==='downloading')return
+          lastProgress=now
+          if(isCurrent())sendUpdateStatus({status:'downloading',version:target,percent:phase==='downloading'?bytes*100/total:phase==='metadata'?0:100},'selected-zip-'+phase)
+        }}),
       activate:(staged,baseline,valid)=>activateWindowsUpdate(ctx,staged,baseline,valid)
     })
-  } finally {if(windowsStageAbort===controller)windowsStageAbort=null}
+    if(!result?.success&&activeAppUpdateBranch===context.branch&&!controller.signal.aborted)
+      sendUpdateStatus({status:'error',version,error:result?.error||'Could not install this selected release.'},'selected-zip-failed')
+    return result
+  } finally {
+    if(windowsStageAbort===controller)windowsStageAbort=null
+    if(selectedWindowsStageAbort===controller)selectedWindowsStageAbort=null
+  }
 }
 
 // The old process closes normally; the next cold process creates a verified
@@ -1034,7 +1046,7 @@ function updateMaintenanceBusy(ctx) {
 
 async function activateWindowsUpdate(ctx,staged,baseline,valid) {
   if (updateMaintenanceBusy(ctx)) return { success: false, error: 'Finish active imports, inspections or database maintenance before restarting.' }
-  // Only explicit latest-install actions or a natively confirmed exact
+  // Only explicit latest-install actions or an explicit exact release
   // selection reach here. The download-only action never activates.
   const manager = require('./downloads/downloadManager')
   if (updateMaintenanceBusy(ctx) || !valid() || !manager.beginUpdateMaintenance()) return { success: false, error: 'Atlas has active work or the selected update changed. Wait for it to finish and try again.' }

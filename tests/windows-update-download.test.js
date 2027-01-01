@@ -119,7 +119,6 @@ test('selected signed version stages and schedules exactly that version, not an 
     assets:[f.archiveName,f.archiveName+'.staged.json',f.archiveName+'.staged.sig'].map(name=>({name,state:'uploaded',size:f.assets.get(name).length}))}
   const input={context,version:f.version,isCurrent:()=>true,
     verify:(version,branch)=>verifyOfficialRelease({repoUrl:o.repoUrl,version,branch,fetch:async()=>new Response(JSON.stringify(metadata))}),
-    confirm:async version=>version===f.version,
     stage:(version,branch,baseline)=>stageWindowsRelease({...o,nextVersion:version,nextChannel:branch,baseline,requireActivationProtocol:true}),
     activate:async(staged,baseline)=>{
       scheduleRequest({install:f.install,workspace:staged.workspace,currentVersion:o.currentVersion,nextVersion:staged.version,baseline,key:o.publicKey})
@@ -153,7 +152,7 @@ test('rejected exact stages delete only their own unchanged, unscheduled workspa
   fs.writeFileSync(path.join(unrelated,'keep'),'unrelated')
   const pending=path.join(f.install,'.atlas-update-pending.json')
   let staged, stageCalls=0
-  const input={context,version:f.version,isCurrent:()=>true,verify:async()=>{},confirm:async()=>true,
+  const input={context,version:f.version,isCurrent:()=>true,verify:async()=>{},
     stage:async()=>{stageCalls++;staged=await stageWindowsRelease(o);return staged},
     activate:async()=>({success:false,error:'busy'})}
   const workspaceNames=()=>fs.readdirSync(f.install).filter(n=>n.startsWith('.atlas-update-'))

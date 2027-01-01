@@ -52,9 +52,9 @@ async function verifyOfficialRelease({repoUrl,version,branch,fetch=globalThis.fe
       !Number.isFinite(Date.parse(release.published_at))||!hasStagedWindowsAssets(release,version))throw Error('This release does not have a complete official Windows signed package.')
 }
 
-// Keep the exact target captured through native confirmation, staging and
+// Keep the exact target captured through explicit card selection, staging and
 // activation; ordinary latest checks may continue without replacing it.
-async function installSelectedRelease({context,version,verify,confirm,stage,activate,isCurrent,preflight}) {
+async function installSelectedRelease({context,version,verify,stage,activate,isCurrent,preflight}) {
   const reason=selectedReleaseReason(context,version)
   if(reason)return {success:false,error:reason}
   let staged, activated=false
@@ -62,9 +62,8 @@ async function installSelectedRelease({context,version,verify,confirm,stage,acti
     preflight?.()
     await verify(version,context.branch)
     if(!isCurrent())throw Error('Update channel or installation state changed.')
-    if(!await confirm(version,context))return {success:false,cancelled:true}
-    if(!isCurrent())throw Error('Update channel or installation state changed.')
     preflight?.()
+    if(!isCurrent())throw Error('Update channel or installation state changed.')
     staged=await stage(version,context.branch,context.baseline)
     if(staged?.version!==version||staged?.channel!==context.branch||!isCurrent())throw Error('Selected release changed during verification.')
     const result=await activate(staged,context.baseline,isCurrent)

@@ -52,7 +52,7 @@ function ReleaseCard({ release, installed, selection, onInstall, busy }) {
         <span className="ml-auto"><ReleaseLink version={version} /></span>
         {!current&&<button type="button" aria-label={'Install v'+version} title={installReason||'Install this exact release, back up and restart'}
           className="rounded bg-accent px-2 py-1 text-xs text-white disabled:bg-tertiary disabled:text-muted disabled:opacity-60"
-          disabled={!!installReason||!!busy} onClick={()=>onInstall(version)}>{busy===version?'Verifying…':'Install this version'}</button>}
+          disabled={!!installReason||!!busy} onClick={()=>onInstall(version)}>{busy===version?'Verifying…':'Install & restart'}</button>}
       </div>
       {!current&&selection?.supported&&installReason&&<p className="text-xs text-muted mt-1">{installReason}</p>}
       {(title || lead) && <p className="mt-1 break-words font-semibold">{title || entryText(lead)}</p>}
@@ -83,7 +83,7 @@ function BundledCard({ title, entries }) {
   )
 }
 
-export default function AppChangelog({ view, installed, onClose, onCheck, onReplayTour, onShowReleaseNotes }) {
+export default function AppChangelog({ view, installed, onClose, onCheck, onReplayTour, onShowReleaseNotes, updateBusy=false, updateVersion }) {
   const [tab, setTab] = useState('changelog')
   const [channel, setChannel] = useState('all')
   const [fromInstalled, setFromInstalled] = useState(false)
@@ -93,7 +93,8 @@ export default function AppChangelog({ view, installed, onClose, onCheck, onRepl
   const [installing,setInstalling]=useState(null)
   const [installMessage,setInstallMessage]=useState('')
   const target = view.target
-  useEscapeKey(()=>{if(!installing)onClose()}, true)
+  const busy=installing||(updateBusy?(updateVersion||true):null)
+  useEscapeKey(onClose, true)
 
   useEffect(()=>{
     let active=true
@@ -101,9 +102,10 @@ export default function AppChangelog({ view, installed, onClose, onCheck, onRepl
     return ()=>{active=false}
   },[])
 
-  // Keep the overlay open while the native confirmation and exact signed
-  // download run; a successful activation restarts the current installation.
+  // The main-process update continues independently of this dismissible
+  // overlay, and its progress is also shown in the main update controls.
   const installVersion=async version=>{
+    if(busy)return
     setInstalling(version);setInstallMessage('')
     try{
       const result=await window.electronAPI.installSelectedAppRelease(version)
@@ -159,23 +161,23 @@ export default function AppChangelog({ view, installed, onClose, onCheck, onRepl
   const installedLabel = installed ? 'v' + versionText(installed) : null
 
   return (
-    <div className="fixed inset-0 z-[2810] flex items-center justify-center bg-black/60 p-3 sm:p-4" onClick={()=>{if(!installing)onClose()}} role="presentation">
+    <div className="fixed inset-0 z-[2810] flex items-center justify-center bg-black/60 p-3 sm:p-4" onClick={onClose} role="presentation">
       <section role="dialog" aria-modal="true" aria-labelledby="app-changelog-title" onClick={(event) => event.stopPropagation()}
         className="flex max-h-[90vh] w-full max-w-[52rem] flex-col rounded-cardTheme border border-border bg-secondary text-text shadow-2xl">
         <header className="border-b border-border px-4 py-3">
           <div className="flex items-center justify-between gap-3">
             <h2 id="app-changelog-title" className="text-lg font-semibold">{target ? 'What’s New' : 'Atlas Changelog'}</h2>
             <button type="button" autoFocus className="rounded px-2 py-1 text-xl leading-none text-muted hover:bg-tertiary hover:text-text"
-              aria-label="Close changelog" disabled={!!installing} onClick={onClose}>×</button>
+              aria-label="Close changelog" onClick={onClose}>×</button>
           </div>
           <div className="mt-2 flex gap-1" role="tablist" aria-label="Atlas information">
             {['changelog','about'].map(name=><button type="button" role="tab" key={name} id={`atlas-${name}-tab`}
               aria-controls={`atlas-${name}-panel`} aria-selected={tab===name}
               tabIndex={tab===name ? 0 : -1}
               className={'rounded px-3 py-1.5 text-sm capitalize '+(tab===name?'bg-accent text-white':'bg-tertiary hover:bg-primary')}
-              disabled={!!installing} onClick={()=>setTab(name)}
+              onClick={()=>setTab(name)}
               onKeyDown={event=>{
-                if(installing||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
+                if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
                 event.preventDefault()
                 const next=event.key==='Home'?'changelog':event.key==='End'?'about':name==='changelog'?'about':'changelog'
                 setTab(next)
@@ -210,15 +212,15 @@ export default function AppChangelog({ view, installed, onClose, onCheck, onRepl
           {loading && <p role="status" className="text-muted">Loading release notes…</p>}
           {!loading && !usableHistory && !target && <p role="status" className="text-muted">Couldn’t load release history. Showing bundled notes.</p>}
           {result?.error && <p role="status" className="text-muted">Couldn’t load notes for this update. You can still open its release page.</p>}
-          {!loading && (usableHistory ? releases.map(release => <ReleaseCard key={release.version} release={release} installed={installed} selection={selection} onInstall={installVersion} busy={installing} />)
+          {!loading && (usableHistory ? releases.map(release => <ReleaseCard key={release.version} release={release} installed={installed} selection={selection} onInstall={installVersion} busy={busy} />)
             : sections.map((section, i) => <BundledCard key={i} {...section} />))}
           {!loading && usableHistory && !releases.length && <p>No releases match these filters.</p>}
           {!loading && target && !usableHistory && result?.sections?.length === 0 && <p>No changelog entries were recorded between these builds.</p>}
         </div>
         <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-border px-4 py-3 text-sm">
-          {(installing||installMessage)&&<p role="status" className="mr-auto break-words text-muted">{installing?'Installing v'+installing+': confirm, download and verify…':installMessage}</p>}
+          {(busy||installMessage)&&<p role="status" className="mr-auto break-words text-muted">{busy?typeof busy==='string'?'Installing v'+busy+': download, verify, back up and restart…':'Update in progress…':installMessage}</p>}
           {target ? <ReleaseLink version={target}>Open release page</ReleaseLink>
-            : <button type="button" className="rounded bg-tertiary px-3 py-1" disabled={!!installing} onClick={onCheck}>Check for updates</button>}
+            : <button type="button" className="rounded bg-tertiary px-3 py-1" disabled={!!busy} onClick={onCheck}>Check for updates</button>}
         </footer></>}
       </section>
     </div>
