@@ -23,13 +23,14 @@
 // anyway should not vanish from Browse because of an old entry.
 const BLACKLIST_ID_COLUMNS = ['atlas_id', 'f95_id', 'lc_id', 'steam_id', 'gog_id']
 
-const buildBlacklistExclusionSql = (alias, installedExpr) => {
+const buildBlacklistExclusionSql = (alias, installedExpr, creatorIdentity) => {
   const probes = BLACKLIST_ID_COLUMNS.map((column) =>
     `NOT EXISTS (SELECT 1 FROM blacklist_entries bl WHERE bl.${column} IS NOT NULL AND bl.${column} = ${alias}.${column})`)
   // Creator keys share the existing unique identity index. Match the whole
   // normalized creator label (SQLite ASCII case-fold + the JS trim() space set).
   const trimSpaces = 'CHAR(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)'
   probes.push(`NOT EXISTS (SELECT 1 FROM blacklist_entries bl WHERE bl.identity_key = 'creator:' || LOWER(TRIM(${alias}.creator, ${trimSpaces})))`)
+  if(creatorIdentity)probes.push(`NOT EXISTS (SELECT 1 FROM blacklist_entries bl WHERE bl.identity_key = (${creatorIdentity}))`)
   return `(${installedExpr} OR (${probes.join(' AND ')}))`
 }
 

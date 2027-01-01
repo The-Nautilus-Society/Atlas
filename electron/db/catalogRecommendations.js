@@ -4,6 +4,8 @@ const { readCatalogLibraryScope } = require('./catalogLibraryScope')
 const { splitTagSources } = require('./tagTokens')
 const {readCanonicalTagSnapshot,canonicalGameTags}=require('./canonicalTags')
 const {readLocalRuleRows}=require('./metadataTagRulePreview')
+const {readCreatorSnapshot}=require('./creatorIdentity')
+const {catalogCreatorProjection}=require('./creatorProjection')
 const { PERSONAL_RATING_COLUMNS } = require('./ratingCategories')
 const { normalizeWeights } = require('../config/recommendationPresets')
 const defaults = normalizeWeights()
@@ -33,18 +35,35 @@ const affinityWeight = (favorite, rating, weights = defaults, installed = true) 
   return base + (favorite ? 8 * weights.favoriteWeight : 0)
 }
 
-const localFeatures = (db, ids = null) => all(db, `SELECT g.record_id, g.creator, g.engine, g.is_favorite,
+const localFeatures = (db, ids = null, active = false) => {
+  const creator=active?catalogCreatorProjection("'local:'||g.record_id",'g.creator'):null
+  return all(db, `SELECT g.record_id, g.creator, g.engine, g.is_favorite,
+  ${creator?`${creator.identity} AS creatorIdentity,${creator.creatorId} AS creatorId,`:''}
   ${PERSONAL_RATING_COLUMNS.map(column => 'r.'+column).join(',')}, o.tags AS override_tags,
   (SELECT GROUP_CONCAT(t.tag) FROM tag_mappings m JOIN tags t ON t.tag_id=m.tag_id
     WHERE m.record_id=g.record_id) AS local_tags
   FROM games g LEFT JOIN game_personal_ratings r ON r.record_id=g.record_id
   LEFT JOIN game_metadata_overrides o ON o.record_id=g.record_id
+  ${creator?.joins||''}
   ${ids ? 'WHERE g.record_id IN (SELECT value FROM json_each(?))' : ''}`, ids ? [JSON.stringify([...ids])] : [])
+}
 
-const projectedFeatures = (db, keys) => all(db, `SELECT catalog_key, creator, engine, tags_filter, tags_text
-  FROM catalog_index WHERE catalog_key IN (SELECT value FROM json_each(?))
-  ORDER BY CASE WHEN catalog_key LIKE 'atlas:%' THEN 0 ELSE 1 END, catalog_key`,
-  [JSON.stringify([...keys])])
+const projectedFeatures = (db, keys, active = false) => {
+  const creator=active?catalogCreatorProjection('ci.catalog_key','ci.creator'):null
+  return all(db, `SELECT ci.catalog_key,ci.creator,ci.engine,ci.tags_filter,ci.tags_text
+    ${creator?`,${creator.identity} AS creatorIdentity`:''}
+    FROM catalog_index ci ${creator?.joins||''}
+    WHERE ci.catalog_key IN (SELECT value FROM json_each(?))
+    ORDER BY CASE WHEN ci.catalog_key LIKE 'atlas:%' THEN 0 ELSE 1 END, ci.catalog_key`,
+    [JSON.stringify([...keys])])
+}
+
+const candidateFeatures=(db,active)=>{
+  const creator=active?catalogCreatorProjection('ci.catalog_key','ci.creator'):null
+  return all(db,`SELECT ci.catalog_key,ci.tags_filter,ci.creator,ci.engine,ci.likes_best,
+    ci.release_date_ms,ci.thread_publish_ms ${creator?`,${creator.identity} AS creatorIdentity`:''}
+    FROM catalog_index ci ${creator?.joins||''}`)
+}
 
 const featureTags=(row,local,resolver)=>{
   if(!resolver?.active)return splitTagSources(row?.tags_filter,local?.local_tags,local?.override_tags)
@@ -55,7 +74,9 @@ const featureTags=(row,local,resolver)=>{
   return [...new Set([...splitTagSources(row?.tags_filter),...resolver.canonicalize(['local',localOnly]).map(entry=>entry.tag)])]
 }
 const features = (row, local, resolver) => ({
-  creator: normalizeCreator(row?.creator) || normalizeCreator(local?.creator),
+  creator: row?.creatorIdentity !== undefined || local?.creatorIdentity !== undefined
+    ? (local?.creatorId ? local.creatorIdentity : row?.creatorIdentity || local?.creatorIdentity)
+    : normalizeCreator(row?.creator) || normalizeCreator(local?.creator),
   engine: normalizeCreator(row?.engine) || normalizeCreator(local?.engine),
   tags:featureTags(row,local,resolver),
 })
@@ -64,17 +85,17 @@ const features = (row, local, resolver) => ({
 // identity (prefer Atlas; collapse aliases across entries). Creator hides are
 // hard filters, not votes against every title/tag made by that creator.
 const readBlacklistedFeatures = async db => {
-  const exists = await all(db, "SELECT EXISTS(SELECT 1 FROM blacklist_entries WHERE identity_key NOT LIKE 'creator:%') AS present")
+  const exists = await all(db, "SELECT EXISTS(SELECT 1 FROM blacklist_entries WHERE source <> 'creator') AS present")
   if (!exists[0]?.present) return []
   const matches = BLACKLIST_ID_COLUMNS.map(column => `
     SELECT b.identity_key, ci.catalog_key FROM blacklist_entries b
       JOIN catalog_index ci ON ci.${column}=b.${column}
-      WHERE b.identity_key NOT LIKE 'creator:%'`)
+      WHERE b.source <> 'creator'`)
   // Older provider-only entries may now resolve through a linked Steam season.
   matches.push(`SELECT b.identity_key, ci.catalog_key FROM blacklist_entries b
     JOIN atlas_external_steam a ON a.steam_appid=b.steam_id AND a.is_dlc=0
     JOIN catalog_index ci ON ci.catalog_key='atlas:' || a.atlas_id
-    WHERE b.identity_key NOT LIKE 'creator:%'`)
+    WHERE b.source <> 'creator'`)
   return all(db, `WITH matches AS (${matches.join(' UNION ')}),
     chosen AS (SELECT catalog_key, ROW_NUMBER() OVER (PARTITION BY identity_key
       ORDER BY CASE WHEN catalog_key LIKE 'atlas:%' THEN 0 ELSE 1 END, catalog_key) AS preference
@@ -88,15 +109,17 @@ const readBlacklistedFeatures = async db => {
 // exist; imported local titles may supply their own tags and creator.
 // Snapshot raw inputs separately so draft changes do not repeatedly query
 // the full catalog or replace the saved profile.
-const readAffinityInputs=async db=>{
+const readAffinityInputs=async(db,creatorSnapshot)=>{
+  const {active}=creatorSnapshot||await readCreatorSnapshot(db)
   const scope=await readCatalogLibraryScope(db,{validate:true,indexedAliases:true,excludeWishlist:true,includeUnmapped:true})
   const {resolver}=await readCanonicalTagSnapshot(db)
-  const [localRows,rows,blacklisted,ruleRows]=await Promise.all([localFeatures(db),projectedFeatures(db,new Set([...scope.recordsByKey.keys(),...scope.wishlistKeys])),readBlacklistedFeatures(db),resolver.rulesActive?readLocalRuleRows(db):[]])
+  const [localRows,rows,blacklisted,ruleRows]=await Promise.all([localFeatures(db,null,active),projectedFeatures(db,new Set([...scope.recordsByKey.keys(),...scope.wishlistKeys]),active),readBlacklistedFeatures(db),resolver.rulesActive?readLocalRuleRows(db):[]])
   const byRecord=new Map(ruleRows.map(row=>[row.record_id,row]))
-  return {scope,localRows:localRows.map(row=>({...row,ruleRow:byRecord.get(row.record_id)})),rows,blacklisted}
+  return {scope,localRows:localRows.map(row=>({...row,ruleRow:byRecord.get(row.record_id)})),rows,blacklisted,creatorActive:active}
 }
 const readAffinity=async(db,preferences,explicitTags,inputs,signal)=>{
-  const {scope,localRows,rows,blacklisted}=inputs||await readAffinityInputs(db)
+  const affinityInputs=inputs||await readAffinityInputs(db)
+  const {scope,localRows,rows,blacklisted}=affinityInputs
   const {resolver}=await readCanonicalTagSnapshot(db)
   // Emphasize specified categories only when actually rated, preserving the
   // original average when both multipliers are 1 and never treating 0 as a vote.
@@ -162,7 +185,7 @@ const readAffinity=async(db,preferences,explicitTags,inputs,signal)=>{
       weights.negativeTags.set(tag, (weights.negativeTags.get(tag) || 0) + 0.15 / tags.length)
     }
   }
-  return weightProfile(db, weights, preferences,explicitTags,inputs,signal)
+  return weightProfile(db, weights, preferences,explicitTags,affinityInputs,signal)
 }
 
 // Intersect normalized catalog tags with sparse example postings in memory.
@@ -176,8 +199,7 @@ const readRecommendationScores = async (db, patterns, rarity, tagWeights, creato
       postings.get(tag).push([i, strength * rarity.get(tag) / sum])
     }
   })
-  const candidates = inputs?.candidates||await all(db, `SELECT catalog_key,tags_filter,creator,engine,likes_best,
-    release_date_ms,thread_publish_ms FROM catalog_index`)
+  const candidates = inputs?.candidates||await candidateFeatures(db,inputs?.creatorActive)
   const scores = Object.create(null)
   const overlap = new Float64Array(patterns.length)
   const tags = new Map(Object.entries(tagWeights))
@@ -206,7 +228,7 @@ const readRecommendationScores = async (db, patterns, rarity, tagWeights, creato
     // ownership; normalize the aggregate so huge libraries cannot swamp them.
     const example = preferences.exampleWeight * best / (1 + preferences.extraTagPenalty * extraTags)
     const affinity = preferences.tagAffinity * Math.max(-1, Math.min(1, aggregate / ((1 + 0.12 * extraTags) * tagScale)))
-      + preferences.creatorAffinity * (creators.get(normalizeCreator(row.creator)) || 0) / creatorScale
+      + preferences.creatorAffinity * (creators.get(row.creatorIdentity!==undefined?row.creatorIdentity:normalizeCreator(row.creator)) || 0) / creatorScale
       + preferences.engineAffinity * (engines.get(normalizeCreator(row.engine)) || 0) / engineScale
     // Online ratings have no reliable review counts in the synced catalog;
     // a perfect score from one or two reviews must not boost recommendations.
@@ -277,16 +299,17 @@ const previewInputs=new WeakMap()
 // Cache raw eligible catalog rows and the real tie-break order for a short
 // lease. Recompute scores from actual draft weights without persistent writes.
 async function getDraftRecommendationKeys(db,filters,inputWeights,signal){
-  const key=JSON.stringify(filters)
+  const creatorSnapshot=await readCreatorSnapshot(db)
+  const key=JSON.stringify([filters,creatorSnapshot.revision])
   let entry=previewInputs.get(db)
   if(!entry||entry.key!==key||Date.now()>=entry.expires){
     entry={key,expires:Infinity,promise:(async()=>{
-      const inputs=await readAffinityInputs(db)
+      const inputs=await readAffinityInputs(db,creatorSnapshot)
       const {queryCatalogIndex}=require('./catalogIndex')
       const {keys}=await queryCatalogIndex({filters,scope:inputs.scope,limit:2147483647})
       const eligible=new Set(keys)
       const [rows,counts,[{total}]]=await Promise.all([
-        all(db,`SELECT catalog_key,tags_filter,creator,engine,likes_best,release_date_ms,thread_publish_ms FROM catalog_index`),
+        candidateFeatures(db,creatorSnapshot.active),
         all(db,'SELECT tag,COUNT(*) AS frequency FROM catalog_index_tags GROUP BY tag'),
         all(db,'SELECT COUNT(*) AS total FROM catalog_index'),
       ])
@@ -306,15 +329,19 @@ async function getDraftRecommendationKeys(db,filters,inputWeights,signal){
 // A newly blacklisted/unblacklisted title should influence the next ranked
 // window even if the ordinary affinity lease has not expired.
 const invalidateAffinityProfile = db => {profiles.delete(db);previewInputs.delete(db)}
-const getAffinityProfile = async (db, refresh = false, inputWeights = defaults, tagSnapshot=null) => {
+const getAffinityProfile = async (db, refresh = false, inputWeights = defaults, tagSnapshot=null,creatorSnapshot=null) => {
   const weights = normalizeWeights(inputWeights)
   const snapshot = tagSnapshot || await readTagPreferenceSnapshot(db)
-  const key = JSON.stringify([weights,snapshot.key])
+  const creator=creatorSnapshot||await readCreatorSnapshot(db)
+  const key = JSON.stringify([weights,snapshot.key,creator.revision])
   let byWeight = profiles.get(db)
   if (!byWeight) profiles.set(db, byWeight = new Map())
   const old = byWeight.get(key)
   if (!refresh && old && old.expires > Date.now()) return old.promise
-  const entry = {expires: Infinity, promise: readAffinity(db, weights, snapshot.scores)}
+  const entry = {expires: Infinity, promise: readAffinityInputs(db,creator).then(inputs=>readAffinity(db,weights,snapshot.scores,inputs)).then(async profile=>{
+    if((await readCreatorSnapshot(db)).revision!==creator.revision)throw Error('Creator mappings changed during ranking')
+    return profile
+  })}
   byWeight.delete(key)
   byWeight.set(key, entry)
   // Bound the transient profiles; the active Browse cache is persisted
@@ -341,8 +368,9 @@ const readRelatedProfile = async (db, scope, identity, mode) => {
   for (const [key, ids] of scope.recordsByKey) {
     if ([...ids].some(id => linkedRecords.has(id))) keys.add(key)
   }
-  const rows = await projectedFeatures(db, keys)
-  const local = linkedRecords.size ? (await localFeatures(db, linkedRecords))[0] : null
+  const {active}=await readCreatorSnapshot(db)
+  const rows = await projectedFeatures(db, keys,active)
+  const local = linkedRecords.size ? (await localFeatures(db, linkedRecords,active))[0] : null
   const source = rows[0]
   if (!source && !local) return null
   const {resolver}=await readCanonicalTagSnapshot(db)
@@ -360,7 +388,7 @@ const readRelatedProfile = async (db, scope, identity, mode) => {
 // Use the existing indexed catalog and sparse tag postings to score before
 // LIMIT, not a sorting pass over an arbitrary first page. Counts and eligibility
 // remain on the original catalog WHERE path. The temporary CTE is query-local.
-const rankingSql = ranking => {
+const rankingSql = (ranking,creatorProjection) => {
   if (!ranking) return {withSql: '', joins: '', condition: '', params: [], whereParams: [], order: ''}
   if (ranking.mode === 'cached') return {
     withSql: '', joins: ' LEFT JOIN catalog_recommendation_scores rs ON rs.generation=? AND rs.catalog_key=ci.catalog_key',
@@ -372,13 +400,14 @@ const rankingSql = ranking => {
     condition: '', params: [JSON.stringify(ranking.scores || {})], whereParams: [], order: 'COALESCE(personal.score,0) DESC, ',
   }
   const {mode, creator, excludeKeys, tagWeights = {}} = ranking
+  const creatorMatch=creatorProjection?.identity||creatorExpr
   const conditions = []
   const whereParams = []
   if (mode === 'creator' || mode === 'similar') {
     conditions.push('ci.catalog_key NOT IN (SELECT value FROM json_each(?))')
     whereParams.push(JSON.stringify(excludeKeys))
     if (creator) {
-      conditions.push(mode === 'creator' ? `${creatorExpr} = ?` : `COALESCE(${creatorExpr}, '') <> ?`)
+      conditions.push(mode === 'creator' ? `${creatorMatch} = ?` : `COALESCE(${creatorMatch}, '') <> ?`)
       whereParams.push(creator)
     }
   }

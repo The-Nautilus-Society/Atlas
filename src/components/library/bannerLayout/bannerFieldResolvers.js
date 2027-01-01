@@ -186,7 +186,7 @@ export const resolveBannerField = (fieldId, game = {}) => {
     case 'title':
       return { value: getGameTitle(game), visible: true }
     case 'creator': {
-      const ownCreator = String(game.creator || '').trim()
+      const ownCreator = String(game.creatorDisplay || game.creator || '').trim()
       if (ownCreator && ownCreator.toLowerCase() !== 'unknown') {
         return { value: ownCreator, visible: true }
       }

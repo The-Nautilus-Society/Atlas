@@ -37,7 +37,7 @@ const LOCAL_CATALOG_KEYS = `
 
 const needsCatalogScope = (filters = {}) =>
   ['installed', 'uninstalled', 'discovery'].includes(filters.installState) ||
-  filters.updateAvailable === true
+  filters.updateAvailable === true || filters.creatorRemoteOnly === true
 
 // The normal All path needs no full acquisition snapshot unless there is
 // something to exempt. A one-row probe is cheap even on a large library.
@@ -252,7 +252,10 @@ const catalogScopePredicate = (keyExpression, filters, scope) => {
   if (!scope || !needsCatalogScope(filters)) return null
   let keys = scope.installedByKey.keys()
   let negate = false
-  if (filters.installState === 'discovery') {
+  if (filters.creatorRemoteOnly === true) {
+    keys=scope.recordsByKey.keys()
+    negate=true
+  } else if (filters.installState === 'discovery') {
     keys = new Set([...scope.recordsByKey.keys(), ...(scope.wishlistKeys || []), ...(scope.discoveryExcludedKeys || [])])
     negate = true
   } else if (filters.installState === 'uninstalled') {

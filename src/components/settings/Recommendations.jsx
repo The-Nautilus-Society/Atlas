@@ -12,7 +12,7 @@ function PreviewCard({game}){
   const {src}=useImageFallback(game.banner_candidates||(game.banner_url?[game.banner_url]:[]))
   return <div className="min-w-0 rounded border border-border bg-secondary overflow-hidden">
     <SafeImage src={src} alt="" className="w-full aspect-video object-cover" fallbackLabel="No artwork"/>
-    <div className="p-1.5"><p className="truncate font-medium text-xs" title={game.title}>{game.title}</p><p className="truncate text-xs text-muted">{game.creator}</p></div>
+    <div className="p-1.5"><p className="truncate font-medium text-xs" title={game.title}>{game.title}</p><p className="truncate text-xs text-muted">{game.creatorDisplay || game.creator}</p></div>
   </div>
 }
 function RecommendationPreview({mode,weights}){

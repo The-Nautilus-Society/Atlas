@@ -46,7 +46,7 @@ export function DetailMetadataFieldsControl({ metadataRows = [], fields, onField
 // Keep the existing searchable value and category semantics; only the visible
 // field set changes, and Show all exposes values that were previously hidden.
 export default function DetailMetadataPanel({
-  metadataRows = [], steam = false, categories = [], defaultSearchMode = 'browse', onSearchDetail,
+  metadataRows = [], steam = false, categories = [], defaultSearchMode = 'browse', onSearchDetail,onOpenCreator,
   fields, hideHeading = false,
 }) {
   const selected = normalizeDetailMetadataFields(fields)
@@ -70,7 +70,7 @@ export default function DetailMetadataPanel({
         {visibleRows.map(([label, value]) => (
           <div key={label} className="flex items-baseline justify-between gap-3 border-b border-border/50 py-1.5">
             <span className="max-w-[48%] shrink-0 break-words text-muted">{label}</span>
-            <SearchableDetailValue label={label} value={value} defaultSearchMode={defaultSearchMode} onSearch={onSearchDetail} />
+            {label==='Developer'&&onOpenCreator?<button type="button" title="Open creator page (Shift-click to search)" className="text-right break-words hover:underline text-accent" onClick={event=>event.shiftKey?onSearchDetail?.(label,value,event):onOpenCreator()}>{value}</button>:<SearchableDetailValue label={label} value={value} defaultSearchMode={defaultSearchMode} onSearch={onSearchDetail} />}
           </div>
         ))}
         {showSteamCategories && (

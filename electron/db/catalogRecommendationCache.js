@@ -6,6 +6,7 @@ const { buildRatingAverageSql } = require('./ratingCategories')
 const { withWriteLock } = require('./writeLock')
 const { readTagPreferenceSnapshot } = require('./tagPreferences')
 const {createHash}=require('node:crypto')
+const {readCreatorSnapshot}=require('./creatorIdentity')
 
 const DAY = 24 * 60 * 60 * 1000
 const CHECK_INTERVAL = 30_000
@@ -101,7 +102,7 @@ const getState = db => {
   return state
 }
 
-const check = async (db, state, weights, weightKey, tagSnapshot, ruleMetadataEpoch) => {
+const check = async (db, state, weights, weightKey, tagSnapshot,ruleMetadataEpoch,creatorSnapshot) => {
   const signature = await fingerprint(db)
   const prior = state.metadata
   const age = prior ? Date.now() - prior.builtAt : Infinity
@@ -121,7 +122,7 @@ const check = async (db, state, weights, weightKey, tagSnapshot, ruleMetadataEpo
     return null
   }
   // A single coalesced profile rebuild also serves a cold Discovery queue.
-  return {signature,weightKey,ruleMetadataEpoch,profile:await getAffinityProfile(db,true,weights,tagSnapshot)}
+  return {signature,weightKey,ruleMetadataEpoch,profile:await getAffinityProfile(db,true,weights,tagSnapshot,creatorSnapshot)}
 }
 
 // Stage in small writes with no lock held while computing scores. A failed
@@ -158,7 +159,8 @@ const refresh = async (db, state, build) => {
 async function requestRecommendationCache(db, onReady, inputWeights) {
   const weights = normalizeWeights(inputWeights)
   const tagSnapshot = await readTagPreferenceSnapshot(db)
-  const weightKey = JSON.stringify([weights,tagSnapshot.key])
+  const creatorSnapshot=await readCreatorSnapshot(db)
+  const weightKey = JSON.stringify([weights,tagSnapshot.key,creatorSnapshot.revision])
   const state = getState(db)
   await state.loaded
   if (typeof onReady === 'function') state.onReady = onReady
@@ -168,7 +170,7 @@ async function requestRecommendationCache(db, onReady, inputWeights) {
     state.weightKey = weightKey
     state.nextCheck = Date.now() + CHECK_INTERVAL
     const ruleMetadataEpoch=state.ruleMetadataEpoch
-    const build = yieldTurn().then(() => check(db,state,weights,weightKey,tagSnapshot,ruleMetadataEpoch))
+    const build = yieldTurn().then(() => check(db,state,weights,weightKey,tagSnapshot,ruleMetadataEpoch,creatorSnapshot))
     state.profile = build.then(value => value?.profile || null)
     // The gallery doesn't await this promise: ensure an error is handled there
     // as well as in the background job, while cold Discovery can still retry.
@@ -197,7 +199,7 @@ async function requestRecommendationCache(db, onReady, inputWeights) {
 async function readRecommendationGeneration(db, inputWeights) {
   const state = getState(db)
   await state.loaded
-  return usableGeneration(state, JSON.stringify([normalizeWeights(inputWeights),(await readTagPreferenceSnapshot(db)).key]))
+  return usableGeneration(state, JSON.stringify([normalizeWeights(inputWeights),(await readTagPreferenceSnapshot(db)).key,(await readCreatorSnapshot(db)).revision]))
 }
 
 async function invalidateRuleMetadataRecommendations(db){

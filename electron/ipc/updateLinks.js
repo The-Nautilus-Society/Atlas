@@ -379,6 +379,12 @@ async function fetchUpdateLinks(threadId, reuseSession, background) {
       if(db && await require('../db/modTracking').saveDiscoveredMods(db,String(threadId),parsed.mods,payload.fetchedAt)) require('./modTrackingEvents').broadcastModTrackingChanged();
     }
   } catch(err) { console.warn('Could not save local F95 mod listings:',err.message); }
+  try {
+    if(parsed.loggedIn===true && parsed.threadId===String(threadId) && parsed.creatorLinks?.length) {
+      const db=require('../db/index').db;
+      if(db)await require('../db/creatorLinks').saveCreatorLinkObservations(db,'f95',String(threadId),parsed.creatorLinks,payload.fetchedAt);
+    }
+  } catch(err) { console.warn('Could not save local F95 creator link evidence:',err.message); }
   cache.set(key, { at: Date.now(), payload });
   // Same one-line summary the LC side appends; per-stage ms live in the
   // ses.fetch / window lines above, the total pairs the two for comparison.

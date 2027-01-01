@@ -19,6 +19,8 @@ const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { normalizeTagText, normalizeTagList } = require('./tagTokens')
 const { tokenPredicate, tagColumnExpr, stripSpaces, escapeLike, canonicalCatalogPredicates } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
+const {readCreatorSnapshot}=require('./creatorIdentity')
+const {catalogCreatorProjection,creatorSearchPredicate}=require('./creatorProjection')
 const { needsCatalogScope, hasCatalogBlacklist, readCatalogLibraryScope, catalogScopePredicate, applyCatalogLibraryScope, invalidateCatalogPathValidation } = require('./catalogLibraryScope')
 
 // A search payload may carry `fields` (current) or `type` (legacy, still in
@@ -928,6 +930,7 @@ const getGame = (recordId, appPath, isDev, mediaStorageMode = "stream") => {
         COALESCE(steam_mappings.steam_id, steam_data.steam_id) as steam_id,
         games.title as title,
         games.creator as creator,
+        atlas_data.creator AS atlas_creator, atlas_data.developer AS atlas_developer,
         games.engine as engine,
         games.description,
         games.notes, games.launch_program, games.launch_arguments,
@@ -1100,6 +1103,7 @@ const getGames = (
         COALESCE(steam_mappings.steam_id, steam_data.steam_id) as steam_id,
         games.title as title,
         games.creator as creator,
+        atlas_data.creator AS atlas_creator, atlas_data.developer AS atlas_developer,
         games.engine as engine,
         games.description,
         games.notes, games.launch_program, games.launch_arguments,
@@ -1385,7 +1389,7 @@ const getCatalogGames = async (appPath, isDev, options = {}) => {
   const blacklistActive = !scopeRequired && await hasCatalogBlacklist(getDb())
   const loadScope = async (indexedAliases = false) => {
     const scope = await readCatalogLibraryScope(getDb(), {
-      validate: scopeRequired && !discovery, indexedAliases,
+      validate: scopeRequired && !discovery && resolved.filters?.creatorRemoteOnly!==true, indexedAliases,
       // Validating queued candidates needs only exact memberships and aliases
       // for these keys. No whole-catalog external-id scan before each advance.
       ...(exactDiscoveryKeys ? {keys: exactDiscoveryKeys} : {}),
@@ -1551,6 +1555,8 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
     const derived=[...new Set(keys.flatMap(key=>ruleMatches.get(key)||[]))]
     return derived.length?{sql:`(${raw.sql}) OR catalog.catalogKey IN (SELECT value FROM json_each(?))`,params:[...raw.params,JSON.stringify(derived)]}:raw
   }
+  const creators=await readCreatorSnapshot(getDb())
+  const creatorProjection=creators.active||options.filters?.creatorIdentityKey||options.creatorProjection?catalogCreatorProjection('catalog.catalogKey','catalog.creator'):null
   return new Promise((resolve, reject) => {
     const rawOffset = Number.parseInt(options.offset, 10);
     const rawLimit = Number.parseInt(options.limit, 10);
@@ -1580,6 +1586,10 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
         searchParams.push(...fields.map(() => likeTerm));
         const parts = fields.map(
           (field) => `LOWER(COALESCE(CAST(${field} AS TEXT), '')) LIKE ? ESCAPE '\\'`);
+        if(creatorProjection&&searchFields.includes('creator')){
+          parts.push(creatorSearchPredicate(creatorProjection))
+          searchParams.push(likeTerm,likeTerm)
+        }
         if((resolver.active||resolver.rulesActive)&&searchFields.includes('tags')){
           const keys=resolver.searchKeys(term)
           if(keys.length){
@@ -1604,6 +1614,14 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
     }
     const filterParams = [];
     const filterWhereParts = [];
+    if(typeof filters.creatorIdentityKey==='string'&&filters.creatorIdentityKey.length<=1200){
+      filterWhereParts.push(creatorProjection?`${creatorProjection.identity} = ?`:'0=1')
+      if(creatorProjection)filterParams.push(filters.creatorIdentityKey)
+    }
+    if(Number.isSafeInteger(filters.creatorIdentityId)&&filters.creatorIdentityId>0){
+      filterWhereParts.push(creatorProjection?`${creatorProjection.creatorId} = ?`:'0=1')
+      if(creatorProjection)filterParams.push(filters.creatorIdentityId)
+    }
 
     // ── LewdCorner free-tier gate ───────────────────────────────────────────
     // Mirrors buildIndexWhere in catalogIndex.js. Both paths have to carry it:
@@ -1820,7 +1838,7 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
     const hideAllBlacklisted = filters.installState === 'discovery' || ['creator', 'similar'].includes(options.relatedMode)
     filterWhereParts.push(buildBlacklistExclusionSql('catalog', hideAllBlacklisted ? '0' : scope
       ? 'catalog.catalogKey IN (SELECT value FROM json_each(?))'
-      : 'catalog.is_installed = 1'));
+      : 'catalog.is_installed = 1',creatorProjection?.identity));
     if (scope && !hideAllBlacklisted) filterParams.push(JSON.stringify([...scope.recordsByKey.keys()]));
     // Generated from ratingCategories.js. The previous literal version listed
     // the columns by hand, still counted fappability, and treated an explicit 0
@@ -1921,9 +1939,9 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
     const orderByClause = browseSort === 'titleDesc'
       ? 'ORDER BY title COLLATE NOCASE DESC, catalogKey DESC'
       : browseSort === 'creatorAsc'
-        ? orderByText('catalog.creator', 'ASC')
+        ? orderByText(creatorProjection?.display||'catalog.creator', 'ASC')
         : browseSort === 'creatorDesc'
-          ? orderByText('catalog.creator', 'DESC')
+          ? orderByText(creatorProjection?.display||'catalog.creator', 'DESC')
           : browseSort === 'likesDesc'
             ? orderByBestOf('catalog.likes', 'catalog.lewdcornerLikes', 'DESC')
             : browseSort === 'likesAsc'
@@ -2405,6 +2423,7 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
       const catalogJoins = `
         LEFT JOIN games AS local_games ON local_games.record_id = catalog.local_record_id
         LEFT JOIN game_personal_ratings AS local_ratings ON local_ratings.record_id = catalog.local_record_id
+        ${creatorProjection?.joins||''}
         ${recommendationGeneration ? 'LEFT JOIN catalog_recommendation_scores rs ON rs.catalog_key = catalog.catalogKey AND rs.generation = '+Number(recommendationGeneration) : ''}
       `;
 
@@ -2413,7 +2432,7 @@ const getCatalogGamesFromUnion = async (appPath, isDev, options = {}, scope = nu
       // would re-sort 250 rows for nothing.
       const hydrating = Array.isArray(options.hydrateKeys) && options.hydrateKeys.length > 0;
       const pagedQuery = `
-        SELECT catalog.*
+        SELECT catalog.*${creatorProjection?`,${creatorProjection.display} AS creatorDisplay,${creatorProjection.identity} AS creatorIdentity,${creatorProjection.creatorId} AS creatorId`:''}
         FROM (${query}) catalog
         ${catalogJoins}
         ${whereClause}

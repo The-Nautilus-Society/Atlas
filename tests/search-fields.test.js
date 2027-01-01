@@ -306,6 +306,12 @@ test('the default set matches title, creator and ids but not tags', () => {
   expect(search('sci-fi', ['tags'], games)).toEqual(['Deep Space', 'Other'])
 })
 
+test('local creator search covers the confirmed display leader and source aliases without changing raw credit',()=>{
+  const rows=[game({creator:'Raw Studio',creatorDisplay:'Chosen Studio',creatorAliasNames:['Alternate Studio']}),game({record_id:2,title:'Other',creator:'Other Creator'})]
+  for(const query of ['raw studio','chosen studio','alternate studio'])expect(search(query,['creator'],rows)).toEqual(['Deep Space'])
+  expect(rows[0].creator).toBe('Raw Studio')
+})
+
 test('adding a field widens the search without a prefix', () => {
   const games = [game()]
   expect(search('completed', DEFAULT_SEARCH_FIELD_IDS, games)).toEqual([])

@@ -133,8 +133,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getNsfwStatus: () => ipcRenderer.invoke("get-nsfw-status"),
   setNsfwEnabled: (enabled) => ipcRenderer.invoke("set-nsfw-enabled", enabled),
   onNsfwChanged: (callback) => {
-    ipcRenderer.on("nsfw-changed", (event, data) => callback(data));
-    return () => ipcRenderer.removeAllListeners("nsfw-changed");
+    const handler=(_event,data)=>callback(data);
+    ipcRenderer.on("nsfw-changed",handler);
+    return ()=>ipcRenderer.removeListener("nsfw-changed",handler);
   },
   getSavedFilters: () => ipcRenderer.invoke("get-saved-filters"),
   saveSavedFilter: (filter) => ipcRenderer.invoke("save-saved-filter", filter),
@@ -496,8 +497,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => ipcRenderer.removeAllListeners("banner-layout-updated");
   },
   onMetadataChanged: (callback) => {
-    ipcRenderer.on("metadata-changed", (event, metadata) => callback(metadata));
-    return () => ipcRenderer.removeAllListeners("metadata-changed");
+    const handler=(_event,metadata)=>callback(metadata);
+    ipcRenderer.on("metadata-changed",handler);
+    return ()=>ipcRenderer.removeListener("metadata-changed",handler);
   },
   onDetailClickSearchModeChanged: (callback) => {
     ipcRenderer.on("detail-click-search-mode-changed", (event, data) => callback(data));
@@ -609,6 +611,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getKnownTags: () => ipcRenderer.invoke("get-known-tags"),
   getKnownTagEntries:()=>ipcRenderer.invoke('get-known-tag-entries'),
   getTagQueryLabels:()=>ipcRenderer.invoke('get-tag-query-labels'),
+  getCreatorPage: payload => ipcRenderer.invoke("get-creator-page",payload),
+  changeCreatorLink: payload => ipcRenderer.invoke("change-creator-link",payload),
+  getCreatorManager: () => ipcRenderer.invoke("get-creator-manager"),
+  searchCreatorCredits: payload => ipcRenderer.invoke("search-creator-credits",payload),
+  saveCreatorChange: payload => ipcRenderer.invoke("save-creator-change",payload),
+  onCreatorIdentitiesChanged: callback => {
+    const handler=()=>callback()
+    ipcRenderer.on("creator-identities-changed",handler)
+    return ()=>ipcRenderer.removeListener("creator-identities-changed",handler)
+  },
   getTagManager: () => ipcRenderer.invoke("get-tag-manager"),
   previewTagMappings: payload => ipcRenderer.invoke("preview-tag-mappings",payload),
   saveTagMappings: payload => ipcRenderer.invoke("save-tag-mappings",payload),

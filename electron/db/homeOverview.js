@@ -108,7 +108,7 @@ async function readCatalogSummary(db,status) {
 async function getHomeOverview(db,{includeCatalog=false}={}) {
   const [games,counts,catalog,mountinfo]=await Promise.all([
     all(db,'SELECT record_id,playstate,is_favorite,total_playtime,last_played_r FROM games'),
-    one(db,"SELECT (SELECT COUNT(*) FROM wishlist_entries) AS wishlist,(SELECT COUNT(*) FROM blacklist_entries WHERE identity_key NOT LIKE 'creator:%') AS blacklisted,(SELECT COUNT(*) FROM blacklist_entries WHERE identity_key LIKE 'creator:%') AS hiddenCreators"),
+    one(db,"SELECT (SELECT COUNT(*) FROM wishlist_entries) AS wishlist,(SELECT COUNT(*) FROM blacklist_entries WHERE source <> 'creator') AS blacklisted,(SELECT COUNT(*) FROM blacklist_entries WHERE source = 'creator') AS hiddenCreators"),
     includeCatalog?readCatalogSummary(db).catch(err=>({error:err.message})):Promise.resolve(null),
     process.platform==='linux'?fs.readFile('/proc/self/mountinfo','utf8').catch(()=> ''):Promise.resolve(''),
   ])

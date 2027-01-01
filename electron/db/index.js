@@ -382,6 +382,7 @@ const initializeDatabase = (dataDir) => {
     `);
     db.run(require('./tagPreferences').TAG_PREFERENCES_DDL);
     db.run(require('./canonicalTags').CANONICAL_TAGS_DDL);
+    for (const statement of require('./creatorIdentity').CREATOR_IDENTITY_DDL) db.run(statement);
     db.run(`
       CREATE TABLE IF NOT EXISTS tags
       (

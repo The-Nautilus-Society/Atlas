@@ -42,8 +42,12 @@ export default function MetadataTagRules({entries=[],active=true}){
           // the retained draft rather than making the user discard it.
           setSaved(result);setStale(false);setMessage('')
         }else{
+          // Index rebuild completion can arrive after Save with the same
+          // revision. Keep the confirmation visible until a real change.
+          const sameRevision=result.revision===revisionRef.current
           revisionRef.current=result.revision;setSaved(result);setDraft(result.rules)
-          setStale(false);setMessage('')
+          setStale(false)
+          if(!changed||!sameRevision)setMessage('')
         }
       }catch(error){if(mounted&&sequence===refresh.current)setMessage(error.message)}
     }

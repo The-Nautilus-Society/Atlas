@@ -247,6 +247,12 @@ async function getLcLinks(lcId, { force = false } = {}) {
     fetchedAt: Date.now(),
   };
 
+  try {
+    if(parsed.loggedIn===true && parsed.threadId===String(lcId) && parsed.creatorLinks?.length) {
+      const db=require('../db/index').db;
+      if(db)await require('../db/creatorLinks').saveCreatorLinkObservations(db,'lewdcorner',String(lcId),parsed.creatorLinks,payload.fetchedAt);
+    }
+  } catch(err) { console.warn('Could not save local LC creator link evidence:',err.message); }
   cache.set(key, { at: Date.now(), payload });
   // Every duration the fetch path owns, one file line: survives in packaged
   // builds the way console output cannot.

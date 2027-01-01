@@ -1,6 +1,7 @@
 'use strict'
 
 const dbModule = require('./index')
+const {withWriteLock}=require('./writeLock')
 const {
   normalizeWishlistEntry,
   resolveMissingIds,
@@ -55,13 +56,20 @@ const normalizeBlacklistIdentity = (identity = {}) => {
 // The wishlist lookup uses getWishlistEntry rather than the key alone because
 // the wishlist row may have been stored under a different key form (atlas: vs
 // f95:) than the one rebuilt here.
-const addCreatorBlacklistEntry = async ({ creator }) => {
+const addCreatorBlacklistEntry = ({ creator, creatorId }) => withWriteLock('creator.hide',async()=>{
   // Match the SQL key in blacklistSql.js: SQLite LOWER folds ASCII, while
   // other characters (e.g. non-Latin creator names) stay exact.
-  const name = typeof creator === 'string' ? creator.trim() : ''
+  let name = typeof creator === 'string' ? creator.trim() : ''
   const key = name.replace(/[A-Z]/g, (char) => char.toLowerCase())
   if (!name || key === 'unknown') throw new Error('Choose a known creator to hide.')
-  const identityKey = 'creator:' + key
+  let identityKey = 'creator:' + key
+  if(creatorId!=null){
+    const id=Number(creatorId)
+    if(!Number.isSafeInteger(id)||id<=0)throw Error('Invalid creator identity')
+    const person=await new Promise((resolve,reject)=>getDb().get('SELECT id,display_name,role FROM creator_identities WHERE id=? AND merged_into IS NULL',[id],(err,row)=>err?reject(err):resolve(row)))
+    if(!person||person.id!==id||person.role!=='developer')throw Error('Creator changed. Refresh and choose again.')
+    name=person.display_name;identityKey='creator-id:'+id
+  }
   await new Promise((resolve, reject) => {
     getDb().run(
       `INSERT INTO blacklist_entries (identity_key, source, title, blacklisted_at)
@@ -72,7 +80,7 @@ const addCreatorBlacklistEntry = async ({ creator }) => {
   })
   // A creator hide is a Browse preference, not a bulk wishlist deletion.
   return { success: true, isBlacklisted: true, identityKey, removedFromWishlist: false }
-}
+})
 
 const addBlacklistEntry = async (entry = {}) => {
   if (entry.kind === 'creator') return addCreatorBlacklistEntry(entry)
@@ -159,8 +167,9 @@ const removeBlacklistEntry = (identity = {}) => {
 const getBlacklistEntries = () => {
   return new Promise((resolve, reject) => {
     getDb().all(
-      `SELECT * FROM blacklist_entries
-       ORDER BY blacklisted_at DESC, title COLLATE NOCASE ASC`,
+      `SELECT b.*,COALESCE(p.display_name,b.title) AS title FROM blacklist_entries b
+       LEFT JOIN creator_identities p ON b.identity_key='creator-id:'||p.id AND p.merged_into IS NULL
+       ORDER BY b.blacklisted_at DESC, COALESCE(p.display_name,b.title) COLLATE NOCASE ASC`,
       [],
       (err, rows) => (err ? reject(err) : resolve(rows || [])),
     )

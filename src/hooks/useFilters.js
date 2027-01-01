@@ -559,7 +559,7 @@ const compareLocalGames = (a, b, activeFilters) => {
   let result = 0
 
   if (activeFilters.sort === 'creator') {
-    result = compareText(a.creator, b.creator, direction)
+    result = compareText(a.creatorDisplay || a.creator, b.creatorDisplay || b.creator, direction)
   } else if (activeFilters.sort === 'newRelease') {
     result = compareMaybeNumber(getNullableNumber(a.atlas_id ?? a.atlasId), getNullableNumber(b.atlas_id ?? b.atlasId), direction)
   } else if (activeFilters.sort === 'dateAdded') {
@@ -908,7 +908,7 @@ const urlMatchesSource = (url, source) => {
 // of most things depending on which query produced them.
 const SEARCH_FIELD_VALUE_GETTERS = {
   title: (game) => [getGameTitle(game), game.short_name, game.shortName, game.original_name, game.originalName],
-  creator: (game) => [game.creator],
+  creator: (game) => [game.creatorDisplay,game.creator,...(Array.isArray(game.creatorAliasNames)?game.creatorAliasNames:[])],
   id: (game) => [
     ...getAtlasIdValues(game),
     ...getF95IdValues(game),

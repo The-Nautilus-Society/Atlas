@@ -23,6 +23,8 @@ if "--changelog-bulk" in sys.argv:
     # history. It never initiates a network request or needs credentials.
     with sqlite3.connect(db) as connection:
         connection.execute("INSERT INTO f95_zone_data(f95_id,atlas_id) VALUES(900006,2)")
+        connection.execute("INSERT INTO creator_link_observations(site,thread_id,url,service,observed_at) VALUES(?,?,?,?,?)",
+                           ("f95", 900006, "https://github.com/qa-creator-fixture", "GitHub", 1700000000000))
         connection.execute("INSERT OR IGNORE INTO f95_changelog_cache(f95_id,changelog,version,fetched_at) SELECT CAST(f95_id AS TEXT),'','',1700000000000 FROM f95_zone_data")
     sys.exit(0)
 if "--update-queue" in sys.argv:
