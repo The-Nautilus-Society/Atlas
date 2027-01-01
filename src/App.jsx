@@ -412,7 +412,7 @@ const App = () => {
   const showSearchSidebarInView = showSearchSidebar && !['downloads','home'].includes(libraryView)
 
   const {
-    activeFilters, handleFilterChange,
+    activeFilters, tagQueryLabels, handleFilterChange,
     filteredGames: localFilteredGames, installedGameCount, uninstalledGameCount, modFilterStatus,
   } = useFilters(games, includeUninstalledRef, fetchGames, setSelectedGame, { collectionIdsByRecord })
 
@@ -696,8 +696,8 @@ const App = () => {
   // loading relies on; re-filtering client-side would shift indices and
   // break that alignment, in addition to being redundant work).
   const wishlistFilteredGames = useMemo(
-    () => filterGamesWithState(wishlistWithState, activeFilters, { gamesByRecordId }),
-    [wishlistWithState, activeFilters, gamesByRecordId],
+    () => filterGamesWithState(wishlistWithState, activeFilters, { gamesByRecordId,tagQueryLabels }),
+    [wishlistWithState, activeFilters, gamesByRecordId,tagQueryLabels],
   )
   const filteredGames =
     libraryMode === 'catalog'
@@ -2513,6 +2513,7 @@ const App = () => {
       })
     })
     const removeMetadataListener = window.electronAPI.onMetadataChanged?.(handleMetadataChanged)
+    const removeCanonicalTagsListener=window.electronAPI.onCanonicalTagsChanged?.(handleMetadataChanged)
     const removeClickModeListener = window.electronAPI.onDetailClickSearchModeChanged?.((data) => {
       setDetailClickSearchMode(data?.mode === 'library' ? 'library' : 'browse')
     })
@@ -2566,6 +2567,7 @@ const App = () => {
       clearTimeout(scopedBrowseRefreshTimer)
       window.electronAPI.removeUpdateStatusListener?.()
       if (typeof removeMetadataListener === 'function') removeMetadataListener()
+      removeCanonicalTagsListener?.()
       if (typeof removeClickModeListener === 'function') removeClickModeListener()
       if (typeof removeNsfwListener === 'function') removeNsfwListener()
       if (typeof removeImportFailedListener === 'function') removeImportFailedListener()

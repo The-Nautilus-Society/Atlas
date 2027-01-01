@@ -2,6 +2,7 @@
 
 const { readCatalogLibraryScope } = require('./catalogLibraryScope')
 const { splitTagSources } = require('./tagTokens')
+const {readCanonicalTagSnapshot}=require('./canonicalTags')
 const { PERSONAL_RATING_COLUMNS } = require('./ratingCategories')
 const { normalizeWeights } = require('../config/recommendationPresets')
 const defaults = normalizeWeights()
@@ -39,15 +40,19 @@ const localFeatures = (db, ids = null) => all(db, `SELECT g.record_id, g.creator
   LEFT JOIN game_metadata_overrides o ON o.record_id=g.record_id
   ${ids ? 'WHERE g.record_id IN (SELECT value FROM json_each(?))' : ''}`, ids ? [JSON.stringify([...ids])] : [])
 
-const projectedFeatures = (db, keys) => all(db, `SELECT catalog_key, creator, engine, tags_filter
+const projectedFeatures = (db, keys) => all(db, `SELECT catalog_key, creator, engine, tags_filter, tags_text
   FROM catalog_index WHERE catalog_key IN (SELECT value FROM json_each(?))
   ORDER BY CASE WHEN catalog_key LIKE 'atlas:%' THEN 0 ELSE 1 END, catalog_key`,
   [JSON.stringify([...keys])])
 
-const features = (row, local) => ({
+const features = (row, local, resolver) => ({
   creator: normalizeCreator(row?.creator) || normalizeCreator(local?.creator),
   engine: normalizeCreator(row?.engine) || normalizeCreator(local?.engine),
-  tags: splitTagSources(row?.tags_filter, local?.local_tags, local?.override_tags),
+  tags: resolver?.active
+    ? local?.override_tags != null
+      ? resolver.canonicalize(['local',local.override_tags]).map(entry=>entry.tag)
+      : [...new Set([...splitTagSources(row?.tags_filter),...resolver.canonicalize(['local',splitTagSources(local?.local_tags).filter(tag=>!splitTagSources(row?.tags_text).includes(tag)).join(',')]).map(entry=>entry.tag)])]
+    : splitTagSources(row?.tags_filter, local?.local_tags, local?.override_tags),
 })
 
 // Resolve explicitly blacklisted titles to one current catalog tile per
@@ -85,6 +90,7 @@ const readAffinityInputs=async db=>{
 }
 const readAffinity=async(db,preferences,explicitTags,inputs,signal)=>{
   const {scope,localRows,rows,blacklisted}=inputs||await readAffinityInputs(db)
+  const {resolver}=await readCanonicalTagSnapshot(db)
   // Emphasize specified categories only when actually rated, preserving the
   // original average when both multipliers are 1 and never treating 0 as a vote.
   const local = new Map(localRows.map(row => {
@@ -130,15 +136,15 @@ const readAffinity=async(db,preferences,explicitTags,inputs,signal)=>{
     const vote = row => affinityWeight(row.is_favorite, row.personal_rating, preferences, installed.has(row.record_id))
     const strongest = eligible.map(id => local.get(id)).filter(Boolean).sort((a, b) => vote(b) - vote(a))[0]
     eligible.forEach(id => seen.add(id))
-    const item = features(row, strongest)
+    const item = features(row, strongest,resolver)
     for (const id of eligible) {
-      item.tags = [...new Set([...item.tags, ...features(null, local.get(id)).tags])]
+      item.tags = [...new Set([...item.tags, ...features(resolver.active ? row : null, local.get(id),resolver).tags])]
     }
     add(item, strongest ? vote(strongest) : preferences.wishlistWeight, strongest)
   }
   for (const [id, row] of local) {
     if (!seen.has(id) && (scope.installedRecordIds.has(id) || explicit(row))) {
-      add(features(null, row), affinityWeight(row.is_favorite, row.personal_rating, preferences, scope.installedRecordIds.has(id)), row)
+      add(features(null, row,resolver), affinityWeight(row.is_favorite, row.personal_rating, preferences, scope.installedRecordIds.has(id)), row)
     }
   }
   for (const row of blacklisted) {
@@ -332,7 +338,8 @@ const readRelatedProfile = async (db, scope, identity, mode) => {
   const local = linkedRecords.size ? (await localFeatures(db, linkedRecords))[0] : null
   const source = rows[0]
   if (!source && !local) return null
-  const item = features(source, local)
+  const {resolver}=await readCanonicalTagSnapshot(db)
+  const item = features(source, local,resolver)
   // The exact shared creator is excluded from similarity, including in
   // split-row mode. Unknown is absence, not a shared creator identity.
   // Creator matching has no similarity score: skip the tag-frequency/count scan.

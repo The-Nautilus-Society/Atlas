@@ -381,6 +381,7 @@ const initializeDatabase = (dataDir) => {
       );
     `);
     db.run(require('./tagPreferences').TAG_PREFERENCES_DDL);
+    db.run(require('./canonicalTags').CANONICAL_TAGS_DDL);
     db.run(`
       CREATE TABLE IF NOT EXISTS tags
       (

@@ -273,7 +273,7 @@ export const resolveBannerField = (fieldId, game = {}) => {
     case 'category':
       return { value: visibleText(game.category), visible: Boolean(game.category), variant: 'neutral' }
     case 'tags': {
-      const list = splitCommaList(firstValue(game.tags, game.f95_tags)).slice(0, 4)
+      const list = (Array.isArray(game.canonicalTags)?game.canonicalTags.map(entry=>entry.display):splitCommaList(firstValue(game.tags,game.f95_tags))).slice(0,4)
       return { value: list.map((label) => ({ label })), visible: list.length > 0, variant: 'neutral' }
     }
     case 'censored':

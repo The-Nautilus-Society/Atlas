@@ -23,6 +23,7 @@
 // list fell straight back to the catalog and the edit looked ignored.
 
 const dbModule = require('./index')
+const {readCanonicalTagSnapshot}=require('./canonicalTags')
 
 const getDb = () => dbModule.db
 
@@ -43,7 +44,11 @@ const CATALOG_TAGS_SQL = `
     atlas_data.tags AS atlas_tags,
     f95_zone_data.tags AS f95_tags,
     direct_lewdcorner_data.tags AS direct_lc_tags,
-    lewdcorner_data.tags AS lc_tags
+    lewdcorner_data.tags AS lc_tags,
+    COALESCE(direct_lewdcorner_data.prefixes,lewdcorner_data.prefixes) AS lc_prefixes,
+    (SELECT GROUP_CONCAT(s.tags) FROM steam_mappings sm JOIN steam_data s ON s.steam_id=sm.steam_id WHERE sm.record_id=games.record_id) AS steam_tags,
+    (SELECT GROUP_CONCAT(g.tags) FROM gog_mappings gm JOIN gog_data g ON g.gog_id=gm.gog_id WHERE gm.record_id=games.record_id) AS gog_tags,
+    (SELECT GROUP_CONCAT(t.tag) FROM tag_mappings tm JOIN tags t ON t.tag_id=tm.tag_id WHERE tm.record_id=games.record_id) AS local_tags
     FROM games
     LEFT JOIN atlas_mappings ON games.record_id = atlas_mappings.record_id
     LEFT JOIN atlas_data ON atlas_mappings.atlas_id = atlas_data.atlas_id
@@ -115,6 +120,10 @@ async function getCatalogTags(recordId) {
     // record's own LC mapping, lewdcorner_data the one reached via atlas_id.
     ...parseTags(row.direct_lc_tags),
     ...parseTags(row.lc_tags),
+    ...parseTags(row.lc_prefixes),
+    ...parseTags(row.steam_tags),
+    ...parseTags(row.gog_tags),
+    ...parseTags(row.atlas_tags||row.f95_tags||row.direct_lc_tags||row.lc_tags||row.steam_tags||row.gog_tags?'':row.local_tags),
   ])
 }
 
@@ -152,6 +161,35 @@ async function getTagState(recordId) {
   }
 }
 
+// UI display differs from stored raw terms. Keep the original override rows
+// if their canonical identity is still selected; a newly added label stores
+// its canonical key rather than the current personal display spelling.
+async function getCanonicalTagEditorState(recordId,{withholdLc=false}={}) {
+  const [raw,row,{resolver}]=await Promise.all([getTagState(recordId),get(CATALOG_TAGS_SQL,[recordId]),readCanonicalTagSnapshot(getDb())])
+  const catalog=resolver.canonicalize(['atlas',row?.atlas_tags],['f95',row?.f95_tags],
+    ['lewdcorner',withholdLc?'':row?.direct_lc_tags],['lewdcorner',withholdLc?'':row?.lc_tags],
+    ['lewdcorner',withholdLc?'':row?.lc_prefixes],['steam',row?.steam_tags],['gog',row?.gog_tags],
+    ['local',row?.atlas_tags||row?.f95_tags||row?.direct_lc_tags||row?.lc_tags||row?.steam_tags||row?.gog_tags?'':row?.local_tags])
+  const entries=raw.overridden?resolver.canonicalize(['local',raw.tags.join(',')]):catalog
+  return {...raw,tags:entries.map(entry=>entry.display),catalogTags:catalog.map(entry=>entry.display),entries,catalogEntries:catalog}
+}
+async function canonicalEditorInput(recordId,labels) {
+  const [raw,{resolver}]=await Promise.all([getTagOverride(recordId),readCanonicalTagSnapshot(getDb())])
+  const current=new Map()
+  for(const term of raw||[]){
+    const tag=resolver.resolve('local',term)
+    if(!current.has(tag))current.set(tag,[])
+    current.get(tag).push(term)
+  }
+  const result=[],seen=new Set()
+  for(const label of parseTags(labels)){
+    const tag=resolver.resolve('local',resolver.preferenceKey(label))
+    if(!tag||seen.has(tag))continue
+    seen.add(tag)
+    result.push(...current.get(tag)||[tag])
+  }
+  return result
+}
 /**
  * Store a user's tag list. Written even when it matches the catalog exactly:
  * the row records intent, so a later catalog refresh knows not to overwrite it.
@@ -164,6 +202,7 @@ async function setTagOverride(recordId, tags) {
      ON CONFLICT(record_id) DO UPDATE SET tags = excluded.tags, updated_at = excluded.updated_at`,
     [recordId, serializeTags(list), Math.floor(Date.now() / 1000)],
   )
+  invalidateKnownTags()
   return list
 }
 
@@ -173,6 +212,7 @@ async function clearTagOverride(recordId) {
     `UPDATE game_metadata_overrides SET tags = NULL, updated_at = ? WHERE record_id = ?`,
     [Math.floor(Date.now() / 1000), recordId],
   )
+  invalidateKnownTags()
   return getCatalogTags(recordId)
 }
 
@@ -184,34 +224,62 @@ async function clearTagOverride(recordId) {
  * Returned in descending use order, so the tags a user actually applies surface
  * before one-off catalog noise.
  */
-async function getKnownTags() {
+const knownTagCache=new WeakMap()
+function invalidateKnownTags(){knownTagCache.delete(getDb())}
+async function getKnownTagEntries(){
+  const db=getDb(),snapshot=await readCanonicalTagSnapshot(db)
+  const gamesPlus=require('../accounts/accountStore').hasGamesPlusAccess()
+  let entry=knownTagCache.get(db)
+  if(!entry||entry.revision!==snapshot.revision||entry.gamesPlus!==gamesPlus||entry.expires<Date.now()){
+    entry={revision:snapshot.revision,gamesPlus,expires:Infinity,promise:loadKnownTagEntries(snapshot.resolver,gamesPlus)}
+    knownTagCache.set(db,entry)
+    entry.promise.then(()=>{entry.expires=Date.now()+300_000},()=>{if(knownTagCache.get(db)===entry)knownTagCache.delete(db)})
+  }
+  const result=await entry.promise
+  if(knownTagCache.get(db)===entry&&gamesPlus===require('../accounts/accountStore').hasGamesPlusAccess())return result
+  return getKnownTagEntries()
+}
+async function loadKnownTagEntries(resolver,gamesPlus) {
   const rows = await new Promise((resolve, reject) => {
     getDb().all(
-      `SELECT tags FROM f95_zone_data WHERE tags IS NOT NULL
-       UNION ALL
-       SELECT tags FROM atlas_data WHERE tags IS NOT NULL
-       UNION ALL
-       SELECT tags FROM lewdcorner_data WHERE tags IS NOT NULL
-       UNION ALL
-       SELECT tags FROM game_metadata_overrides WHERE tags IS NOT NULL`,
-      [],
+      `SELECT source,tags,COUNT(*) AS occurrences FROM (SELECT 'f95' AS source,tags FROM f95_zone_data WHERE tags IS NOT NULL
+       UNION ALL SELECT 'atlas',tags FROM atlas_data WHERE tags IS NOT NULL
+       UNION ALL SELECT 'lewdcorner',tags FROM lewdcorner_data WHERE tags IS NOT NULL AND (? OR tier='Free')
+       UNION ALL SELECT 'lewdcorner',prefixes FROM lewdcorner_data WHERE prefixes IS NOT NULL AND (? OR tier='Free')
+       UNION ALL SELECT 'steam',tags FROM steam_data WHERE tags IS NOT NULL
+       UNION ALL SELECT 'gog',tags FROM gog_data WHERE tags IS NOT NULL
+       UNION ALL SELECT 'local',tags FROM game_metadata_overrides WHERE tags IS NOT NULL
+       UNION ALL SELECT 'local',t.tag FROM tags t JOIN tag_mappings tm ON tm.tag_id=t.tag_id WHERE t.tag IS NOT NULL AND (
+         ? OR (
+           NOT EXISTS(SELECT 1 FROM lewdcorner_mappings lm JOIN lewdcorner_data l ON l.lc_id=lm.lc_id WHERE lm.record_id=tm.record_id AND COALESCE(l.tier,'')<>'Free')
+           AND NOT EXISTS(SELECT 1 FROM atlas_mappings am JOIN lewdcorner_data l ON l.atlas_id=am.atlas_id WHERE am.record_id=tm.record_id AND COALESCE(l.tier,'')<>'Free')
+         )
+       )) GROUP BY source,tags`,
+      [gamesPlus?1:0,gamesPlus?1:0,gamesPlus?1:0],
       (err, result) => (err ? reject(err) : resolve(result || [])),
     )
   })
   // Count occurrences so the ordering means something. Keyed case-insensitively
   // but the first spelling seen is kept, so "3DCG" does not become "3dcg".
   const counts = new Map()
-  for (const row of rows) {
-    for (const tag of parseTags(row.tags)) {
-      const key = tag.toLowerCase()
-      const existing = counts.get(key)
-      if (existing) existing.count += 1
-      else counts.set(key, { tag, count: 1 })
+  for (let i=0;i<rows.length;i++) {
+    const row=rows[i]
+    if(i%500===0)await new Promise(resolve=>setImmediate(resolve))
+    for (const {tag,display} of resolver.canonicalize([row.source,row.tags])) {
+      const existing = counts.get(tag)
+      if (existing) existing.count += row.occurrences
+      else counts.set(tag, { tag,display,count:row.occurrences,spellings:[] })
+    }
+    for(const raw of String(row.tags||'').split(',')){
+      const spelling=raw.trim()
+      const entry=counts.get(resolver.resolve(row.source,spelling))
+      if(entry&&entry.spellings.length<24&&!entry.spellings.some(x=>x.source===row.source&&x.value===spelling))entry.spellings.push({source:row.source,value:spelling})
     }
   }
-  return [...counts.values()]
-    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
-    .map((entry) => entry.tag)
+  return [...counts.values()].sort((a,b)=>b.count-a.count||a.tag.localeCompare(b.tag)).map(entry=>({...entry,searchLabels:resolver.queryLabels([entry])}))
+}
+async function getKnownTags() {
+  return (await getKnownTagEntries()).map(entry=>entry.display)
 }
 
 /**
@@ -220,25 +288,25 @@ async function getKnownTags() {
  * tagging a collection must not flatten every game onto one tag list.
  */
 async function bulkEditTags(recordIds = [], { add = [], remove = [] } = {}) {
-  const toAdd = parseTags(add)
-  const toRemove = parseTags(remove).map((t) => t.toLowerCase())
+  const {resolver}=await readCanonicalTagSnapshot(getDb())
+  const keyFor=raw=>resolver.resolve('local',resolver.preferenceKey(raw))
+  const toAdd = parseTags(add).map(keyFor)
+  const toRemove = parseTags(remove).map(keyFor)
   if (toAdd.length === 0 && toRemove.length === 0) {
     return { success: false, error: 'No tag changes supplied' }
   }
   const results = []
   for (const recordId of recordIds) {
     try {
-      const state = await getTagState(recordId)
-      let next = state.tags.filter((tag) => !toRemove.includes(tag.toLowerCase()))
-      for (const tag of toAdd) {
-        if (!next.some((entry) => entry.toLowerCase() === tag.toLowerCase())) next.push(tag)
-      }
+      const state = await getCanonicalTagEditorState(recordId)
+      const existing=state.entries.map(entry=>entry.tag)
+      let next=existing.filter(tag=>!toRemove.includes(tag))
+      for(const tag of toAdd)if(!next.includes(tag))next.push(tag)
       // Skip the write when nothing actually changed, so bulk tagging does not
       // create overrides on records it did not affect — an override suppresses
       // future catalog refreshes, so creating one needlessly has a real cost.
       const unchanged =
-        next.length === state.tags.length &&
-        next.every((tag, i) => tag.toLowerCase() === state.tags[i].toLowerCase())
+        next.length === existing.length && next.every((tag,i)=>tag===existing[i])
       if (unchanged && state.overridden) {
         results.push({ recordId, changed: false })
         continue
@@ -247,8 +315,9 @@ async function bulkEditTags(recordIds = [], { add = [], remove = [] } = {}) {
         results.push({ recordId, changed: false })
         continue
       }
-      await setTagOverride(recordId, next)
-      results.push({ recordId, changed: true, tags: next })
+      const stored=await canonicalEditorInput(recordId,next)
+      await setTagOverride(recordId, stored)
+      results.push({ recordId, changed: true, tags: stored })
     } catch (err) {
       results.push({ recordId, changed: false, error: err.message })
     }
@@ -264,6 +333,8 @@ async function bulkEditTags(recordIds = [], { add = [], remove = [] } = {}) {
 
 module.exports = {
   getKnownTags,
+  getKnownTagEntries,
+  invalidateKnownTags,
   bulkEditTags,
   CATALOG_TAGS_SQL,
   parseTags,
@@ -271,6 +342,8 @@ module.exports = {
   getCatalogTags,
   getTagOverride,
   getTagState,
+  getCanonicalTagEditorState,
+  canonicalEditorInput,
   setTagOverride,
   clearTagOverride,
 }

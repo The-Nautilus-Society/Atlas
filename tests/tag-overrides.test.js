@@ -17,6 +17,14 @@ beforeEach(async () => {
   await run(`CREATE TABLE f95_zone_data (atlas_id INTEGER, tags TEXT)`)
   await run(`CREATE TABLE lewdcorner_mappings (record_id INTEGER, lc_id INTEGER)`)
   await run(`CREATE TABLE lewdcorner_data (lc_id INTEGER, atlas_id INTEGER, tags TEXT)`)
+  await run(`ALTER TABLE lewdcorner_data ADD COLUMN prefixes TEXT`)
+  await run(`ALTER TABLE lewdcorner_data ADD COLUMN tier TEXT DEFAULT 'Free'`)
+  await run(`CREATE TABLE steam_data(steam_id INTEGER,tags TEXT)`)
+  await run(`CREATE TABLE gog_data(gog_id INTEGER,tags TEXT)`)
+  await run(`CREATE TABLE tags(tag_id INTEGER,tag TEXT)`)
+  await run(`CREATE TABLE steam_mappings(record_id INTEGER,steam_id INTEGER)`)
+  await run(`CREATE TABLE gog_mappings(record_id INTEGER,gog_id INTEGER)`)
+  await run(`CREATE TABLE tag_mappings(record_id INTEGER,tag_id INTEGER)`)
   await run(`INSERT INTO games VALUES (1,'G1')`)
   await run(`INSERT INTO atlas_mappings VALUES (1, 10)`)
   await run(`INSERT INTO atlas_data VALUES (10, '3dcg, adventure, fantasy')`)
@@ -72,7 +80,7 @@ test('tags are split on , ; and | and de-duplicated case-insensitively', async (
 // read-only display in GameDetailPage, which was already merging all three.
 test('every catalog source is merged, not ranked', async () => {
   await run(`INSERT INTO f95_zone_data VALUES (10, 'f95-only')`)
-  await run(`INSERT INTO lewdcorner_data VALUES (99, 10, 'lc-only')`)
+  await run(`INSERT INTO lewdcorner_data(lc_id,atlas_id,tags) VALUES (99, 10, 'lc-only')`)
   const tags = await tagOverrides.getCatalogTags(1)
   expect(tags).toContain('3dcg')      // atlas
   expect(tags).toContain('f95-only')
@@ -81,7 +89,7 @@ test('every catalog source is merged, not ranked', async () => {
 
 test('overlapping tags across sources collapse case-insensitively', async () => {
   await run(`INSERT INTO f95_zone_data VALUES (10, 'ADVENTURE, f95-only')`)
-  await run(`INSERT INTO lewdcorner_data VALUES (99, 10, 'Adventure')`)
+  await run(`INSERT INTO lewdcorner_data(lc_id,atlas_id,tags) VALUES (99, 10, 'Adventure')`)
   const tags = await tagOverrides.getCatalogTags(1)
   // 'adventure' is already on atlas_data for this record.
   expect(tags.filter((t) => t.toLowerCase() === 'adventure')).toHaveLength(1)
@@ -90,7 +98,7 @@ test('overlapping tags across sources collapse case-insensitively', async () => 
 test("a record's own LewdCorner mapping is included", async () => {
   await run(`INSERT INTO games VALUES (3,'LC direct')`)
   await run(`INSERT INTO lewdcorner_mappings VALUES (3, 55)`)
-  await run(`INSERT INTO lewdcorner_data VALUES (55, NULL, 'lc-direct')`)
+  await run(`INSERT INTO lewdcorner_data(lc_id,atlas_id,tags) VALUES (55, NULL, 'lc-direct')`)
   expect(await tagOverrides.getCatalogTags(3)).toEqual(['lc-direct'])
 })
 
@@ -123,9 +131,9 @@ test('known tags come from catalog, overrides and user tags, in use order', asyn
 
   const known = await tagOverrides.getKnownTags()
   // 3dcg appears in two catalog rows plus an override, so it leads.
-  expect(known[0]).toBe('3dcg')
-  expect(known).toContain('my-own-tag')
-  expect(known).toContain('fantasy')
+  expect(known[0]).toBe('3DCG')
+  expect(known).toContain('My Own Tag')
+  expect(known).toContain('Fantasy')
   // Case-insensitive keying, first spelling wins — no '3DCG' duplicate.
   expect(known.filter((t) => t.toLowerCase() === '3dcg')).toHaveLength(1)
 })

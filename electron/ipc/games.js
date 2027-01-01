@@ -23,7 +23,8 @@ const { recordGameLaunchStarted, recordGamePlaytime, getLibraryStats } = require
 // re-exports a curated list, so adding exports to db/games.js alone left these
 // undefined and set-tag-override failed with "getTagState is not a function"
 // AFTER already writing the override.
-const { getTagState, clearTagOverride, getKnownTags, bulkEditTags } = require('../db/tagOverrides')
+const { getCanonicalTagEditorState, canonicalEditorInput, clearTagOverride, getKnownTags, getKnownTagEntries, bulkEditTags } = require('../db/tagOverrides')
+const {readCanonicalTagSnapshot,canonicalGameTags,readTagManager,previewCanonicalTagState,saveCanonicalTagState}=require('../db/canonicalTags')
 const {readTagPreferenceSnapshot,saveTagPreference} = require('../db/tagPreferences')
 const { sanitizeChildEnv, resolveLinuxLaunch, resolveEmulatorLaunch, resolveTitleLaunch, WINDOWS_ONLY_EXTENSIONS } = require('../launchEnv')
 const { readProfile, saveProfile, planProfileLaunch, readDefaults, saveDefaults, scanRunnerVersions, resolveProfile } = require('../linuxLaunchProfiles')
@@ -402,12 +403,17 @@ function registerGamesHandlers(ctx) {
   }
   const withMedia = async (data) => {
     const sourceOrder = getMetadataSourceOrder()
+    const {resolver}=await readCanonicalTagSnapshot(dbModule.db)
     const list = Array.isArray(data) ? data : [data]
     const exists = await Promise.all(list.map(bannerFileExists))
     // Then drop games+ LewdCorner art, thread link and details for users
     // without games+ access.
-    const resolve = (g, i) =>
-      withholdLcDetails(withholdLcMediaCandidates(applyMediaSources(g, { sourceOrder, bannerFileExists: exists[i] })))
+    const resolve = (g, i) => {
+      const row=withholdLcDetails(withholdLcMediaCandidates(applyMediaSources(g, { sourceOrder, bannerFileExists: exists[i] })))
+      if(!row)return row
+      const canonicalTags=canonicalGameTags(resolver,row)
+      return {...row,canonicalTags}
+    }
     if (Array.isArray(data)) return data.map(resolve)
     return resolve(data, 0)
   }
@@ -924,7 +930,7 @@ function registerGamesHandlers(ctx) {
   // what a reset would go back to, and can seed the editor from the DB list.
   ipcMain.handle('get-tag-state', async (event, recordId) => {
     try {
-      return await getTagState(recordId)
+      return await getCanonicalTagEditorState(recordId,{withholdLc:await require('../db/gamesPlusGate').shouldWithholdLcMediaForRecord(recordId)})
     } catch (err) {
       console.error('get-tag-state failed:', err)
       return { recordId, tags: [], catalogTags: [], overridden: false, added: [], removed: [] }
@@ -936,9 +942,9 @@ function registerGamesHandlers(ctx) {
       // Routed through updateGame so tag_mappings is rebuilt in the same step;
       // the filter sidebar and library query both read tag_mappings, so writing
       // the override alone would leave search disagreeing with the detail page.
-      await updateGame({ record_id: recordId, tags })
+      await updateGame({ record_id: recordId, tags:await canonicalEditorInput(recordId,tags) })
       emitGameUpdated(recordId)
-      return { success: true, ...(await getTagState(recordId)) }
+      return { success: true, ...(await getCanonicalTagEditorState(recordId,{withholdLc:await require('../db/gamesPlusGate').shouldWithholdLcMediaForRecord(recordId)})) }
     } catch (err) {
       console.error('set-tag-override failed:', err)
       return { success: false, error: err.message }
@@ -947,6 +953,11 @@ function registerGamesHandlers(ctx) {
 
   // Autocomplete source. Cached per call is fine: the list is small and this is
   // only hit when a tag field is focused.
+  ipcMain.handle('get-known-tag-entries',async()=>{
+    try{return (await getKnownTagEntries()).map(({tag,display,searchLabels})=>({tag,display,searchLabels}))}
+    catch(error){console.warn('Known tag suggestions unavailable:',error.message);return []}
+  })
+  // Legacy string suggestions remain available to existing tag editors and callers.
   ipcMain.handle('get-known-tags', async () => {
     try {
       return await getKnownTags()
@@ -954,6 +965,37 @@ function registerGamesHandlers(ctx) {
       console.error('get-known-tags failed:', err)
       return []
     }
+  })
+
+  // Canonical mapping edits are previewed, then committed as a single local
+  // revision. Rebuild the derived index in the background, with live fallback.
+  ipcMain.handle('get-tag-manager',async()=>readTagManager(dbModule.db))
+  // One sparse label lookup per window, not repeated alias arrays in every game.
+  ipcMain.handle('get-tag-query-labels',async()=>(await readCanonicalTagSnapshot(dbModule.db)).resolver.queryMap())
+  // Review affected source titles and preference conflicts without writing anything.
+  ipcMain.handle('preview-tag-mappings',async(_,payload)=>{
+    try{return {success:true,...await previewCanonicalTagState(dbModule.db,payload?.revision,payload?.state)}}
+    catch(error){return {success:false,error:error.message}}
+  })
+  // CAS the reviewed revision and rebuild only if canonical matching changed.
+  ipcMain.handle('save-tag-mappings',async(_,payload)=>{
+    try{
+      const before=await readCanonicalTagSnapshot(dbModule.db)
+      const state=await saveCanonicalTagState(dbModule.db,payload?.revision,payload?.state)
+      const after=await readCanonicalTagSnapshot(dbModule.db)
+      require('../db/games').resetCachedFilterOptions()
+      const notify=()=>BrowserWindow.getAllWindows().forEach(win=>{
+        if(!win.isDestroyed())win.webContents.send('canonical-tags-changed')
+      })
+      notify()
+      if(before.generation!==after.generation){
+        require('../db/catalogRecommendations').invalidateAffinityProfile(dbModule.db)
+        rebuildCatalogIndex({queue:true,onProgress:progress=>BrowserWindow.getAllWindows().forEach(win=>{
+          if(!win.isDestroyed())win.webContents.send('catalog-index-progress',progress)
+        })}).then(notify).catch(error=>console.warn('Canonical tag index rebuild failed:',error.message))
+      }
+      return {success:true,state}
+    }catch(error){return {success:false,error:error.message}}
   })
 
   // Global preferences are separate from editing the tags assigned to one title.
@@ -995,7 +1037,7 @@ function registerGamesHandlers(ctx) {
       // Rebuild tag_mappings from the catalog list so filters follow the reset.
       await updateGame({ record_id: recordId, f95_tags: catalogTags.join(', ') })
       emitGameUpdated(recordId)
-      return { success: true, ...(await getTagState(recordId)) }
+      return { success: true, ...(await getCanonicalTagEditorState(recordId,{withholdLc:await require('../db/gamesPlusGate').shouldWithholdLcMediaForRecord(recordId)})) }
     } catch (err) {
       console.error('reset-tag-override failed:', err)
       return { success: false, error: err.message }

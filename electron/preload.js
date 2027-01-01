@@ -604,6 +604,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
   resetTagOverride: (recordId) => ipcRenderer.invoke("reset-tag-override", recordId),
   // Autocomplete source, ordered by how often each tag is used.
   getKnownTags: () => ipcRenderer.invoke("get-known-tags"),
+  getKnownTagEntries:()=>ipcRenderer.invoke('get-known-tag-entries'),
+  getTagQueryLabels:()=>ipcRenderer.invoke('get-tag-query-labels'),
+  getTagManager: () => ipcRenderer.invoke("get-tag-manager"),
+  previewTagMappings: payload => ipcRenderer.invoke("preview-tag-mappings",payload),
+  saveTagMappings: payload => ipcRenderer.invoke("save-tag-mappings",payload),
+  onCanonicalTagsChanged: callback => {
+    const handler=()=>callback()
+    ipcRenderer.on("canonical-tags-changed",handler)
+    return ()=>ipcRenderer.removeListener("canonical-tags-changed",handler)
+  },
   getTagPreferences: () => ipcRenderer.invoke("get-tag-preferences"),
   saveTagPreference: (payload) => ipcRenderer.invoke("save-tag-preference", payload),
   onTagPreferencesChanged: (callback) => {

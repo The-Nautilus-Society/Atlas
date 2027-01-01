@@ -82,6 +82,7 @@ const splitPreviewUrls = (value) => {
 }
 
 const getDetailTags = (game = {}) => {
+  if(Array.isArray(game.canonicalTags))return game.canonicalTags.map(entry=>entry.display)
   const seen = new Set()
   return [
     ...splitCsv(game.f95_tags),
@@ -1876,6 +1877,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                 hideHeading={hideHeading('tags')}
                 showAllTags={panelPrefs.tags?.showAllTags === true}
                 readOnlyTags={detailTags}
+                canonicalTags={canManageLocalTitle&&Array.isArray(tagState.entries)?tagState.entries:game.canonicalTags}
                 onSearchTag={onSearchTag}
                 defaultSearchMode={defaultSearchMode}
               />

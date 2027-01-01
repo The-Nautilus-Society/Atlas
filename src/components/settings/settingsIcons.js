@@ -12,6 +12,12 @@ export const settingsIcons = [
     viewBox: "0 0 32 32",
   },
   {
+    name: "Tags",
+    icon: "tags_icon",
+    path: "M2 2h9l11 11-9 9L2 11V2zm2 2v6.2L13 19l6-6-8.8-9H4zm3 1a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+    viewBox: "0 0 24 24",
+  },
+  {
     name: "Recommendations",
     icon: "recommendations_icon",
     path: "M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",

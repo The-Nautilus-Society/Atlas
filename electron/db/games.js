@@ -10,11 +10,11 @@ const { OVERRIDE_FIELDS, OVERRIDE_COLUMNS, extractOverridePatch,
         inheritedSelect, INHERITED_JOINS, sameValue,
         BASE_FIELDS, BASE_COLUMNS, baseSourceSelect,
         parseBaseOriginals, serializeBaseOriginals } = require('./overrides')
-const { setTagOverride, getTagOverride, clearTagOverride, getTagState } = require('./tagOverrides')
+const { setTagOverride, getTagOverride, clearTagOverride, getTagState, invalidateKnownTags } = require('./tagOverrides')
 const { PERSONAL_RATING_CATEGORIES, computeRatingAverage } = require('./ratingCategories')
 
 let cachedFilterOptions = null
-const resetCachedFilterOptions = () => { cachedFilterOptions = null }
+const resetCachedFilterOptions = () => { cachedFilterOptions = null; invalidateKnownTags() }
 
 const dbRun = (sql, params = []) =>
   new Promise((resolve, reject) => {
@@ -999,30 +999,12 @@ const getUniqueFilterOptions = () => {
                         // sidebar. game_metadata_overrides.tags is included too
                         // so an override survives here even before its
                         // tag_mappings rows are rebuilt.
-                        getDb().all(
-                          `SELECT tags FROM f95_zone_data WHERE tags IS NOT NULL
-                           UNION ALL
-                           SELECT tags FROM lewdcorner_data WHERE tags IS NOT NULL
-                           UNION ALL
-                           SELECT tag AS tags FROM tags WHERE tag IS NOT NULL
-                           UNION ALL
-                           SELECT tags FROM game_metadata_overrides WHERE tags IS NOT NULL`,
-                          [],
-                          (err, rows) => {
-                            if (err) return reject(err);
-                            const tagsSet = new Set();
-                            rows.forEach((row) => {
-                              if (row.tags) {
-                                row.tags
-                                  .split(",")
-                                  .forEach((tag) => tagsSet.add(tag.trim()));
-                              }
-                            });
-                            options.tags = Array.from(tagsSet);
-                            cachedFilterOptions = options;
-                            resolve(options);
-                          },
-                        );
+                        require('./tagOverrides').getKnownTagEntries().then(entries=>{
+                          options.tags=entries.map(entry=>entry.display)
+                          options.tagEntries=entries.map(({tag,display,searchLabels})=>({tag,display,searchLabels}))
+                          cachedFilterOptions=options
+                          resolve(options)
+                        },reject)
                       },
                     );
                   },
