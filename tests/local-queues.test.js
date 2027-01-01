@@ -110,3 +110,16 @@ test('local event ledger deduplicates retries, tracks verified transfers and ins
   expect((await run("SELECT COUNT(*) AS n FROM queue_events WHERE action='view'"))[0].n).toBe(2)
   expect((await run("SELECT COUNT(*) AS n FROM queue_events WHERE action='download_completed'"))[0].n).toBe(1)
 })
+
+test('Update candidates exclude optimistic missing paths and include an older real install despite missing latest path',async()=>{
+  const {getUpdateQueueCandidateIds}=require_('../electron/db/localQueues')
+  const {getGames}=require_('../electron/db/versions')
+  await run("INSERT INTO atlas_data(atlas_id,title,version) VALUES(21,'QA A','2'),(25,'QA missing','2'),(26,'QA older installed','2')")
+  await run("INSERT INTO atlas_mappings(record_id,atlas_id) VALUES(1,21),(5,25),(6,26)")
+  await run("INSERT INTO versions(record_id,version,game_path,source) VALUES(6,'2',?,'local')",[path.join(dir,'missing-newest')])
+  const optimistic=await getGames(dir,false,0,null,{includeUninstalled:true,skipPathValidation:true})
+  expect(optimistic.find(game=>game.record_id===5).isUpdateAvailable).toBe(true)
+  expect(optimistic.find(game=>game.record_id===6).isUpdateAvailable).toBe(false)
+  expect(await getUpdateQueueCandidateIds(dbIndex.db,[1,5,6,6,999])).toEqual([1,6])
+  expect(await getUpdateQueueCandidateIds(dbIndex.db,[])).toEqual([])
+})

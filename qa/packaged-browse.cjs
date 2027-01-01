@@ -112,6 +112,12 @@ async function visualUpdateQueue(){
   await card('QA Installed Current').first().click()
   const title=name=>main.getByRole('heading',{name,exact:true})
   await title('QA Installed Current').waitFor()
+  // The real startup list can claim a missing path is installed until
+  // validation. Prove physical membership before asserting the queue count.
+  const optimistic=await api(main,'getGames',{includeUninstalled:true,options:{skipPathValidation:true}})
+  assert.equal(optimistic.find(g=>g.record_id===103).isUpdateAvailable,true)
+  assert.equal((await api(main,'getGame',103)).isUpdateAvailable,false)
+  assert.deepEqual(await api(main,'getUpdateQueueCandidates',optimistic.map(g=>g.record_id)),[101,102])
   const before=await api(main,'downloadsList',{})
   const dock=main.getByRole('region',{name:'Update Queue',exact:true})
   await nav('Queues').click()
@@ -136,6 +142,7 @@ async function visualUpdateQueue(){
   await main.getByRole('button',{name:'Back',exact:true}).first().click()
   await visible('QA Installed Current')
   await nav('Updates').click()
+  await main.getByText(/Walk through the 2 games with a newer version/).waitFor()
   await main.getByText('Update all games',{exact:true}).click()
   await title('QA Installed Update').waitFor()
   await dock.getByText(/Game 1 of 2/).waitFor()

@@ -3,6 +3,7 @@
 const { readLocalVersionScope } = require('./catalogLibraryScope')
 const { effectiveTitlePlaystate } = require('./playstates')
 const { buildRatingAverageSql } = require('./ratingCategories')
+const {getIsUpdateAvailable}=require('../utils/versionCompare')
 
 const all = (db, sql, params = []) => new Promise((resolve, reject) =>
   db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || [])))
@@ -83,4 +84,22 @@ async function getLocalQueue(db, {mode, weights, hydrateKeys, excludedKeys = []}
   return {candidateKeys:ranked.map(row=>String(row.id)).slice(0,50),total:ranked.length}
 }
 
-module.exports = {getLocalQueue,localQueueCandidate}
+// Startup deliberately projects unvalidated paths optimistically. Update
+// review must use actual installed versions, including an older installation
+// when a saved newer path has disappeared. Reuse the async path scope/cache.
+async function getUpdateQueueCandidateIds(db,recordIds) {
+  const ids=[...new Set((Array.isArray(recordIds)?recordIds:[]).map(Number).filter(id=>Number.isSafeInteger(id)&&id>0))]
+  if(!ids.length)return []
+  const rows=await all(db,`SELECT g.record_id,COALESCE(o.latest_version,a.version) AS latestVersion
+    FROM games g LEFT JOIN atlas_mappings m ON m.record_id=g.record_id
+    LEFT JOIN atlas_data a ON a.atlas_id=m.atlas_id
+    LEFT JOIN game_metadata_overrides o ON o.record_id=g.record_id
+    WHERE g.record_id IN (SELECT value FROM json_each(?))
+      AND COALESCE(o.latest_version,a.version) IS NOT NULL
+      AND COALESCE(o.latest_version,a.version) <> ''
+    GROUP BY g.record_id ORDER BY g.record_id`,[JSON.stringify(ids)])
+  const {installedVersionsByRecord}=await readLocalVersionScope(db,rows.map(row=>row.record_id))
+  return rows.filter(row=>getIsUpdateAvailable(row.latestVersion,installedVersionsByRecord.get(row.record_id)||[])).map(row=>row.record_id)
+}
+
+module.exports = {getLocalQueue,localQueueCandidate,getUpdateQueueCandidateIds}

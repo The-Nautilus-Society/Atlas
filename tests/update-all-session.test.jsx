@@ -174,3 +174,34 @@ test('actual Update Queue reads explicit tags before snapshot, notes do not rank
   await screen.findByText('Update Alpha')
   expect(onCurrent.mock.lastCall[0]).toMatchObject({record_id:1,updateTagScore:0})
 })
+
+test('authoritative startup membership excludes missing records and includes overlooked older installs',async()=>{
+  const rows=[game(1,'Alpha missing'),{...game(2,'Beta real'),isUpdateAvailable:false}]
+  const loadCandidates=vi.fn().mockResolvedValue([2])
+  const onCurrent=vi.fn()
+  render(<UpdateAllSession open games={rows} loadCandidates={loadCandidates} onCurrent={onCurrent}/>)
+  await screen.findByText('Update Beta real')
+  expect(screen.getByText(/Game 1 of 1/)).toBeTruthy()
+  expect(onCurrent.mock.lastCall[0]).toMatchObject({record_id:2,isUpdateAvailable:true})
+  expect(window.electronAPI.updateLinksGet).not.toHaveBeenCalledWith(expect.objectContaining({threadId:1001}))
+})
+
+test('Update chooser waits for real eligibility instead of presenting a guessed count',()=>{
+  const onChoose=vi.fn()
+  render(<LibraryUpdateModal open updateCount={null} onChoose={onChoose}/>)
+  const card=screen.getByText('Update all games').closest('button')
+  expect(card.disabled).toBe(true)
+  expect(screen.getByText('Checking installed paths…')).toBeTruthy()
+  fireEvent.click(card)
+  expect(onChoose).not.toHaveBeenCalled()
+})
+
+test('failed eligibility check does not fall back to optimistic membership and can retry',async()=>{
+  const loadCandidates=vi.fn().mockRejectedValueOnce(new Error('Fixture check failed')).mockResolvedValueOnce([1])
+  render(<UpdateAllSession open games={[game(1,'Alpha')]} loadCandidates={loadCandidates}/>)
+  await screen.findByRole('alert')
+  expect(window.electronAPI.updateLinksGet).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}))
+  await screen.findByText('Update Alpha')
+  expect(loadCandidates).toHaveBeenCalledTimes(2)
+})

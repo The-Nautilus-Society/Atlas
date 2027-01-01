@@ -19,13 +19,15 @@ import { advanceQueue, createSession, prefetchTarget, queueProgress } from './up
 // going, because the run only ever produced queue entries and the queue does not
 // care where its entries came from.
 
-export default function UpdateAllSession({ open, games = [], weights, onCurrent, loadGame, onClose, onQueued }) {
+export default function UpdateAllSession({ open, games = [], weights, onCurrent, loadGame, loadCandidates, onClose, onQueued }) {
   const [state, setState] = useState(() => createSession([]))
   // Set when the run ends, so the summary can be shown over the library rather
   // than the run vanishing and leaving the user to guess what it did.
   const [summary, setSummary] = useState(null)
   const [live,setLive]=useState(null)
   const [retry,setRetry]=useState(0)
+  const [initialError,setInitialError]=useState('')
+  const [initializeRetry,setInitializeRetry]=useState(0)
   const onCurrentRef=useRef(onCurrent)
   onCurrentRef.current=onCurrent
   // Thread ids we have already asked the main process to warm. update-links-get
@@ -37,19 +39,27 @@ export default function UpdateAllSession({ open, games = [], weights, onCurrent,
   useEffect(() => {
     if (!open) return
     setSummary(null)
+    setState(createSession([]))
     prefetchedRef.current = new Set()
     setLive(null)
+    setInitialError('')
     let active=true
     // Read explicit preferences once before snapshotting the order.
-    const initialize=rows=>{
+    const initialize=(rows,eligibleIds)=>{
       if(!active)return
       const scores=tagPreferenceScores(rows||[])
-      const ranked=!scores.size?games:games.map(game=>({...game,updateTagScore:explicitTagSignal(game.tag_override!=null?splitTagSources(game.tag_override):splitTagSources(game.tags,game.atlas_tags,game.f95_tags,game.lewdcornerTags),scores)}))
+      const ids=eligibleIds==null?null:new Set(eligibleIds.map(String))
+      const candidates=ids?games.filter(game=>ids.has(String(game.record_id??game.recordId??game.localRecordId))).map(game=>({...game,isUpdateAvailable:true})):games
+      const ranked=!scores.size?candidates:candidates.map(game=>({...game,updateTagScore:explicitTagSignal(game.tag_override!=null?splitTagSources(game.tag_override):splitTagSources(game.tags,game.atlas_tags,game.f95_tags,game.lewdcornerTags),scores)}))
       const next=createSession(ranked,weights)
       setState(next)
       if(!next.queue.length)setSummary({total:0,queued:0,skipped:0,done:0,stopped:false})
     }
-    if(weights?.updateTags>0&&window.electronAPI.getTagPreferences)window.electronAPI.getTagPreferences().then(initialize).catch(()=>initialize([]))
+    const readTags=weights?.updateTags>0&&window.electronAPI.getTagPreferences
+      ? window.electronAPI.getTagPreferences().catch(()=>[]) : null
+    if(loadCandidates||readTags)Promise.all([readTags||[],loadCandidates?loadCandidates(games):null])
+      .then(([rows,ids])=>initialize(rows,ids))
+      .catch(error=>{if(active)setInitialError(error.message||'Could not verify installed paths')})
     else initialize([])
     return()=>{active=false}
     // games is deliberately not a dependency. The list is snapshotted when the
@@ -58,7 +68,7 @@ export default function UpdateAllSession({ open, games = [], weights, onCurrent,
     // mid-run - the counter would go backwards and games already dealt with
     // would reappear.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
+  }, [open,initializeRetry])
 
   const current = state.queue[state.index] || null
   const progress = useMemo(() => queueProgress(state), [state])
@@ -71,13 +81,16 @@ export default function UpdateAllSession({ open, games = [], weights, onCurrent,
     onCurrentRef.current?.(current)
     if(!loadGame)return
     setLive(null)
-    loadGame(current.record_id??current.recordId??current.localRecordId).then(game=>{
+    loadGame(current.record_id??current.recordId??current.localRecordId).then(async game=>{
+      // The detailed record may still infer a Steam path is installed.
+      // Membership and final enqueue validation use the same physical check.
+      if(game&&loadCandidates)game={...game,isUpdateAvailable:(await loadCandidates([game])).length>0}
       if(cancelled)return
       setLive({current,game})
       if(game)onCurrentRef.current?.(game)
     }).catch(error=>{if(!cancelled)setLive({current,error:error.message})})
     return()=>{cancelled=true}
-  },[open,current,state.finished,loadGame,retry])
+  },[open,current,state.finished,loadGame,loadCandidates,retry])
   const candidate=loadGame?(live?.current===current&&live.game?.isUpdateAvailable===true?live.game:null):current
 
   // Warm the NEXT game's links while the user is busy with this one. The fetch
@@ -169,7 +182,10 @@ export default function UpdateAllSession({ open, games = [], weights, onCurrent,
     )
   }
 
-  if(!current)return <div role="status" className="p-3 text-sm text-muted">Preparing Update Queue… <button onClick={onClose}>Exit Queue</button></div>
+  if(!current)return <div className="p-3 text-sm text-muted">
+    {initialError?<><p role="alert">Cannot prepare Update Queue: {initialError}</p><button type="button" onClick={()=>setInitializeRetry(n=>n+1)}>Retry</button></>:<span role="status">Checking installed paths…</span>}
+    <button type="button" onClick={onClose}>Exit Queue</button>
+  </div>
   if(queuedBefore||!candidate)return <div className="shrink-0 border border-border bg-primary px-4 py-3 space-y-2" role="region" aria-label="Update Queue">
     <p className="text-text">Update {current.title} · Game {progress.position} of {progress.total}</p>
     <p className="text-muted text-xs">{queuedBefore?'Download already queued.':live?.current!==current?'Checking current version…':live.error||'No update is currently available.'}</p>
@@ -191,7 +207,7 @@ export default function UpdateAllSession({ open, games = [], weights, onCurrent,
       onClose={stop}
       onQueued={(item) => { onQueued?.(item); step('queued') }}
       session={{
-        validate:loadGame?async()=> (await loadGame(candidate.record_id??candidate.recordId??candidate.localRecordId))?.isUpdateAvailable===true:null,
+        validate:loadCandidates?async()=> (await loadCandidates([candidate])).length>0:loadGame?async()=> (await loadGame(candidate.record_id??candidate.recordId??candidate.localRecordId))?.isUpdateAvailable===true:null,
         position: progress.position,
         total: progress.total,
         remaining: progress.remaining,

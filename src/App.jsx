@@ -211,6 +211,7 @@ const App = () => {
   // refresh directly — see LibraryUpdateModal.jsx for why the new entries could
   // not just become two more radios on that dialog.
   const [libraryUpdateModalOpen, setLibraryUpdateModalOpen] = useState(false)
+  const [updateQueueCount,setUpdateQueueCount]=useState(null)
   // The "update all games" walkthrough. Separate from the chooser because the
   // chooser closes the moment a choice is made and the run outlives it.
   const [updateAllOpen, setUpdateAllOpen] = useState(false)
@@ -236,6 +237,7 @@ const App = () => {
     if(detailScrollRef.current)detailScrollRef.current.scrollTop=0
   },[])
   const loadUpdateQueueGame=useCallback(async id=>normalizeGameForRenderer(await window.electronAPI.getGame(id)),[])
+  const loadUpdateQueueCandidates=useCallback(rows=>window.electronAPI.getUpdateQueueCandidates(rows.map(game=>game.record_id??game.recordId??game.localRecordId)),[])
   useEffect(()=>{
     const origin=updateQueueOriginRef.current
     if(origin?.currentRecordId!=null&&String(selectedGame?.record_id)!==String(origin.currentRecordId)){
@@ -1911,18 +1913,21 @@ const App = () => {
   // per Settings > Metadata — but it is no longer the only thing the button can
   // lead to. See LibraryUpdateModal.jsx.
   const openLibraryRefreshModal = useCallback(() => {
+    setUpdateQueueCount(null)
     setLibraryUpdateModalOpen(true)
   }, [])
 
-  // Games the library says have a newer version. Read straight off the loaded
-  // local library rather than re-queried: isUpdateAvailable is computed in
-  // db/versions.js and projected onto every row, so a second query would only
-  // be a chance for the count in the chooser and the length of the run to
-  // disagree.
-  const updatableGames = useMemo(
-    () => games.filter((game) => game?.isUpdateAvailable === true),
-    [games],
-  )
+  // Validate only on opening the review chooser; ordinary cold startup stays
+  // lightweight. The same async path cache is reused when the queue opens.
+  useEffect(()=>{
+    if(!libraryUpdateModalOpen)return
+    let active=true
+    setUpdateQueueCount(null)
+    if(!gamesLoading)loadUpdateQueueCandidates(games).then(ids=>{
+      if(active)setUpdateQueueCount(ids.length)
+    }).catch(()=>{if(active)setUpdateQueueCount(-1)})
+    return()=>{active=false}
+  },[libraryUpdateModalOpen,games,gamesLoading,loadUpdateQueueCandidates])
 
   const handleLibraryUpdateChoice = useCallback((choice) => {
     setLibraryUpdateModalOpen(false)
@@ -3384,7 +3389,7 @@ const App = () => {
             </AutoSizer>
           )}
           </div>
-          {updateAllOpen&&<UpdateAllSession open games={updatableGames} weights={updateQueueWeights} loadGame={loadUpdateQueueGame} onCurrent={showUpdateQueueGame} onClose={closeUpdateQueue}/>}
+          {updateAllOpen&&<UpdateAllSession open games={games} weights={updateQueueWeights} loadGame={loadUpdateQueueGame} loadCandidates={loadUpdateQueueCandidates} onCurrent={showUpdateQueueGame} onClose={closeUpdateQueue}/>}
           {/* Page-fetch indicator. This has to render as a SIBLING of the grid,
               not inside the empty-state branch: once the first page resolves,
               catalogGames becomes Array(total).fill(null), so filteredGames is
@@ -3733,7 +3738,7 @@ const App = () => {
 
       <LibraryUpdateModal
         open={libraryUpdateModalOpen}
-        updateCount={updatableGames.length}
+        updateCount={updateQueueCount}
         onChoose={handleLibraryUpdateChoice}
         onClose={() => setLibraryUpdateModalOpen(false)}
       />

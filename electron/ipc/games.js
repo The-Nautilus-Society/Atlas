@@ -1,7 +1,7 @@
 'use strict'
 
 const { resolveRecommendationWeights } = require('../config/recommendationPresets')
-const {getLocalQueue} = require('../db/localQueues')
+const {getLocalQueue,getUpdateQueueCandidateIds} = require('../db/localQueues')
 const {recordQueueEvent} = require('../db/queueEvents')
 const {getHomeActivity} = require('../db/homeActivity')
 const {getHomeOverview,readHomeIncoming} = require('../db/homeOverview')
@@ -574,6 +574,9 @@ function registerGamesHandlers(ctx) {
     const game = id ? await getGame(id,getAssetBasePath(),process.defaultApp,getMediaStorageMode()) : null
     return {...result,games:game ? [await withMedia(game)] : []}
   })
+
+  // Update review uses physically installed versions, not the optimistic startup list.
+  ipcMain.handle('get-update-queue-candidates',async (_,recordIds)=>getUpdateQueueCandidateIds(dbModule.db,recordIds))
 
   // Tags for dashboard history are fixed identifiers, not arbitrary telemetry.
   ipcMain.handle('record-queue-event', async (_,event) => ({

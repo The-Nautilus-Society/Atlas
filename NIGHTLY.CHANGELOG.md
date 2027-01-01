@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Validate physical installed versions before counting or ordering the Update Queue, including an older real installation when a newer saved path is missing (#628).
+
 - Add global favorite tags, signed personal ratings and optional descriptions in Recommendations or from a detail tag’s right-click menu; explicit tag preferences are a bounded editable Discovery/Browse weight, never a blacklist, and Related Titles retains objective similarity (#601).
 
 - Add a visual Update Queue from Queues and Update all games: review each title on its normal detail page with a docked mirror chooser, previous/skip navigation and editable personal-priority presets with rated/favorite tags as final default tie-break. Existing downloads require explicit selection; leaving the queue restores the previous view (#628).
