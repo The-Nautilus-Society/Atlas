@@ -126,6 +126,26 @@ export function normalizeDetailLayout(layout, availableIds) {
   return { rows }
 }
 
+// Chromium can route wheel input from the fitted Preview's bare grid gaps to
+// the outer detail scroller. Keep native scrolling on media tiles; only the
+// panel's background needs this local fallback. Let normal scroll chaining
+// take over at either edge, and leave zoom / horizontal wheel gestures alone.
+function attachPreviewBackgroundWheel(node) {
+  if (!node) return
+  const handleWheel = event => {
+    if (event.defaultPrevented || !event.cancelable || event.ctrlKey || event.metaKey || event.shiftKey ||
+        !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY) || event.target?.closest?.('[data-media-kind]')) return
+    const scale = event.deltaMode === 1 ? (parseFloat(getComputedStyle(node).lineHeight) || 16) : event.deltaMode === 2 ? node.clientHeight : 1
+    const previous = node.scrollTop
+    const next = Math.max(0, Math.min(node.scrollHeight - node.clientHeight, previous + event.deltaY * scale))
+    if (next === previous) return
+    node.scrollTop = next
+    if (node.scrollTop !== previous) event.preventDefault()
+  }
+  node.addEventListener('wheel', handleWheel, { passive: false })
+  return () => node.removeEventListener('wheel', handleWheel)
+}
+
 export default function DetailPanelGrid({ layout, panels, editing, onLayoutChange, panelOptions = {}, defaultDisabledPanels = [], fitHeightPanels = [] }) {
   const [optionsPanel, setOptionsPanel] = useState(null)
   // Leaving edit mode also dismisses the edit-only options overlay.
@@ -378,11 +398,12 @@ export default function DetailPanelGrid({ layout, panels, editing, onLayoutChang
 
     return (
       <div key={id} className="relative"
+        ref={fit && id === 'previews' ? attachPreviewBackgroundWheel : undefined}
         data-detail-panel={id}
         data-detail-height-fit={fit || undefined}
         data-testid={fit ? `detail-height-fit-${id}` : undefined}
         tabIndex={fit ? 0 : undefined} aria-label={fit ? `${panelTitle(id)} scroll area` : undefined}
-        style={fit ? {height:0, minHeight:120, flex:'1 1 0px', overflowY:'auto', overflowX:'hidden', outline:'1px solid var(--color-border)', outlineOffset:-1} : undefined}>
+        style={fit ? {height:0, minHeight:120, flex:'1 1 0px', overflowY:'auto', overflowX:'hidden', backgroundColor:id==='previews'?'var(--color-secondary)':undefined, outline:'1px solid var(--color-border)', outlineOffset:-1} : undefined}>
         {panels[id]}
       </div>
     )

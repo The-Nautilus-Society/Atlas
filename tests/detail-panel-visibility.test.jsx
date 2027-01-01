@@ -146,3 +146,39 @@ test('fitted preview expands naturally when no subsequent full-width panel is vi
   fireEvent.click(screen.getByRole('button',{name:'Toggle editing'}))
   expect(fit()).toBeNull()
 })
+
+// jsdom does not perform native wheel scrolling; the scoped fallback is
+// exercised here, while the packaged fixture drives the real wheel over gaps.
+test('fitted Preview background handles wheel only while it can consume vertical overflow',()=>{
+  const filled={...panels,description:<div>Description content</div>,previews:<section><div data-testid="preview-gap"><button data-media-kind="image">Preview thumbnail</button></div></section>}
+  render(<Harness currentPanels={filled} fitHeightPanels={['previews']}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Toggle editing'}))
+  const fit=screen.getByTestId('detail-height-fit-previews'),gap=screen.getByTestId('preview-gap'),thumbnail=screen.getByRole('button',{name:'Preview thumbnail'})
+  Object.defineProperties(fit,{clientHeight:{value:140,configurable:true},scrollHeight:{value:1000,configurable:true}})
+  expect(fireEvent.wheel(gap,{deltaY:60})).toBe(false)
+  expect(fit.scrollTop).toBe(60)
+  expect(fireEvent.wheel(fit,{deltaY:20})).toBe(false)
+  expect(fit.scrollTop).toBe(80)
+  // Existing native thumbnail scrolling, modifiers and outside areas are not intercepted.
+  expect(fireEvent.wheel(thumbnail,{deltaY:45})).toBe(true)
+  expect(fireEvent.wheel(gap,{deltaY:40,ctrlKey:true})).toBe(true)
+  expect(fireEvent.wheel(gap,{deltaY:4,deltaX:50})).toBe(true)
+  expect(fireEvent.wheel(gap,{deltaY:1,shiftKey:true})).toBe(true)
+  expect(fireEvent.wheel(screen.getByText('Video content'),{deltaY:60})).toBe(true)
+  expect(fit.scrollTop).toBe(80)
+  expect(fireEvent.wheel(gap,{deltaY:1,deltaMode:1})).toBe(false)
+  expect(fit.scrollTop).toBe(96)
+  expect(fireEvent.wheel(gap,{deltaY:1,deltaMode:2})).toBe(false)
+  expect(fit.scrollTop).toBe(236)
+  fit.scrollTop=860
+  expect(fireEvent.wheel(gap,{deltaY:80})).toBe(true)
+  expect(fireEvent.wheel(gap,{deltaY:-60})).toBe(false)
+  expect(fit.scrollTop).toBe(800)
+  Object.defineProperty(fit,'scrollHeight',{value:140,configurable:true})
+  fit.scrollTop=0
+  expect(fireEvent.wheel(gap,{deltaY:80})).toBe(true)
+  Object.defineProperty(fit,'scrollHeight',{value:1000,configurable:true})
+  fireEvent.click(screen.getByRole('button',{name:'Toggle editing'}))
+  expect(fireEvent.wheel(gap,{deltaY:80})).toBe(true)
+  expect(fit.scrollTop).toBe(0)
+})

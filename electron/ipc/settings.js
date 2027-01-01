@@ -243,6 +243,21 @@ module.exports = function registerSettingsHandlers(ctx) {
     }
   })
 
+  // Save only Home's selection so a stale Settings window cannot overwrite
+  // recommendation weights or Browse/Discovery preferences.
+  ipcMain.handle('save-home-incoming-preset', async (_, id) => {
+    try {
+      const presets = readRecommendationPresets(ctx.appConfig?.Recommendations?.presets)
+      const selected = presets.find(preset => (preset.mode || 'discovery') === 'discovery' && preset.id === id)?.id || 'balanced'
+      const next = {...ctx.appConfig, Recommendations:{...ctx.appConfig?.Recommendations,homeIncomingPreset:selected}}
+      writeConfigAtomic(ctx.configPath, next)
+      ctx.appConfig = next
+      return {success:true,preset:selected}
+    } catch (err) {
+      return {success:false,error:err.message}
+    }
+  })
+
   ipcMain.handle('save-settings', async (event, settings) => {
     try {
       const previousAppearance = ctx.appConfig?.Appearance

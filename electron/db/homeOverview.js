@@ -132,7 +132,7 @@ async function getHomeOverview(db,{includeCatalog=false}={}) {
 
 // Rank only the recent pool. Existing catalog IDs are an honest fallback,
 // not proof of first arrival dates before activity recording was introduced.
-async function readHomeIncoming(db,weights,filters={},now=Date.now(),poolLimit=200) {
+async function readHomeIncoming(db,weights,filters={},now=Date.now(),poolLimit=200,limit=12) {
   const status=await getCatalogIndexStatus({readOnly:true})
   if(!status.ready)return {keys:[],reason:'index-not-ready'}
   const since=Math.floor(now/1000)-30*86400
@@ -144,7 +144,7 @@ async function readHomeIncoming(db,weights,filters={},now=Date.now(),poolLimit=2
   const generation=await readRecommendationGeneration(db,weights)
   const ranking=generation?{mode:'cached',generation}:await getAffinityProfile(db,false,weights)
   const {keys}=await queryCatalogIndex({filters:{...filters,installState:'discovery',browseSort:'recommended'},
-    scope,ranking,candidateKeys:candidates.map(row=>row.catalog_key),limit:12})
+    scope,ranking,candidateKeys:candidates.map(row=>row.catalog_key),limit:Math.min(24, Math.max(1, Math.floor(Number(limit)||12)))})
   return {keys,reason,poolSize:candidates.length,arrivals:Object.fromEntries(recent.filter(row=>keys.includes(row.catalog_key)).map(row=>[row.catalog_key,row.arrived_at]))}
 }
 module.exports={parseMountInfo,volumeForPath,summarizeStorage,addDriveCapacity,readCatalogSummary,getHomeOverview,readHomeIncoming}

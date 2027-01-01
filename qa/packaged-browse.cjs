@@ -568,8 +568,48 @@ async function recommendationPreview(){
       assert(measured.scroll>measured.height && Math.abs(measured.bottom-measured.neighborBottom)<2,'Fitted panel did not match neighbor: '+JSON.stringify(measured))
       assert(measured.height<1000 && measured.height>=120)
       if(measured.followingTop!=null)assert(measured.followingTop-measured.bottom<=13 && measured.followingTop>=measured.bottom)
-      await scroller.evaluate(el=>{el.scrollTop=200})
-      assert(await scroller.evaluate(el=>el.scrollTop)>0)
+      // Exercise actual wheel hit-testing on grid whitespace, panel padding,
+      // and a real thumbnail rather than setting the scrollbar directly.
+      await scroller.scrollIntoViewIfNeeded()
+      const wheelPoint=kind=>scroller.evaluate((el,kind)=>{
+        const r=el.getBoundingClientRect(),grid=el.querySelector('[data-testid="preview-thumbnail-grid"]'),section=grid.closest('section')
+        const box=kind==='gap'?grid.getBoundingClientRect():r
+        for(let y=Math.max(r.top,box.top,70)+2;y<Math.min(r.bottom,box.bottom,innerHeight-40)-2;y+=6){
+          for(let x=Math.max(r.left,box.left)+2;x<Math.min(r.right-12,box.right,innerWidth)-2;x+=6){
+            const target=document.elementFromPoint(x,y)
+            if(!target||!el.contains(target))continue
+            if((kind==='gap'&&target===grid)||(kind==='background'&&(target===section||target===el))||(kind==='thumbnail'&&target.closest('[data-media-kind]')))return {x,y}
+          }
+        }
+        return null
+      },kind)
+      for(const kind of ['gap','background','thumbnail']){
+        await scroller.evaluate(el=>{el.scrollTop=0})
+        const point=await wheelPoint(kind)
+        assert(point,'No visible '+kind+' in the fitted Preview fixture')
+        const outerBefore=await main.locator('.library-scroll-pane').evaluate(el=>el.scrollTop)
+        await main.mouse.move(point.x,point.y)
+        await main.mouse.wheel(0,80)
+        await eventually(async()=>await scroller.evaluate(el=>el.scrollTop>0),'Wheel over Preview '+kind+' did not scroll the fitted panel')
+        assert(Math.abs(await main.locator('.library-scroll-pane').evaluate(el=>el.scrollTop)-outerBefore)<2,'Preview '+kind+' wheel escaped to outer detail')
+        // Let the native wheel transaction finish before moving to a new target.
+        await sleep(400)
+      }
+      // Wheel outside the fitted panel must still scroll the full detail page.
+      const outside=await scroller.evaluate(el=>{
+        const neighbor=el.parentElement.parentElement.children[1],r=neighbor.getBoundingClientRect(),outer=document.querySelector('.library-scroll-pane')
+        if(outer.scrollHeight<=outer.clientHeight)return null
+        const x=r.left+r.width/2
+        for(let y=Math.max(r.top,70)+2;y<Math.min(r.bottom,innerHeight-40)-2;y+=8){
+          if(neighbor.contains(document.elementFromPoint(x,y)))return {x,y,delta:outer.scrollTop<outer.scrollHeight-outer.clientHeight-5?80:-80,outer:outer.scrollTop,inner:el.scrollTop}
+        }
+        return null
+      })
+      assert(outside,'No visible neighboring detail region with outer scroll')
+      await main.mouse.move(outside.x,outside.y)
+      await main.mouse.wheel(0,outside.delta)
+      await eventually(async()=>Math.abs(await main.locator('.library-scroll-pane').evaluate(el=>el.scrollTop)-outside.outer)>1,'Wheel outside Preview did not scroll outer detail')
+      assert.equal(await scroller.evaluate(el=>el.scrollTop),outside.inner)
       // A growing sibling stack must move the boundary without a resize event.
       await scroller.evaluate((el,height)=>{el.parentElement.parentElement.children[1].firstElementChild.style.minHeight=(height+200)+'px'},measured.height)
       const grown=await measure()
@@ -827,12 +867,30 @@ async function recommendationPreview(){
       await visible('QA Discovery Other')
     })
     await check('Actual Home dashboard: storage, source statistics, history and incoming recommendations',async()=>{
-      await nav('Home').click()
+      assert.equal(await main.locator('[data-tour="Home"]').count(),1,'Separate Home navigation item remained')
+      assert.equal(await nav('Home').evaluate(el=>el.tagName),'BUTTON')
+      await nav('Home').press('Enter')
       const home=main.getByRole('main',{name:'Home dashboard'})
       await home.waitFor()
+      assert.equal(await nav('Home').getAttribute('aria-current'),'page')
       const library=home.getByRole('region',{name:'Library overview'})
       await library.getByText('Installed titles',{exact:true}).waitFor()
-      assert((await library.innerText()).includes('3 tracked titles'))
+      await library.getByText('Tracked titles',{exact:true}).waitFor()
+      const downloads=home.getByRole('region',{name:'Download activity'})
+      await downloads.getByRole('img',{name:/Download speed, currently/}).waitFor()
+      // Native preload events, synthetic progress only: never start a network
+      // request or file transfer during packaged fixture QA.
+      const emit=(channel,payload)=>app.evaluate(({BrowserWindow},args)=>{
+        const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('index.html'))
+        w.webContents.send(args.channel,args.payload)
+      },{channel,payload})
+      await emit('download-updated',{id:987654321,state:'downloading',receivedBytes:1024,totalBytes:10485760})
+      await emit('downloads-summary',{active:1,running:1,ready:0,failed:0,awaitingFile:0,percent:1})
+      await emit('download-updated',{id:987654321,state:'downloading',receivedBytes:1048576,totalBytes:10485760})
+      await downloads.getByRole('img',{name:/Download speed, currently [1-9]/}).waitFor({timeout:6000})
+      await emit('download-removed',{id:987654321})
+      await emit('downloads-summary',{active:0,running:0,ready:0,failed:0,awaitingFile:0,percent:null})
+      await downloads.getByRole('img',{name:'Download speed, currently 0 B/s'}).waitFor({timeout:6000})
       const overview=await api(main,'getHomeOverview')
       assert.equal(overview.library.installed,2)
       assert.equal(overview.storage.knownBytes,107374182400)
@@ -847,12 +905,14 @@ async function recommendationPreview(){
       assert.equal(await period.inputValue(),'year')
       const incoming=home.getByRole('region',{name:'Incoming titles'})
       const preset=incoming.getByRole('combobox',{name:'Incoming recommendation preset'})
-      await preset.selectOption('favorites-first')
+      await preset.selectOption('fresh-finds')
+      await eventually(async()=>(await api(main,'getConfig')).Recommendations.homeIncomingPreset==='fresh-finds','Incoming preset did not persist')
       await incoming.getByRole('button',{name:'Open QA Discovery Other',exact:true}).waitFor()
       await incoming.getByRole('button',{name:'Open QA Discovery Other',exact:true}).click()
       await main.getByRole('heading',{name:'QA Discovery Other',exact:true}).waitFor()
       await main.getByRole('button',{name:'Back',exact:true}).first().click()
       await home.waitFor()
+      await eventually(async()=>await preset.inputValue()==='fresh-finds','Home preset not restored after detail return')
       await shot(main,'home-dashboard')
       await nav('Library').click()
       await visible('QA Installed Current')
@@ -986,6 +1046,21 @@ async function recommendationPreview(){
       await shot(settings,'06-presets')
       await close()
       await launch()
+      await nav('Home').click()
+      await main.getByRole('main',{name:'Home dashboard'}).waitFor()
+      const incomingPreset=main.getByRole('combobox',{name:'Incoming recommendation preset'})
+      await eventually(async()=>await incomingPreset.inputValue()==='fresh-finds','Incoming preset did not survive restart')
+      await nav('Library').click()
+      const config=await api(main,'getConfig')
+      await api(main,'saveSettings',{Appearance:{...config.Appearance,layout:'topnav'}})
+      await eventually(async()=>await main.locator('[data-tour="Library"]').evaluate(el=>el.tagName==='BUTTON'),'Top navigation layout did not load')
+      assert.equal(await main.locator('[data-tour="Home"]').count(),1)
+      await nav('Home').press('Space')
+      await main.getByRole('main',{name:'Home dashboard'}).waitFor()
+      assert.equal(await nav('Home').getAttribute('aria-current'),'page')
+      await nav('Library').click()
+      await api(main,'saveSettings',{Appearance:{...config.Appearance,layout:'sidebar'}})
+      await eventually(async()=>await nav('Library').evaluate(el=>el.tagName==='DIV'),'Sidebar navigation layout did not restore')
       await appear()
       assert.equal(await preset('Browse').inputValue(),'f95')
       assert.equal(await preset('Favorites').inputValue(),'classic')
@@ -1099,6 +1174,26 @@ async function recommendationPreview(){
       await card('QA Installed Update').first().click()
       await heading.waitFor()
       await tags.getByRole('button',{name:'qa-tag-14',exact:true}).waitFor()
+    })
+    await check('Actual incoming grid fills ranked rows and restores prefix after resize',async()=>{
+      await nav('Home').click()
+      const home=main.getByRole('main',{name:'Home dashboard'})
+      const grid=home.getByTestId('home-incoming-grid')
+      await grid.waitFor()
+      const labels=()=>grid.locator(':scope > button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')))
+      await grid.evaluate(el=>{el.parentElement.style.width='1032px'})
+      await eventually(async()=> (await labels()).length===15,'Five-column incoming grid did not fill three rows')
+      const first=await labels()
+      assert.equal(new Set(first).size,15)
+      assert.equal(await grid.evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),5)
+      await grid.evaluate(el=>{el.parentElement.style.width='820px'})
+      await eventually(async()=> (await labels()).length===12,'Three-column incoming grid did not restore ranked prefix')
+      assert.deepEqual(await labels(),first.slice(0,12))
+      await grid.evaluate(el=>{el.parentElement.style.width='1032px'})
+      await eventually(async()=> (await labels()).length===15,'Incoming grid did not refill')
+      assert.deepEqual(await labels(),first)
+      await grid.evaluate(el=>{el.parentElement.style.width=''})
+      await shot(main,'home-complete-incoming-grid')
     })
     await check('Actual adaptive preview layout uses spare neighboring height without overshoot',async()=>{
       await nav('Library').click()
