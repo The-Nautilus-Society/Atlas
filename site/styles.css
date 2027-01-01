@@ -12,3 +12,4 @@
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
 
 .theme-shots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.theme-shots .shot:last-child{grid-column:1/-1}.theme-shots .shot:last-child img{max-height:650px;object-fit:contain;background:#0e120d}@media(max-width:730px){.theme-shots{grid-template-columns:1fr}.bar nav{flex-wrap:wrap}}
+@media(min-width:1001px){.features article:nth-last-child(-n+2){grid-column:span 2}}.shots .shot:last-child{grid-column:1/-1}.shots .shot:last-child img{max-height:660px;object-fit:contain;background:#0e120d}
