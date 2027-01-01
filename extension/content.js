@@ -408,7 +408,7 @@
       if(button.id==='atlas-open-thread')continue
       const labels=[button.textContent,button.getAttribute('title'),button.getAttribute('aria-label')]
         .map(value=>String(value||'').trim().replace(/\s+/g,' ').toLowerCase())
-      if(labels.some(label=>label==='f95zone library'||label==='f95zone library button'))return button
+      if(labels.some(label=>['open in f95zone library','f95zone library','f95zone library button'].includes(label)))return button
       // Some forum layouts label the official library action simply Library.
       // Only accept that label on a link whose path is actually a library
       // action inside this title's page-action container.

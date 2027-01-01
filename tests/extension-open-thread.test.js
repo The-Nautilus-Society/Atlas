@@ -62,8 +62,8 @@ test('cold worker retries only offline/starting and does not retry unauthorized 
   expect(fetch).toHaveBeenCalledTimes(4)
 })
 
-test('in-thread action is distinct, hide-off by default and reversible, adds no duplicates after mutations',async()=>{
-  const dom=new JSDOM('<body><header><div class="p-title-pageAction"><a id="official" class="button" href="/library/add">F95Zone Library</a><button id="unrelated">Other</button></div></header><a id="nav">F95Zone Library</a></body>',{url:forumThread,runScripts:'outside-only'})
+test.each(['Open in F95zone Library','F95Zone Library'])('in-thread action beside %s is distinct, hide-off by default and reversible, adds no duplicates after mutations',async(label)=>{
+  const dom=new JSDOM('<body><header><div class="p-title-pageAction"><a id="official" class="button" href="/library/add">'+label+'</a><button id="unrelated">Other</button></div></header><a id="nav">Open in F95zone Library</a></body>',{url:forumThread,runScripts:'outside-only'})
   const window=dom.window,messages=[]
   let storageChanged
   const observers=[]
@@ -84,6 +84,12 @@ test('in-thread action is distinct, hide-off by default and reversible, adds no 
     const official=window.document.getElementById('official'),btn=window.document.getElementById('atlas-open-thread')
     expect(official.nextElementSibling).toBe(btn)
     expect(btn.textContent).toBe('Open in Atlas')
+    const style=window.document.createElement('style')
+    style.textContent='#official { background: #b91c1c; color: #fff; }'+runtimeScript('styles/overlay.css')
+    window.document.head.appendChild(style)
+    expect(window.getComputedStyle(btn).backgroundColor).toBe('rgb(14, 116, 144)')
+    expect(window.getComputedStyle(btn).color).toBe('rgb(255, 255, 255)')
+    expect(window.getComputedStyle(btn).backgroundColor).not.toBe(window.getComputedStyle(official).backgroundColor)
     expect(official.classList.contains('atlas-hidden-official-library')).toBe(false)
     storageChanged({hideOfficialF95Library:{newValue:true}},'local')
     expect(official.classList.contains('atlas-hidden-official-library')).toBe(true)
