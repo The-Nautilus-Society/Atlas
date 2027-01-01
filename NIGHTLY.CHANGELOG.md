@@ -8,6 +8,10 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- Include the split-action theme dependency in the packaged maintenance/update splash so native cold upgrades can load their saved theme (#624).
+
+- Add a separate Home dashboard with compact library and locally synced catalog snapshots, collapsible source and volume breakdowns, durable session/day/week/month/year activity and queue outcomes, and a recent incoming-title panel ranked by recommendation presets. Historical activity is never invented; existing detail/Library layouts are unchanged (#624).
+
 - Add a permanent Queues menu in both navigation layouts with direct Discovery preset selection, unfinished installed Play Queue presets, and a safe Cleanup Review queue for ranking local titles by storage, personal taste, progress and weak optional source signals. Edit and save all mode-specific weights in Recommendations; no automatic deletes. Record queue activity locally, separating requested downloads, verified transfers and confirmed installs for the upcoming Home dashboard (#623).
 
 - Add a Recommendations settings tab with editable, reusable weight presets for Browse and Discovery Queue. Favorites First, Highly Rated, Close Matches, Fresh Finds and the original Balanced order are built in; custom weights can be saved, reset or renamed by saving a new preset (#588).

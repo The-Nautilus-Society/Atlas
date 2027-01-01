@@ -11,7 +11,7 @@ import { getNavItems, parseIconParts } from '../src/components/ui/navItems.js'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (relative) => readFileSync(resolve(root, relative), 'utf8')
 
-const MAIN = ['Library', 'Browse', 'Queues', 'Favorites', 'Collections', 'Downloads']
+const MAIN = ['Home', 'Library', 'Browse', 'Queues', 'Favorites', 'Collections', 'Downloads']
 
 const sidebar = (props = {}) => (
   <ThemeProvider>

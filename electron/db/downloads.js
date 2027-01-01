@@ -226,11 +226,18 @@ const initializeDownloads = async () => {
   for (const sql of DOWNLOADS_INDEXES) await run(sql);
   await run(DOWNLOADS_META_DDL);
   // The trigger is installed only after legacy downloads columns are present.
-  const {QUEUE_EVENTS_DDL,QUEUE_EVENTS_INDEX,QUEUE_DOWNLOAD_INDEX,COMPLETION_TRIGGER} = require('./queueEvents');
+  const {QUEUE_EVENTS_DDL,QUEUE_EVENTS_INDEX,QUEUE_DOWNLOAD_INDEX,QUEUE_RECORD_INDEX,COMPLETION_TRIGGER} = require('./queueEvents');
   await run(QUEUE_EVENTS_DDL);
+  await run("ALTER TABLE queue_events ADD COLUMN record_id INTEGER").catch(() => {});
+  await run(QUEUE_RECORD_INDEX);
   await run(QUEUE_EVENTS_INDEX);
   await run(QUEUE_DOWNLOAD_INDEX);
+  // Upgrade the phase-one trigger and recover only exact extant install links,
+  // never infer past favorites or removed downloads.
+  await run("DROP TRIGGER IF EXISTS queue_download_completion");
   await run(COMPLETION_TRIGGER);
+  await run("UPDATE queue_events SET record_id=(SELECT record_id FROM downloads WHERE id=queue_events.download_id AND installed_at>0) WHERE action='installed' AND record_id IS NULL AND download_id IN (SELECT id FROM downloads WHERE installed_at>0)");
+  for (const sql of require('./homeActivity').HOME_DOWNLOAD_TRIGGERS) await run(sql);
   const orderMarker = await get(`SELECT value FROM downloads_meta WHERE key = ?`, [COMPLETED_ORDER_KEY]);
   if (!orderMarker) {
     // Legacy Completed rows were stored oldest-first; number them newest-first

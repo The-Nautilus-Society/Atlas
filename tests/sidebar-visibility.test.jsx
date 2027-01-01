@@ -37,11 +37,11 @@ describe('sidebar visibility across views', () => {
       ['showGameListInView', 'showGameList'],
       ['showLibrarySidebarInView', 'showLibrarySidebar'],
     ]) {
-      has(src, `const ${name} = ${base} && libraryView !== 'downloads'`)
+      has(src, `const ${name} = ${base} && !['downloads','home'].includes(libraryView)`)
     }
   })
 
-  it('masks both side panels and the grid offset on Downloads', () => {
+  it('masks both side panels and the grid offset on Downloads and Home', () => {
     const src = readApp()
     has(src, '{showGameListInView && (')
     has(src, "{showSearchSidebarInView && !selectedGame && filterSidebarMode === 'inline' && filterSidebarSide === 'left'")

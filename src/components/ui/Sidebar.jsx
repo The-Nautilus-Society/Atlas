@@ -6,13 +6,13 @@ import QueueMenu from './QueueMenu.jsx'
 import { builtInRecommendationPresets } from '../../utils/recommendationPresets.js'
 
 // Only view-switching destinations keep the accent bar after the pointer leaves.
-const VIEW_TABS = ['Library', 'Browse', 'Queues', 'Favorites', 'Collections', 'Downloads']
+const VIEW_TABS = ['Home', 'Library', 'Browse', 'Queues', 'Favorites', 'Collections', 'Downloads']
 
 const Sidebar = ({
   onToggleGameList, onCheckDbUpdates, onGoHome, onBrowseCatalog, onOpenWishlist,
   onToggleSearchSidebar, onOpenCollections, showGameList, libraryMode = 'local',
   browseAvailable, favoritesActive = false, collectionsActive = false,
-  onOpenDownloads, downloadsActive = false,
+  onOpenDownloads, downloadsActive = false, onOpenHome, homeActive = false,
   queuesActive = false, onStartQueue, recommendationPresets = builtInRecommendationPresets,
 }) => {
   const { navDisplayMode } = useTheme()
@@ -23,7 +23,7 @@ const Sidebar = ({
   // toggle, so it's left out here.
   const items = getNavItems({
     onToggleGameList, onCheckDbUpdates, onBrowseCatalog, onOpenWishlist,
-    onToggleSearchSidebar, onOpenCollections, onOpenDownloads,
+    onToggleSearchSidebar, onOpenCollections, onOpenDownloads, onOpenHome,
     browseModeAvailable: browseAvailable,
   }).filter((item) => item.name !== 'Filters')
   // Destinations stay together at the top; the List toggle and utilities sit below a gap.
@@ -59,7 +59,7 @@ const Sidebar = ({
     <div className="w-navSize bg-primary flex flex-col items-center min-w-[60px] py-[1px] fixed top-[70px] bottom-[40px] z-50">
       {railItems.map((item) => {
         if (item.spacer) return <div key="spacer" className="flex-1" />
-        const isActive = navItemIsActive(item.name, { libraryMode, favoritesActive, collectionsActive, downloadsActive, queuesActive, selected })
+        const isActive = navItemIsActive(item.name, { libraryMode, favoritesActive, collectionsActive, downloadsActive, queuesActive, homeActive, selected })
         const isViewTab = VIEW_TABS.includes(item.name)
         const buttonContent = (
           <>

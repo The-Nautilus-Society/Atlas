@@ -30,7 +30,7 @@ const LABELS = {
 // Updates, List, Favorites, Collections (icon-only by default, like the
 // help/list/theme icon cluster in the reference design's top-right corner
 // — but see navDisplayMode for how this can include text too).
-const LEFT_ORDER = ['Library', 'Browse', 'Queues', 'Add', 'Settings', 'Filters', 'Downloads']
+const LEFT_ORDER = ['Home', 'Library', 'Browse', 'Queues', 'Add', 'Settings', 'Filters', 'Downloads']
 const RIGHT_ORDER = ['Updates', 'List', 'Favorites', 'Collections']
 
 const orderItems = (items, order) =>
@@ -58,14 +58,14 @@ const TopNav = ({
   onToggleGameList, onCheckDbUpdates, onGoHome, onBrowseCatalog, onOpenWishlist,
   onToggleSearchSidebar, onOpenCollections, showGameList, libraryMode = 'local', group = 'left',
   forceIconsOnly = false, browseAvailable, favoritesActive = false, collectionsActive = false,
-  onOpenDownloads, downloadsActive = false,
+  onOpenDownloads, downloadsActive = false, onOpenHome, homeActive = false,
   queuesActive = false, onStartQueue, recommendationPresets = builtInRecommendationPresets,
 }) => {
   const { navDisplayMode } = useTheme()
   const [selected, setSelected] = useState(null)
   const items = getNavItems({
     onToggleGameList, onCheckDbUpdates, onBrowseCatalog, onOpenWishlist,
-    onToggleSearchSidebar, onOpenCollections, onOpenDownloads,
+    onToggleSearchSidebar, onOpenCollections, onOpenDownloads, onOpenHome,
     browseModeAvailable: browseAvailable,
   })
   const groupItems = orderItems(items, group === 'right' ? RIGHT_ORDER : LEFT_ORDER)
@@ -88,7 +88,7 @@ const TopNav = ({
   return (
     <div className="flex items-center gap-1 h-full -webkit-app-region-no-drag">
       {groupItems.map((item) => {
-        const isActive = navItemIsActive(item.name, { libraryMode, favoritesActive, collectionsActive, downloadsActive, queuesActive, selected })
+        const isActive = navItemIsActive(item.name, { libraryMode, favoritesActive, collectionsActive, downloadsActive, queuesActive, homeActive, selected })
         const buttonContent = (
           <>
             {showIcon && (

@@ -825,6 +825,8 @@ const initializeDatabase = (dataDir) => {
     // can assume it exists; see db/downloads.js for the state machine.
     db.run(require('./downloads').DOWNLOADS_DDL);
     db.run(require('./queueEvents').QUEUE_EVENTS_DDL);
+    db.run('ALTER TABLE queue_events ADD COLUMN record_id INTEGER', () => {});
+    db.run(require('./queueEvents').QUEUE_RECORD_INDEX);
     db.run(require('./queueEvents').QUEUE_EVENTS_INDEX);
     db.run(require('./queueEvents').QUEUE_DOWNLOAD_INDEX);
     for (const indexSql of require('./downloads').DOWNLOADS_INDEXES) db.run(indexSql);
@@ -965,6 +967,8 @@ const initializeDatabase = (dataDir) => {
     } catch (err) {
       console.error('Failed to create collections schema:', err.message);
     }
+    // Activity triggers run only on actual future state transitions.
+    for (const sql of require('./homeActivity').HOME_DDL) db.run(sql, err => { if (err) console.warn('Home schema:',err.message); });
   });
 };
 
