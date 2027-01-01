@@ -36,6 +36,7 @@ const fakeWindowStack = () => {
     constructor() {
       this.isDestroyed = () => false
       this.on = () => {}
+      this.setAudioMuted = vi.fn()
       this.loadURL = vi.fn(async (url) => { calls.push(url) })
       this.executeJavaScript = vi.fn(async () => { throw new Error('stub') })
       this.session = { cookies: { get: vi.fn(async () => []), set: vi.fn(async () => {}) } }
