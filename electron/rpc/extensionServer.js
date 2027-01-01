@@ -289,17 +289,20 @@ async function resolveThreadTarget(rawUrl, lookup = queryDbGet) {
   try { url = new URL(rawUrl) } catch { return { error: 'Invalid thread URL.' } }
   const host = url.hostname.toLowerCase().replace(/^www\./, '')
   const thread = /^\/threads\/(?:[^/]*\.)?(\d+)(?:\/|$)/.exec(url.pathname)
-  if (!['https:', 'http:'].includes(url.protocol) || !['f95zone.to', 'lewdcorner.com'].includes(host) || !thread) {
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port || !['f95zone.to', 'lewdcorner.com'].includes(host) || !thread || !Number.isSafeInteger(Number(thread[1])) || Number(thread[1]) <= 0) {
     return { error: 'Unsupported thread URL.' }
   }
   const f95 = host === 'f95zone.to'
   const prefix = f95 ? 'f95_zone' : 'lewdcorner'
   const idColumn = f95 ? 'f95_id' : 'lc_id'
-  const id = thread[1]
-  const direct = await lookup(`SELECT record_id FROM ${prefix}_mappings WHERE ${idColumn} = ? LIMIT 1`, [id])
+  const id = String(Number(thread[1]))
+  const direct = await lookup(`SELECT m.record_id FROM ${prefix}_mappings m JOIN games g ON g.record_id=m.record_id WHERE m.${idColumn} = ? ORDER BY m.record_id LIMIT 1`, [id])
   if (direct?.record_id) return { recordId: direct.record_id }
-  const catalog = await lookup(`SELECT d.atlas_id, m.record_id FROM ${prefix}_data d
-    LEFT JOIN atlas_mappings m ON m.atlas_id = d.atlas_id WHERE d.${idColumn} = ? LIMIT 1`, [id])
+  const catalog = await lookup(`SELECT a.atlas_id, g.record_id FROM ${prefix}_data d
+    LEFT JOIN atlas_data a ON a.atlas_id=d.atlas_id
+    LEFT JOIN atlas_mappings m ON m.atlas_id = a.atlas_id
+    LEFT JOIN games g ON g.record_id=m.record_id
+    WHERE d.${idColumn} = ? ORDER BY g.record_id IS NULL,g.record_id LIMIT 1`, [id])
   if (catalog?.record_id) return { recordId: catalog.record_id }
   if (catalog?.atlas_id) return { catalogRef: `catalog:${catalog.atlas_id}` }
   if (catalog && !f95) return { catalogRef: `catalog:lewdcorner:${id}` }
@@ -449,24 +452,28 @@ function handleRequest(req, res) {
     req.on('end', async () => {
       try {
         if (pathname === '/window/show' || pathname === '/api/window/show') {
+          let target = null
           if (body) {
-            const target = await resolveThreadTarget(JSON.parse(body).url)
-            if (!openThreadWindow?.(target)) {
-              sendJson(res, 503, { error: 'Atlas is starting.' })
+            let payload
+            try { payload=JSON.parse(body) } catch { sendJson(res,400,{error:'Invalid Open in Atlas request.'});return }
+            if (!payload || typeof payload.url!=='string') {
+              sendJson(res,400,{error:'Invalid thread URL.'})
               return
             }
-            sendJson(res, 200, { success: true })
+            if (!getDb()) { sendJson(res,503,{error:'Atlas is starting.'});return }
+            target = await resolveThreadTarget(payload.url)
+            if (target.error) {
+              sendJson(res,target.error==='No matching title in Atlas.'?404:400,{error:target.error})
+              return
+            }
+          }
+          // Always focus the registered main library window, not the first
+          // Electron window (which could be Settings/Properties).
+          if (!openThreadWindow?.(target)) {
+            sendJson(res,503,{error:'Atlas is starting.'})
             return
           }
-          const BW = getBrowserWindow()
-          const windows = BW ? BW.getAllWindows() : []
-          if (windows.length > 0) {
-            const mainWin = windows[0]
-            if (mainWin.isMinimized()) mainWin.restore()
-            mainWin.show()
-            mainWin.focus()
-          }
-          sendJson(res, 200, { success: true })
+          sendJson(res,200,{success:true})
           return
         }
 

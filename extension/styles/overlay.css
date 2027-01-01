@@ -79,3 +79,6 @@
 .atlas-toast.error {
   background: #dc2626;
 }
+/* Separate from the site's own library action; hiding it is reversible. */
+.atlas-open-thread { margin-left: 6px !important; white-space: nowrap; }
+.atlas-hidden-official-library { display: none !important; }

@@ -264,6 +264,40 @@ async function recommendationPreview(){
       await expectedKeys({browseSource:'f95'},['atlas:1','atlas:4','atlas:6'])
       await expectedKeys({browseSource:'f95',installState:'discovery'},['atlas:4','atlas:6'])
     })
+    await check('Paired extension HTTP opens exact Library and Browse details in the main window',async()=>{
+      // A disposable pairing only; no browser/site request, no registered
+      // native protocol change, and RPC disabled again before any restart.
+      const token=require('node:crypto').randomBytes(32).toString('hex')
+      const listener=require('node:net').createServer()
+      await new Promise((resolve,reject)=>listener.once('error',reject).listen(0,'127.0.0.1',resolve))
+      const port=listener.address().port
+      await new Promise(resolve=>listener.close(resolve))
+      const open=(id,paired=true)=>new Promise((resolve,reject)=>{
+        const body=JSON.stringify({url:`https://f95zone.to/threads/qa-fixture.${id}/`})
+        const headers={'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)}
+        if(paired)headers['X-Atlas-Token']=token
+        // Direct loopback: bypass only the harness's intentionally dead proxy.
+        const req=require('node:http').request({hostname:'127.0.0.1',port,path:'/api/window/show',method:'POST',headers},res=>{
+          res.resume();res.on('end',()=>resolve(res.statusCode))
+        })
+        req.once('error',reject);req.setTimeout(5000,()=>req.destroy(new Error('Extension loopback timeout')));req.end(body)
+      })
+      const heading=title=>main.getByRole('heading',{name:title,exact:true})
+      try{
+        assert((await api(main,'saveExtensionSettings',{rpcEnabled:true,rpcPort:port,rpcToken:token})).success)
+        await eventually(async()=>await open(900005,false)===401,'Extension RPC did not require pairing')
+        assert.equal(await open(900005),200)
+        await heading('QA Installed Update').waitFor({timeout:25000})
+        assert.equal(await open(900001),200)
+        await heading('QA Discovery Shared').waitFor({timeout:25000})
+        assert.equal(await open(999999999),404)
+        assert(await heading('QA Discovery Shared').isVisible(),'Unknown thread changed the detail selection')
+        await shot(main,'extension-open-catalog-detail')
+      }finally{
+        await api(main,'saveExtensionSettings',{rpcEnabled:false,rpcToken:''})
+        await nav('Library').click()
+      }
+    })
     await check('Packaged Browse rule and cached changelog IPC',async()=>{
       const rule={kind:'engine',value:'QA Special Engine'}
       try {

@@ -36,12 +36,13 @@ let rpcToken = ''
 const loadToken = async () => {
   try {
     const result = await api.storage.local.get(['rpcToken'])
-    if (result && result.rpcToken) rpcToken = result.rpcToken
+    rpcToken = result?.rpcToken || ''
   } catch (err) {
+    rpcToken = ''
     console.warn('Atlas: could not read stored pairing token:', err)
   }
 }
-loadToken()
+const tokenReady = loadToken()
 
 api.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.rpcToken) {
@@ -60,6 +61,7 @@ const rpcCall = async (method, path, body, tabId) => {
     return null
   }
   try {
+    await tokenReady
     const headers = {}
     if (body) headers['Content-Type'] = 'application/json'
     // Atlas answers 401 to anything without this. An empty token is still
@@ -264,21 +266,38 @@ if (menus) {
 // Handle messages from content.js (proxy RPC requests cleanly to prevent
 // cross-origin issues or special permission popups)
 api.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request?.action === 'open_atlas_thread' && sender.url === api.runtime.getURL('popup/popup.html')) {
-    // The popup can close as soon as Windows foregrounds Atlas. Finish sending
-    // the paired request here, retrying only while the desktop app starts.
+  if (request?.action === 'open_atlas_thread') {
+    const popupUrl = api.runtime.getURL('popup/popup.html')
+    const ownSender = sender.id === api.runtime.id || (!sender.id && sender.url === popupUrl)
+    const fromPopup = ownSender && !sender.tab && (!sender.url || sender.url === popupUrl)
+    const tabThread = ownSender && (sender.frameId == null || sender.frameId === 0)
+      ? globalThis.atlasOpenThreadTarget(sender.tab?.url || sender.url) : null
+    const requested = request.url ? globalThis.atlasOpenThreadTarget(request.url) : null
+    // A page content script may only open its own current forum thread.
+    if ((!fromPopup && (!tabThread || !requested || tabThread.url !== requested.url)) ||
+        (request.url && !requested)) {
+      sendResponse({ ok:false,error:'Unsupported Atlas open request.' })
+      return false
+    }
     const open = async () => {
       await loadToken()
+      if (!rpcToken) throw new Error('Pair the extension in Atlas Settings first.')
       for (let attempt = 0; attempt < 90; attempt++) {
         const res = await fetch(`${rpcURL}/api/window/show`, {
           method: 'POST',
           headers: { 'X-Atlas-Token': rpcToken, 'Content-Type': 'application/json' },
-          body: request.url ? JSON.stringify({ url: request.url }) : undefined,
+          body: requested ? JSON.stringify({ url: requested.url }) : undefined,
         }).catch(() => null)
         if (res && res.status !== 503) {
-          if (!res.ok) throw new Error(res.status === 401 ? 'Re-pair the extension in Atlas Settings.' : 'Atlas could not open this title.')
+          if (!res.ok) {
+            const data=await res.json().catch(()=>null)
+            throw new Error(res.status===401?'Re-pair the extension in Atlas Settings.':data?.error||'Atlas could not open this title.')
+          }
           return
         }
+        // A cold click has already requested the native protocol launch;
+        // a warm content click should not silently wait 45s for a closed app.
+        if (!request.wake && !res) throw new Error('Atlas is offline. Click again to start it.')
         await sleep(500)
       }
       throw new Error('Atlas did not start. Check the desktop app and its extension settings.')
@@ -294,10 +313,15 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
       .then(async ([resG, resS]) => {
         const games = resG ? await resG.json() : []
         const settings = resS ? await resS.json() : {}
-        sendResponse({ games, settings })
+        let connection='connected'
+        if (!resG || !resS) {
+          const ping=await fetch(`${rpcURL}/api/ping`).catch(()=>null)
+          connection=ping?.ok?'unpaired':'offline'
+        }
+        sendResponse({ games, settings, connection })
       })
       .catch(() => {
-        sendResponse({ games: [], settings: {} })
+        sendResponse({ games: [], settings: {}, connection:'offline' })
       })
     return true // async response
   }

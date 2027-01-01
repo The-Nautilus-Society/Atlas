@@ -1,0 +1,101 @@
+import {test,expect,vi} from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import vm from 'node:vm'
+import {JSDOM} from 'jsdom'
+
+const runtimeScript=file=>fs.readFileSync(path.join(__dirname,'..','extension',file),'utf8')
+const forumThread='https://f95zone.to/threads/fixture.34/page-2?ignored=1#post'
+const canonical='https://f95zone.to/threads/34/'
+
+test('background accepts its own popup and exact content tab, denies spoofed source and reports missing',async()=>{
+  let receive
+  const calls=[]
+  const fakeApi={
+    runtime:{id:'fixture-extension',getURL:file=>'chrome-extension://fixture-extension/'+file,
+      onMessage:{addListener:fn=>{receive=fn}},onInstalled:{addListener:()=>{}}},
+    storage:{local:{get:async()=>({rpcToken:'paired-test-token'})},onChanged:{addListener:()=>{}}},
+  }
+  const replies=[200,200,404]
+  const context=vm.createContext({chrome:fakeApi,URL,console,setTimeout:fn=>fn(),
+    fetch:async(url,opts)=>{
+      calls.push({url,opts})
+      const status=replies.shift()
+      return {status,ok:status===200,json:async()=>({error:'No matching title in Atlas.'})}
+    }})
+  vm.runInContext(runtimeScript('compat.js'),context)
+  vm.runInContext(runtimeScript('background.js'),context)
+  const request=(sender,url=canonical,wake=false)=>new Promise(resolve=>receive({action:'open_atlas_thread',url,wake},sender,resolve))
+  // Popup senders can omit URL, but must be our own runtime ID.
+  expect(await request({id:'fixture-extension'})).toEqual({ok:true})
+  expect(await request({id:'fixture-extension',tab:{url:forumThread},frameId:0})).toEqual({ok:true})
+  expect(await request({id:'wrong-extension',tab:{url:forumThread},frameId:0})).toMatchObject({ok:false})
+  expect(await request({id:'fixture-extension',tab:{url:forumThread},frameId:0},'https://lewdcorner.com/threads/34/')).toMatchObject({ok:false})
+  expect(await request({id:'fixture-extension',tab:{url:forumThread},frameId:1})).toMatchObject({ok:false})
+  expect(await request({id:'fixture-extension'})).toEqual({ok:false,error:'No matching title in Atlas.'})
+  expect(calls).toHaveLength(3)
+  for(const call of calls){
+    expect(call.url).toBe('http://127.0.0.1:57096/api/window/show')
+    expect(call.opts.headers['X-Atlas-Token']).toBe('paired-test-token')
+    expect(JSON.parse(call.opts.body)).toEqual({url:canonical})
+  }
+})
+
+test('cold worker retries only offline/starting and does not retry unauthorized or missing titles',async()=>{
+  let receive
+  const replies=[null,503,200,401]
+  const fetch=vi.fn(async()=>{
+    const status=replies.shift()
+    if(status===null)throw Error('offline')
+    return {status,ok:status===200,json:async()=>({})}
+  })
+  const context=vm.createContext({URL,console,fetch,setTimeout:fn=>fn(),chrome:{
+    runtime:{id:'fixture-extension',getURL:file=>'chrome-extension://fixture-extension/'+file,onMessage:{addListener:fn=>{receive=fn}},onInstalled:{addListener:()=>{}}},
+    storage:{local:{get:async()=>({rpcToken:'paired-test-token'})},onChanged:{addListener:()=>{}}},
+  }})
+  vm.runInContext(runtimeScript('compat.js'),context)
+  vm.runInContext(runtimeScript('background.js'),context)
+  const open=()=>new Promise(resolve=>receive({action:'open_atlas_thread',url:canonical,wake:true},{id:'fixture-extension'},resolve))
+  expect(await open()).toEqual({ok:true})
+  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(await open()).toEqual({ok:false,error:'Re-pair the extension in Atlas Settings.'})
+  expect(fetch).toHaveBeenCalledTimes(4)
+})
+
+test('in-thread action is distinct, hide-off by default and reversible, adds no duplicates after mutations',async()=>{
+  const dom=new JSDOM('<body><header><div class="p-title-pageAction"><a id="official" class="button" href="/library/add">F95Zone Library</a><button id="unrelated">Other</button></div></header><a id="nav">F95Zone Library</a></body>',{url:forumThread,runScripts:'outside-only'})
+  const window=dom.window,messages=[]
+  let storageChanged
+  const observers=[]
+  const NativeMutationObserver=window.MutationObserver
+  window.MutationObserver=class extends NativeMutationObserver{constructor(callback){super(callback);observers.push(this)}}
+  try{
+    window.chrome={
+      runtime:{getURL:file=>file,onMessage:{addListener:()=>{}},sendMessage:async message=>{
+        messages.push(message)
+        return message.action==='get_data'?{games:[],settings:{},connection:'connected'}:{ok:true}
+      }},
+      storage:{local:{get:async()=>({})},onChanged:{addListener:fn=>{storageChanged=fn}}},
+    }
+    window.eval(runtimeScript('compat.js'))
+    const ready=new Promise(resolve=>window.addEventListener('load',resolve,{once:true}))
+    window.eval(runtimeScript('content.js'))
+    await ready;await new Promise(resolve=>setTimeout(resolve,0))
+    const official=window.document.getElementById('official'),btn=window.document.getElementById('atlas-open-thread')
+    expect(official.nextElementSibling).toBe(btn)
+    expect(btn.textContent).toBe('Open in Atlas')
+    expect(official.classList.contains('atlas-hidden-official-library')).toBe(false)
+    storageChanged({hideOfficialF95Library:{newValue:true}},'local')
+    expect(official.classList.contains('atlas-hidden-official-library')).toBe(true)
+    expect(window.document.getElementById('nav').classList.contains('atlas-hidden-official-library')).toBe(false)
+    storageChanged({hideOfficialF95Library:{newValue:false}},'local')
+    expect(official.classList.contains('atlas-hidden-official-library')).toBe(false)
+    window.document.body.appendChild(window.document.createElement('div'))
+    await new Promise(resolve=>setTimeout(resolve,0))
+    expect(window.document.querySelectorAll('#atlas-open-thread')).toHaveLength(1)
+    const click=new window.MouseEvent('click',{bubbles:true,cancelable:true})
+    btn.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+    expect(messages.find(row=>row.action==='open_atlas_thread')).toEqual({action:'open_atlas_thread',url:canonical,wake:false})
+  }finally{for(const observer of observers)observer.disconnect();window.close()}
+})
