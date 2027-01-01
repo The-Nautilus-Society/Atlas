@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import SafeImage from '../ui/SafeImage.jsx'
-import useImageFallback from '../../hooks/useImageFallback.js'
+import {dedupePreviewsForDisplay,filterOutBanner,isVideoUrl} from './page/gameDetailUtils.js'
+import {youtubeTrailerId} from './page/previewMedia.js'
 
 const button='border border-border bg-button hover:bg-buttonHover rounded px-3 py-1.5 disabled:opacity-40'
 const targetOf=game=>{
@@ -10,24 +11,66 @@ const targetOf=game=>{
   return {catalogKey}
 }
 const keyOf=game=>game.catalogKey||String(game.record_id)
+// Let the browser load visible cards first. Pre-probing every banner in a
+// creator's library would defeat lazy loading even for off-screen cards.
 function CreatorCard({game,onOpen,owned}){
-  const {src}=useImageFallback(game.banner_candidates||(game.banner_url?[game.banner_url]:[]))
-  return <button className="rounded border border-border hover:border-accent bg-secondary text-left overflow-hidden min-w-0" onClick={()=>onOpen(game)} aria-label={'Open '+game.title}>
-    <SafeImage src={src} alt="" className="w-full aspect-video object-cover" fallbackLabel="No artwork"/>
+  const candidates=(game.banner_candidates||(game.banner_url?[game.banner_url]:[])).filter(Boolean)
+  const candidateKey=candidates.join('|')
+  const [candidate,setCandidate]=useState(0)
+  useEffect(()=>setCandidate(0),[candidateKey])
+  return <button className="rounded border border-border hover:border-accent bg-secondary text-left overflow-hidden min-w-0 w-full max-w-[480px]" onClick={()=>onOpen(game)} aria-label={'Open '+game.title}>
+    <SafeImage src={candidates[candidate]} alt="" loading="lazy" decoding="async" className="w-full aspect-video object-cover" fallbackLabel="No artwork" onError={()=>setCandidate(index=>index+1)}/>
     <span className="block px-2 py-1 truncate font-medium" title={game.title}>{game.title}</span>
     {owned&&<span className="block px-2 pb-1 text-xs text-muted">In library · not installed</span>}
   </button>
 }
-const group=children=><div className="grid gap-2 grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">{children}</div>
+// Keep the same card width across installed and uninstalled groups, including
+// a sparse final row; shrink safely when the window is narrower than 300px.
+const group=children=><div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))]">{children}</div>
+const highlightTitleLimit=6,highlightImageLimit=12
+
+// Use existing cached media reads, never provider metadata refreshes. Sample
+// across acquisition groups instead of letting one large group dominate.
+async function creatorHighlights(page){
+  const groups=[page.installed,page.owned,page.catalog],games=[],seen=new Set()
+  for(let index=0;index<highlightTitleLimit;index++){
+    for(const rows of groups){
+      const game=rows[index]
+      if(!game||seen.has(keyOf(game))||games.length===highlightTitleLimit)continue
+      seen.add(keyOf(game));games.push(game)
+    }
+  }
+  if(!games.length)return []
+  const perTitle=Math.min(4,Math.ceil(highlightImageLimit/games.length))
+  const results=await Promise.all(games.map(async game=>{
+    try{
+      const target=targetOf(game)
+      let urls
+      if(target.recordId){
+        const media=await window.electronAPI.getPreviewsMeta?.(target.recordId)
+        urls=(media||[]).filter(row=>row.type==='image'&&row.source!=='custom'&&row.location!=='custom').map(row=>row.url)
+      }else{
+        urls=await window.electronAPI.getBrowsePreviewUrls?.({atlas_id:game.atlas_id,f95_id:game.f95_id,lc_id:game.lc_id||game.lcId,
+          steam_id:game.steam_id||game.steam_appid,gog_id:game.gog_id||game.gog_appid})
+      }
+      const images=filterOutBanner(Array.isArray(urls)?urls:[],game.banner_url).filter(url=>typeof url==='string'&&url.trim()&&!isVideoUrl(url)&&!youtubeTrailerId(url))
+      return dedupePreviewsForDisplay(images).slice(0,perTitle).map(({url})=>({game,url}))
+    }catch{return []}
+  }))
+  const ordered=[]
+  for(let index=0;index<perTitle;index++)for(const rows of results)if(rows[index])ordered.push(rows[index])
+  return dedupePreviewsForDisplay(ordered.map(row=>row.url)).slice(0,highlightImageLimit).map(({index})=>ordered[index])
+}
 
 export default function CreatorPage({game,browseAvailable,onBack,onOpenGame}){
   const [page,setPage]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
+  const [highlights,setHighlights]=useState([]),[highlightsLoading,setHighlightsLoading]=useState(false)
   const target=targetOf(game),identity=JSON.stringify(target)
   const epoch=useRef(0)
   const load=async(offset=0)=>{
     const request=++epoch.current
     setBusy(true);setError('')
-    if(offset===0)setPage(null)
+    if(offset===0){setPage(null);setHighlights([]);setHighlightsLoading(false)}
     try{
       const next=await window.electronAPI.getCreatorPage({...target,offset})
       if(epoch.current!==request)return
@@ -44,6 +87,19 @@ export default function CreatorPage({game,browseAvailable,onBack,onOpenGame}){
     const offNsfw=window.electronAPI.onNsfwChanged?.(()=>load())
     return()=>{epoch.current++;unsubscribe?.();offMetadata?.();offNsfw?.()}
   },[identity,browseAvailable])
+  // Titles render first: highlights are optional and must never hold up the
+  // page. The same epoch also rejects old media after access/identity refreshes.
+  useEffect(()=>{
+    if(!page)return undefined
+    const request=epoch.current
+    let cancelled=false
+    setHighlightsLoading(true)
+    creatorHighlights(page).then(rows=>{
+      if(cancelled||epoch.current!==request)return
+      setHighlights(rows);setHighlightsLoading(false)
+    })
+    return()=>{cancelled=true}
+  },[page])
   const reviewLink=async(action,row)=>{
     setBusy(true);setError('')
     try{const result=await window.electronAPI.changeCreatorLink({action,creatorId:page.creatorId,revision:page.revision,observationId:row.observation_id,linkId:row.link_id});if(!result.success)throw Error(result.error);await load()}
@@ -75,6 +131,8 @@ export default function CreatorPage({game,browseAvailable,onBack,onOpenGame}){
           </div>)}
         </details>}
       </section>
+      <div className={highlights.length||highlightsLoading?'grid gap-4 items-start xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]':'grid gap-4'}>
+      <div className="min-w-0 space-y-4">
       <section aria-label="Installed titles"><h2 className="text-lg font-semibold mb-2">Installed titles ({page.totals.installed})</h2>
         {page.installed.length?group(page.installed.map(row=><CreatorCard key={keyOf(row)} game={row} onOpen={onOpenGame}/>)):<p className="text-sm text-muted">No installed titles.</p>}
       </section>
@@ -83,6 +141,19 @@ export default function CreatorPage({game,browseAvailable,onBack,onOpenGame}){
         {!page.browseAvailable&&<p className="text-xs text-muted mt-2">Browse is unavailable. Only your local library is shown.</p>}
       </section>
       {more&&<button className={button} disabled={busy} onClick={()=>load(page.offset+page.limit)}>{busy?'Loading…':'Load more'}</button>}
+      </div>
+      {(highlightsLoading||highlights.length>0)&&<section aria-label="Creator highlights" className="min-w-0 border border-border rounded p-3">
+        <h2 className="text-lg font-semibold">Creator highlights</h2>
+        <p className="text-xs text-muted mb-3">Previews from across this creator’s titles.</p>
+        {highlightsLoading&&!highlights.length&&<p className="text-sm text-muted">Loading previews…</p>}
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,160px),1fr))] xl:grid-cols-2 2xl:grid-cols-3 gap-2">
+          {highlights.map(({game,url})=><button key={url} className="rounded border border-border bg-secondary hover:border-accent text-left overflow-hidden min-w-0" onClick={()=>onOpenGame(game)} aria-label={'Open preview from '+game.title}>
+            <SafeImage src={url} alt="" loading="lazy" decoding="async" className="w-full aspect-video object-cover" fallbackLabel="Preview unavailable"/>
+            <span className="block px-2 py-1 text-xs truncate" title={game.title}>{game.title}</span>
+          </button>)}
+        </div>
+      </section>}
+      </div>
     </>}
   </section>
 }

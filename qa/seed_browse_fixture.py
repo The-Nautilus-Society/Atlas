@@ -9,6 +9,39 @@ db = root / "application" / "data" / "data.db"
 assert root.name == "atlas-browse-disposable-qa"
 assert (root / "application" / "portable.txt").is_file()
 assert db.is_file()
+if "--creator-refine" in sys.argv:
+    # Late fixture only, so the existing acquisition and preview counts stay
+    # intact. Reuse neutral packaged QA artwork, but mark these as downloaded
+    # source previews (creator highlights intentionally exclude custom uploads).
+    image = db.parent / "images" / "102" / "qa-preview-1.png"
+    pixel = image.read_bytes()
+    game_path = root / "synthetic-install"
+    fake_exe = game_path / "fixture.exe"
+    assert fake_exe.is_file()
+    with sqlite3.connect(db) as connection:
+        for index in range(4):
+            record_id, atlas_id = 992100 + index, 992200 + index
+            title = f"QA Creator Extra {index:02d}"
+            connection.execute("INSERT INTO games(record_id,title,creator,engine) VALUES(?,?,?,?)",
+                               (record_id, title, "QA Team", "Unknown"))
+            connection.execute("INSERT INTO atlas_data(atlas_id,title,creator,version) VALUES(?,?,?,?)",
+                               (atlas_id, title, "QA Team", "1.0"))
+            connection.execute("INSERT INTO atlas_mappings(record_id,atlas_id) VALUES(?,?)", (record_id, atlas_id))
+            connection.execute("INSERT INTO versions(record_id,version,game_path,exec_path) VALUES(?,?,?,?)",
+                               (record_id, "1.0", str(game_path if index % 2 == 0 else root / "missing"),
+                                str(fake_exe) if index % 2 == 0 else ""))
+        for record_id in [101, 102, 103, 992100, 992101, 992102, 992103]:
+            preview_dir = db.parent / "images" / str(record_id)
+            preview_dir.mkdir(parents=True, exist_ok=True)
+            for index in range(3):
+                preview = preview_dir / f"qa-creator-source-{index}.png"
+                preview.write_bytes(pixel)
+                connection.execute("INSERT INTO previews(record_id,path,is_custom) VALUES(?,?,0)",
+                                   (record_id, preview.relative_to(db.parent.parent).as_posix()))
+        connection.executemany("INSERT INTO atlas_data(atlas_id,title,creator,version) VALUES(?,?,?,?)",
+                               [(992300 + i, f"QA Overview Title {i:02d}", f"QA Overview Studio {i:02d}", "1.0") for i in range(32)])
+        connection.execute("INSERT INTO catalog_index_meta(key,value) VALUES('stale','1') ON CONFLICT(key) DO UPDATE SET value='1'")
+    sys.exit(0)
 if "--metadata-rules" in sys.argv:
     # Late disposable rule fixture, leaving earlier native counts untouched.
     # 2 = local+public, 4 = public only, 5 = restricted, store value inferred.
