@@ -83,6 +83,7 @@ const {
 // in its place. KIND_MARKERS already knew about it; the parser just was not
 // asking.
 const { classifyGroup } = require("./groupClassifier");
+const { modThreadUrl } = require("./modListingUrl");
 
 // ── Sites ────────────────────────────────────────────────────────────────────
 const SITES = {
@@ -610,6 +611,7 @@ function versionFromTitle(title) {
 // Changelog extraction adapted from adzzse (92c8b02, 91d9be0, 555fd99, 749c0d4, 4b5a4ac).
 const CHANGELOG_TITLE = /^(?:changes?[\s-]*logs?|version history)(?:[ \t]+((?:v(?:ersion)?\s*)?\d+(?:\.\d+)*[a-z]?))?\s*:?\s*$/i;
 const OVERVIEW_TITLE = /^overview\s*:?\s*$/i;
+const MODS_TITLE = /^(?:(?:recommended|available|optional|community)\s+)?(?:mods?|modifications?)(?:\s+(?:list|links?|threads?))?\s*:?\s*$/i;
 const POST_SECTION = /^(?:dev(?:eloper)?(?:['’]s)? notes?|thread updated|release date|developer|publisher|censored|version|os|language|genre|tags|install(?:ation)?(?: instructions)?|downloads?(?: links?)?|screens(?:hots)?|previews?|extras?|patches|translations?)\s*:?\s*$/i;
 const SPOILER_TITLE = /<span\b[^>]*\bbbCodeSpoiler-button-title\b[^>]*>([\s\S]*?)<\/span>/i;
 
@@ -665,6 +667,7 @@ function postHeadings(body) {
 function postSectionType(label) {
   if (CHANGELOG_TITLE.test(label)) return "changelog";
   if (OVERVIEW_TITLE.test(label)) return "overview";
+  if (MODS_TITLE.test(label)) return "mods";
   return POST_SECTION.test(label) ? "divider" : null;
 }
 
@@ -721,6 +724,61 @@ function extractPostSections(body) {
   return changelog.join("\n\n").slice(0, 200_000);
 }
 
+// Only explicit mod headings or named mod spoilers in the first post are
+// evidence of a listing. Never treat a download mirror, reply, hidden clone,
+// generic "here" link, or mention inside an unrelated spoiler as a mod.
+function extractModListings(body,threadId) {
+  body=body.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,'');
+  const markers=postHeadings(body);
+  const spoilers=[];
+  const openings=/<button\b[^>]*\bbbCodeSpoiler-button\b[^>]*>([\s\S]*?)<\/button>\s*<div\b[^>]*\bbbCodeSpoiler-content\b[^>]*>/gi;
+  for(const opening of body.matchAll(openings)) {
+    const label=stripTags(opening[1].match(SPOILER_TITLE)?.[1]);
+    const start=opening.index+opening[0].length;
+    spoilers.push({index:opening.index,start,end:findDivEnd(body,start),type:postSectionType(label),anonymous:!label});
+  }
+  const boundaries=[...markers,...spoilers];
+  // Unknown bold headings with a colon are still section boundaries, not an
+  // invitation to consume everything until the end of the post.
+  for(const node of walkElements(body)) if(node.tag==='b'&&!node.hidden&&/^[^:]{1,80}:$/.test(stripTags(node.html))) {
+    if(!MODS_TITLE.test(stripTags(node.html))) boundaries.push({index:node.start});
+  }
+  const sections=spoilers.filter(s=>s.type==='mods'&&!spoilers.some(parent=>parent!==s&&parent.start<=s.index&&s.index<parent.end));
+  for(const heading of markers.filter(m=>m.type==='mods'&&!spoilers.some(s=>s.index<=m.index&&m.index<s.end))) {
+    const next=boundaries.filter(m=>m.index>heading.start).sort((a,b)=>a.index-b.index)[0];
+    if(next?.anonymous&&!stripTags(body.slice(heading.start,next.index))) sections.push(next);
+    else sections.push({...heading,end:next?.index??body.length});
+  }
+  const mods=new Map();
+  const add=(label,url)=>{
+    const match=label.match(/\s*[\[(]((?:v(?:ersion)?\s*)\d[\w.\-]*)[\])]\s*$/i);
+    const name=(match?label.slice(0,match.index):label).trim();
+    if(name.length<3||name.length>160||/^(?:here|click here|link|mod|thread|download|view|more info|https?:\/\/.*)$/i.test(name))return;
+    // Without a direct link be stricter: only short, explicitly named mod
+    // list items, not prose, download instructions or keywords in other text.
+    if(!url&&(name.length>80||/[.!?]$|https?:|www\./i.test(name)||/^(?:download|install|use|click|note|do not|don't|requires?|for|if|this|you|please|see|check|remember|none|n\/a)\b/i.test(name)||!(/\b(?:mod|walkthrough|cheat|translation|accessibility|patch|UI)\b/i.test(name)||match)))return;
+    const type=/\bwalkthrough\b/i.test(name)?'Walkthrough':/\bcheat\b/i.test(name)?'Cheat':/\btranslation\b/i.test(name)?'Translation':/\baccessibility\b/i.test(name)?'Accessibility':/\bpatch\b/i.test(name)?'Patch':/\bUI\b/i.test(name)?'UI':'Other';
+    mods.set((url||'')+'\n'+name.toLowerCase(),{name,url,type,version:match?.[1]||''});
+  };
+  for(const section of sections) {
+    const fragment=body.slice(section.start,section.end);
+    for(const node of walkElements(fragment)) {
+      if(node.tag!=='a'||node.hidden) continue;
+      const href=node.attrs.href||'';
+      const url=modThreadUrl(href.startsWith('#post-')?`https://f95zone.to/threads/${threadId}/${href}`:href);
+      if(!url||url===modThreadUrl(`https://f95zone.to/threads/${threadId}/`)) continue;
+      add(stripTags(node.html).trim(),url);
+      if(mods.size>=100) return [...mods.values()];
+    }
+    for(const item of fragment.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+      if(/<a\b|<li\b|js-noSelectToQuote/i.test(item[1])||/js-noSelectToQuote/i.test(item[0]))continue;
+      add(stripTags(item[1]).trim(),null);
+      if(mods.size>=100)return [...mods.values()];
+    }
+  }
+  return [...mods.values()];
+}
+
 function firstPostBody(source, cfg) {
   const openMatch = source.match(cfg.bodyPattern);
   if (!openMatch) return null;
@@ -742,6 +800,7 @@ function parseThreadDownloads(html, site = "f95") {
     title: "",
     version: "",
     changelog: "",
+    mods: [],
   };
 
   const source = String(html || "");
@@ -769,7 +828,10 @@ function parseThreadDownloads(html, site = "f95") {
   const body = firstPostBody(source, cfg);
   if (body === null) return out;
   out.found = true;
-  if (site === "f95") out.changelog = extractPostSections(body);
+  if (site === "f95") {
+    out.changelog = extractPostSections(body);
+    if (out.loggedIn === true && out.threadId) out.mods = extractModListings(body,out.threadId);
+  }
 
   const buckets = {
     downloads: out.downloads,

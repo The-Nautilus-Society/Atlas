@@ -1049,6 +1049,7 @@ const GameDetailWindow = () => {
             )}
             {activeTab === 'Versions' && (
               <VersionsTab
+                recordId={game?.record_id}
                 versions={versions}
                 selectedVersion={selectedVersion}
                 versionData={versionData}

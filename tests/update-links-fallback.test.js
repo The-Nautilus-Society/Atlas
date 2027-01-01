@@ -259,3 +259,36 @@ describe('local changelog snapshots', () => {
     expect(db.run).toHaveBeenCalledTimes(1)
   })
 })
+
+
+describe('local mod listing snapshots',()=>{
+  it('reuses one authenticated thread fetch for links, changelog and named mod listings without overwriting cached observations on absence',async()=>{
+    const sqlite3=require('sqlite3')
+    const db=new sqlite3.Database(':memory:')
+    const {MOD_SCHEMA}=require('../electron/db/modTracking')
+    const sql=(statement,params=[])=>new Promise((resolve,reject)=>db.all(statement,params,(err,rows)=>err?reject(err):resolve(rows||[])))
+    try {
+      await sql('CREATE TABLE games(record_id INTEGER PRIMARY KEY)')
+      await sql('CREATE TABLE versions(record_id INTEGER,version TEXT,game_path TEXT)')
+      await sql('CREATE TABLE f95_changelog_cache(f95_id TEXT PRIMARY KEY,changelog TEXT,version TEXT,fetched_at INTEGER)')
+      for(const statement of MOD_SCHEMA)await sql(statement)
+      installStubs({db})
+      const updateLinks=fresh('../electron/ipc/updateLinks.js')
+      const html='<b>Changelog:</b><br>Fixed menu<br><b>Mods:</b><br><a href="/threads/guide.9001/">Walkthrough [v2]</a><br>'+bodyWithMega
+      const request=vi.fn(async()=>({ok:true,status:200,text:async()=>f95page('true',html)}))
+      vi.stubGlobal('fetch',request)
+      const result=await updateLinks.getUpdateLinks('308445',{force:true})
+      expect(result.changelogSaved).toBe(true)
+      expect(result.links.length).toBeGreaterThan(0)
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(await sql('SELECT name,type FROM mods')).toEqual([{name:'Walkthrough',type:'Walkthrough'}])
+      expect(await sql('SELECT f95_id,advertised_version FROM f95_mod_listings')).toEqual([{f95_id:'308445',advertised_version:'v2'}])
+      await updateLinks.getUpdateLinks('308445')
+      expect(request).toHaveBeenCalledTimes(1)
+      request.mockResolvedValue({ok:true,status:200,text:async()=>f95page('true',bodyWithMega)})
+      await updateLinks.getUpdateLinks('308445',{force:true})
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(await sql('SELECT f95_id,advertised_version FROM f95_mod_listings')).toEqual([{f95_id:'308445',advertised_version:'v2'}])
+    } finally {await new Promise(resolve=>db.close(resolve))}
+  })
+})

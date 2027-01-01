@@ -5,6 +5,8 @@ const {getLocalQueue} = require('../db/localQueues')
 const {recordQueueEvent} = require('../db/queueEvents')
 const {getHomeActivity} = require('../db/homeActivity')
 const {getHomeOverview,readHomeIncoming} = require('../db/homeOverview')
+const {readTitleMods,saveTitleMod,setVersionMod}=require('../db/modTracking')
+const {broadcastModTrackingChanged}=require('./modTrackingEvents')
 const dbModule = require('../db')
 
 const { readBrowseBlacklist, editBrowseBlacklist, applyBrowseBlacklist } = require('../config/browseBlacklistRules')
@@ -480,6 +482,32 @@ function registerGamesHandlers(ctx) {
 
   ipcMain.handle('delete-title', async (_, { recordId, deleteFiles = false, deleteArtworkFolder = false }) => {
     return await deleteTitleRecord(recordId, { deleteFiles, deleteArtworkFolder: deleteArtworkFolder === true })
+  })
+
+  // Local mod catalog plus the exact selected installation token; no network.
+  ipcMain.handle('title-mods-get',async(_, {recordId,versionId}={})=>{
+    const result=await readTitleMods(dbModule.db,recordId,versionId)
+    const version=result.installation&&await getVersionForRecord(recordId,null,versionId)
+    return {...result,canMark:version?.isInstalled===true}
+  })
+  // The same catalog mod can be reused on multiple titles. Unlink tracking only.
+  ipcMain.handle('title-mods-save',async(_,input={})=>{
+    try {
+      const result=await saveTitleMod(dbModule.db,input)
+      if(result.success)broadcastModTrackingChanged()
+      return result
+    }
+    catch(error) { return {success:false,error:error.message} }
+  })
+  // Confirm actual installation using existing validation; stale tokens fail
+  // the transactional identity check even if a rowid has been reused.
+  ipcMain.handle('title-mods-mark',async(_,input={})=>{
+    try {
+      const version=input.installed===true&&input.versionId&&await getVersionForRecord(input.recordId,null,input.versionId)
+      const result=await setVersionMod(dbModule.db,input,version?.isInstalled===true)
+      if(result.success)broadcastModTrackingChanged()
+      return result
+    } catch(error) { return {success:false,error:error.message} }
   })
 
   ipcMain.handle('set-game-favorite', async (_, { recordId, isFavorite } = {}) => {

@@ -41,6 +41,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getHomeActivity: (period) => ipcRenderer.invoke("get-home-activity",period),
   getHomeIncoming: (preset) => ipcRenderer.invoke("get-home-incoming",preset),
   recordQueueEvent: (event) => ipcRenderer.invoke("record-queue-event",event),
+  getTitleMods: (input) => ipcRenderer.invoke("title-mods-get",input),
+  saveTitleMod: (input) => ipcRenderer.invoke("title-mods-save",input),
+  markVersionMod: (input) => ipcRenderer.invoke("title-mods-mark",input),
+  onTitleModsChanged: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on("title-mods-changed", handler);
+    return () => ipcRenderer.removeListener("title-mods-changed", handler);
+  },
   getCatalogCount: (args = {}) => ipcRenderer.invoke("get-catalog-count", args),
   getCatalogEntry: (ref) => ipcRenderer.invoke("get-catalog-entry", ref),
   addWishlistEntry: (entry) => ipcRenderer.invoke("wishlist-add", entry),

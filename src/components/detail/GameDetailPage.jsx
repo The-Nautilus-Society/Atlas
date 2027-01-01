@@ -18,6 +18,7 @@ import HoverVideo from './page/HoverVideo.jsx'
 import { buildPreviewMedia } from './page/previewMedia.js'
 import DetailPanelGrid, { DEFAULT_DETAIL_LAYOUT } from './page/DetailPanelGrid.jsx'
 import DetailTagsPanel from './page/DetailTagsPanel.jsx'
+import ModsPanel from './page/ModsPanel.jsx'
 import RelatedTitles, { normalizeRelatedBannerSize, normalizeRelatedDisplay, useRelatedTitles } from './page/RelatedTitles.jsx'
 import { THUMBNAIL_WIDTHS, normalizeThumbnailWidth, thumbnailGridColumns } from './page/thumbnailSizing.js'
 import useAdaptivePreviewColumns from './page/useAdaptivePreviewColumns.js'
@@ -1380,7 +1381,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
       : editingLayout ? <section className="border border-border bg-secondary p-3"><h2 className="font-semibold">{mode === 'creator' ? 'Same creator' : mode === 'similar' ? 'Similar titles' : 'Related titles'}</h2><p className="text-sm text-muted">Unavailable in this view.</p></section> : null
   }
   const headingOption = id => <label className="flex items-center gap-2"><input type="checkbox" checked={!hideHeading(id)} onChange={e => updatePanel(id, {hideHeading:!e.target.checked})}/> Show panel heading and count</label>
-  const panelOptions = Object.fromEntries(Object.entries({videos:'Videos',previews:'Previews',versions:'Versions',cover:'Cover',description:'Description',details:'Details',tags:'Tags',related:relatedSplit ? 'Same creator' : 'Related titles', ...(relatedSplit ? {relatedSimilar:'Similar titles'} : {})}).map(([id,title])=>[id,{title,content:<div className="space-y-3">
+  const panelOptions = Object.fromEntries(Object.entries({videos:'Videos',previews:'Previews',versions:'Versions',cover:'Cover',description:'Description',details:'Details',tags:'Tags',mods:'Mods',related:relatedSplit ? 'Same creator' : 'Related titles', ...(relatedSplit ? {relatedSimilar:'Similar titles'} : {})}).map(([id,title])=>[id,{title,content:<div className="space-y-3">
     {headingOption(id)}
     <label className="flex items-center gap-2"><input type="checkbox" checked={panelPrefs[id]?.fitHeight === true} onChange={e=>updatePanel(id,{fitHeight:e.target.checked})}/> Fit height to neighboring panels</label>
     <p className="text-xs text-muted">Scroll overflow within the column band, using uncapped neighboring panels as the height reference. Full-width or lone panels retain their natural height.</p>
@@ -1399,6 +1400,12 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     </>}
     {['related','relatedSimilar'].includes(id) && <label className="flex items-center gap-2">Related display <select value={displayForPanel(id)} onChange={e=>updatePanel(id,{display:normalizeRelatedDisplay(e.target.value)})}><option value="row">Horizontal row</option><option value="grid">Wrapping grid</option><option value="vertical">Vertical scrolling list</option></select></label>}
   </div>}]))
+  // A newly introduced optional panel starts hidden even for a previously
+  // saved layout with its own explicit disabled-panel list. Adding it through
+  // the editor stores its position and visibility like every existing panel.
+  const defaultHidden = panelPrefs.versions?.visible === true ? [] : ['versions']
+  const modsPlaced = detailLayout.rows?.some(row=>row.panels?.includes('mods') || row.cells?.some(cell=>cell?.includes('mods')))
+  const layoutWithMods = modsPlaced ? detailLayout : { ...detailLayout, disabledPanels:[...new Set([...(Array.isArray(detailLayout.disabledPanels)?detailLayout.disabledPanels:defaultHidden),'mods'])] }
   const versionPicker = {
     versions: versionOptions, selectedVersionId: selectedVersion?.version_id,
     onSelectVersion: selectVersion, onManageVersions: canManageLocalTitle ? () => openProperties('Versions') : null,
@@ -1720,13 +1727,14 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           </div>
         )}
         <DetailPanelGrid
-          layout={detailLayout}
+          layout={layoutWithMods}
           editing={editingLayout}
           onLayoutChange={handleLayoutChange}
           panelOptions={panelOptions}
           fitHeightPanels={Object.keys(panelPrefs).filter(id => panelPrefs[id]?.fitHeight === true)}
-          defaultDisabledPanels={panelPrefs.versions?.visible === true ? [] : ['versions']}
+          defaultDisabledPanels={defaultHidden}
           panels={{
+            mods: canManageLocalTitle && game.record_id ? <ModsPanel key={`${game.record_id}:${actionVersion?.version_id??''}`} recordId={game.record_id} version={actionVersion} hideHeading={hideHeading('mods')}/> : null,
             description: hasDescription(game) ? <DescriptionPanel game={game} hideHeading={hideHeading('description')} showFull={panelPrefs.description?.showFull === true}/> : null,
             cover: coverSrc ? <ResolvedCoverPanel game={game} src={coverSrc} hideHeading={hideHeading('cover')}/> : null,
             videos: videoPreviews.length > 0 ? (

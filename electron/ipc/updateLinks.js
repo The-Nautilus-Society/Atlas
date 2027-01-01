@@ -360,6 +360,14 @@ async function fetchUpdateLinks(threadId, reuseSession, background) {
   } catch (err) {
     console.warn("Could not save local F95 changelog:", err.message);
   }
+  try {
+    // Use only the same positively authenticated game-thread snapshot. Mod
+    // listing cache failure must never prevent ordinary links or changelog use.
+    if(parsed.loggedIn===true && parsed.threadId===String(threadId) && parsed.mods?.length) {
+      const db=require('../db/index').db;
+      if(db && await require('../db/modTracking').saveDiscoveredMods(db,String(threadId),parsed.mods,payload.fetchedAt)) require('./modTrackingEvents').broadcastModTrackingChanged();
+    }
+  } catch(err) { console.warn('Could not save local F95 mod listings:',err.message); }
   cache.set(key, { at: Date.now(), payload });
   // Same one-line summary the LC side appends; per-stage ms live in the
   // ses.fetch / window lines above, the total pairs the two for comparison.
