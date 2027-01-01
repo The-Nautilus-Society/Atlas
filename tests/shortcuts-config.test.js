@@ -100,7 +100,7 @@ describe('save-settings shortcuts broadcast', () => {
     expect(sends).toEqual([])
     const result=await handlers['save-recommendation-presets']({},payload)
     expect(result.success).toBe(true)
-    expect(result.presets.map(p=>p.id)).toEqual(['balanced','favorites-first','highly-rated','close-matches','fresh-finds','play-backlog','play-continue','play-favorites','cleanup-balanced','cleanup-space','cleanup-low-rated','custom-one'])
+    expect(result.presets.map(p=>p.id)).toEqual(['balanced','favorites-first','highly-rated','close-matches','fresh-finds','play-backlog','play-continue','play-favorites','cleanup-balanced','cleanup-space','cleanup-low-rated','update-personal','update-favorites','update-playtime','update-original','custom-one'])
     expect(result.presets[0].weights.favoriteWeight).toBe(2)
     expect(result.presets.at(-1).weights).toMatchObject({favoriteWeight:4,likesWeight:0,recencyWeight:.2})
     expect(result.presets.at(-1).weights.unknown).toBeUndefined()

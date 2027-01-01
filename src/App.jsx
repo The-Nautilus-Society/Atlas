@@ -214,6 +214,34 @@ const App = () => {
   // The "update all games" walkthrough. Separate from the chooser because the
   // chooser closes the moment a choice is made and the run outlives it.
   const [updateAllOpen, setUpdateAllOpen] = useState(false)
+  const [updateQueueWeights,setUpdateQueueWeights]=useState({})
+  const updateQueueOriginRef=useRef(null)
+  // Temporary queue review changes only the detail pane, not saved history.
+  const closeUpdateQueue=useCallback(()=>{
+    const origin=updateQueueOriginRef.current
+    updateQueueOriginRef.current=null
+    setUpdateAllOpen(false)
+    if(!origin)return
+    ++selectionEpochRef.current
+    if(!origin.game)pendingLibraryScrollTopRestoreRef.current=origin.libraryScroll
+    setSelectedGame(origin.game)
+    setDetailGallery(origin.gallery)
+    requestAnimationFrame(()=>{if(origin.game&&detailScrollRef.current)detailScrollRef.current.scrollTop=origin.scroll})
+  },[setDetailGallery])
+  const showUpdateQueueGame=useCallback(game=>{
+    if(!updateQueueOriginRef.current)return
+    updateQueueOriginRef.current.currentRecordId=game.record_id
+    ++selectionEpochRef.current
+    setSelectedGame(game)
+    if(detailScrollRef.current)detailScrollRef.current.scrollTop=0
+  },[])
+  const loadUpdateQueueGame=useCallback(async id=>normalizeGameForRenderer(await window.electronAPI.getGame(id)),[])
+  useEffect(()=>{
+    const origin=updateQueueOriginRef.current
+    if(origin?.currentRecordId!=null&&String(selectedGame?.record_id)!==String(origin.currentRecordId)){
+      updateQueueOriginRef.current=null;setUpdateAllOpen(false)
+    }
+  },[selectedGame])
   const installFlowRef = useRef(null)
   // NSFW / adult-content ("Browse mode") opt-in — see electron/ipc/settings.js
   // get-nsfw-status / set-nsfw-enabled. nsfwPromptOpen drives the first-run
@@ -395,6 +423,7 @@ const App = () => {
   const relatedOriginGalleryRef = useRef(null)
 
   const recordNavigation = useCallback((view, game = null, identity = {}) => {
+    if(updateQueueOriginRef.current){updateQueueOriginRef.current=null;setUpdateAllOpen(false)}
     if (view !== 'detail') {
       viewUnderDetailIsLiveRef.current = true
       setDetailGallery(null)
@@ -520,14 +549,15 @@ const App = () => {
     return true
   }, [applySnapshot, selectedGame])
 
-  const handleGoBack = useCallback(() => stepBackTo(goBack(viewHistory)), [viewHistory, stepBackTo])
+  const handleGoBack = useCallback(() => updateAllOpen ? closeUpdateQueue() : stepBackTo(goBack(viewHistory)), [updateAllOpen, closeUpdateQueue, viewHistory, stepBackTo])
 
   const handleGoForward = useCallback(() => {
+    if(updateQueueOriginRef.current){closeUpdateQueue();return}
     const result = goForward(viewHistory)
     if (!result) return
     setViewHistory(result.history)
     applySnapshot(result.snapshot)
-  }, [viewHistory, applySnapshot])
+  }, [viewHistory, applySnapshot, closeUpdateQueue])
 
   useEffect(() => {
     saveHistory(viewHistory)
@@ -871,10 +901,11 @@ const App = () => {
   // first. Closing without a history entry would leave Forward with nothing
   // to return to.
   const handleDetailBack = useCallback(() => {
+    if(updateQueueOriginRef.current){closeUpdateQueue();return}
     setDetailGallery(null)
     if (stepBackTo(backFromDetail(viewHistory))) return
     goBackToLibrary()
-  }, [stepBackTo, viewHistory, goBackToLibrary, setDetailGallery])
+  }, [stepBackTo, viewHistory, goBackToLibrary, setDetailGallery,closeUpdateQueue])
 
   const goHome = useCallback(() => {
     recordNavigation('library', null, { savedFilterId: '', collectionId: null })
@@ -931,6 +962,7 @@ const App = () => {
   const updateModalDiscoveryRef = useRef(null)
   const openUpdateModal = useCallback((game) => {
     if (!game) return
+    if(updateQueueOriginRef.current){document.querySelector('[aria-label="Update Queue"]')?.querySelector('button:not(:disabled)')?.focus();return}
     const session = detailGalleryRef.current
     updateModalDiscoveryRef.current = session?.kind === 'discovery' && session.mode === 'discovery' && detailGalleryKey(session.game) === detailGalleryKey(game) ? {query:session.query,event:queueEventContext(session)} : null
     setUpdateModalGame(game)
@@ -1285,13 +1317,22 @@ const App = () => {
   // Sidebar launches from the current view. Browse filters are retained when
   // launched there, but Library filters never accidentally restrict Discovery.
   const startQueue = useCallback((mode,preset) => {
+    if(updateQueueOriginRef.current||detailGalleryRef.current?.busy)return
+    if(mode==='update'){
+      const choices=presetsForMode(recommendationPresets,'update')
+      updateQueueOriginRef.current={game:selectedGame,gallery:detailGalleryRef.current,scroll:detailScrollRef.current?.scrollTop||0,libraryScroll:libraryScrollTopRef.current||0}
+      setDetailGallery(null)
+      setUpdateQueueWeights((choices.find(choice=>choice.id===preset)||choices[0])?.weights||{})
+      setUpdateAllOpen(true)
+      return
+    }
     if (detailGalleryRef.current?.busy || mode === 'discovery' && !browseAvailable) return
     const query = mode === 'discovery'
       ? libraryMode === 'catalog' ? {search:catalogSearch,filters:{...catalogQueryFilters,installState:'discovery',updateAvailable:false}}
         : {search:{},filters:{installState:'discovery'}}
       : {}
     showDiscoveryStep({...createDiscoverySession(query, true, preset, mode, true),replaceDetail:Boolean(selectedGame)},true)
-  },[browseAvailable,libraryMode,catalogSearch,catalogQueryFilters,selectedGame,showDiscoveryStep])
+  },[browseAvailable,libraryMode,catalogSearch,catalogQueryFilters,selectedGame,showDiscoveryStep,recommendationPresets,setDetailGallery])
 
   // Called after a successful persistent decision or explicit Skip/Keep.
   const advanceDiscovery = useCallback((game, sessionId, action = null) => {
@@ -1894,9 +1935,9 @@ const App = () => {
       checkAppUpdate()
       return
     }
-    if (choice === 'games') setUpdateAllOpen(true)
+    if (choice === 'games') startQueue('update','update-personal')
     if (choice === 'changelogs') refreshF95Changelogs()
-  }, [checkAppUpdate, refreshF95Changelogs])
+  }, [checkAppUpdate, refreshF95Changelogs,startQueue])
 
   const confirmLibraryRefresh = useCallback(async (mode) => {
     if (refreshLibraryBusy) return
@@ -2828,7 +2869,7 @@ const App = () => {
                     browseAvailable={browseAvailable}
                     onOpenDownloads={openDownloads}
                     onStartQueue={startQueue}
-                    queuesActive={detailGallery?.kind === 'discovery'}
+                    queuesActive={updateAllOpen||detailGallery?.kind === 'discovery'}
                     recommendationPresets={recommendationPresets}
                     downloadsActive={libraryView === 'downloads'}
                   />
@@ -2866,7 +2907,7 @@ const App = () => {
                     browseAvailable={browseAvailable}
                     onOpenDownloads={openDownloads}
                     onStartQueue={startQueue}
-                    queuesActive={detailGallery?.kind === 'discovery'}
+                    queuesActive={updateAllOpen||detailGallery?.kind === 'discovery'}
                     recommendationPresets={recommendationPresets}
                     downloadsActive={libraryView === 'downloads'}
                   />
@@ -2925,7 +2966,7 @@ const App = () => {
             onOpenCollections={openCollections}
             onOpenDownloads={openDownloads}
             onStartQueue={startQueue}
-            queuesActive={detailGallery?.kind === 'discovery'}
+            queuesActive={updateAllOpen||detailGallery?.kind === 'discovery'}
             recommendationPresets={recommendationPresets}
             collectionsActive={collectionsActive}
             downloadsActive={libraryView === 'downloads'}
@@ -3156,7 +3197,7 @@ const App = () => {
               } : detailGallery && detailGallery.kind !== 'discovery' ? { index: detailGallery.index, total: detailGallery.total, busy: detailGallery.busy, onMove: moveDetail } : null}
               navigationBlocked={Boolean(updateModalGame) || updateAllOpen || refreshLibraryModalOpen || libraryUpdateModalOpen || Boolean(changelogView) || releaseNotesOpen}
               onOpenUpdate={openUpdateModal}
-              onOpenRelated={browseAvailable && detailGallery?.kind !== 'discovery' ? game => selectGame(game, false, false, true) : null}
+              onOpenRelated={browseAvailable && !updateAllOpen && detailGallery?.kind !== 'discovery' ? game => selectGame(game, false, false, true) : null}
               onBack={handleDetailBack}
               onRefresh={refreshDetailGame}
               onWishlistChanged={handleWishlistChanged}
@@ -3343,6 +3384,7 @@ const App = () => {
             </AutoSizer>
           )}
           </div>
+          {updateAllOpen&&<UpdateAllSession open games={updatableGames} weights={updateQueueWeights} loadGame={loadUpdateQueueGame} onCurrent={showUpdateQueueGame} onClose={closeUpdateQueue}/>}
           {/* Page-fetch indicator. This has to render as a SIBLING of the grid,
               not inside the empty-state branch: once the first page resolves,
               catalogGames becomes Array(total).fill(null), so filteredGames is
@@ -3696,11 +3738,6 @@ const App = () => {
         onClose={() => setLibraryUpdateModalOpen(false)}
       />
 
-      <UpdateAllSession
-        open={updateAllOpen}
-        games={updatableGames}
-        onClose={() => setUpdateAllOpen(false)}
-      />
 
       {/* The install dialog and its setup prompts, hoisted out of DownloadsPage
           so a download finishing while the user is anywhere else still has

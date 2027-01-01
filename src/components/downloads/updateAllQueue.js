@@ -21,7 +21,10 @@
 // the library list arrives in whatever order the query produced, and a user who
 // cancels at "12 of 30" and restarts should meet the same first twelve rather
 // than a reshuffle.
-export function buildUpdateQueue(games = []) {
+import {rankUpdateQueue} from '../../../electron/utils/updateRanking.mjs'
+export {rankUpdateQueue}
+
+export function buildUpdateQueue(games = [], weights = {}) {
   const seen = new Set()
   const queue = []
   for (const game of games) {
@@ -34,23 +37,21 @@ export function buildUpdateQueue(games = []) {
     seen.add(String(key))
     queue.push(game)
   }
-  return queue.sort((a, b) =>
-    String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' }),
-  )
+  return rankUpdateQueue(queue,weights)
 }
 
 // What the header prints. `position` is 1-based because it is shown to a human;
 // `remaining` counts the current game as remaining, since it has not been dealt
 // with yet — a run showing "0 left" while a modal is still asking for a mirror
 // is the confusing version of this.
-export function queueProgress({ queue = [], index = 0, queued = 0, skipped = 0 } = {}) {
+export function queueProgress({ queue = [], index = 0, queued = 0, skipped = 0, outcomes } = {}) {
   const total = queue.length
   const clamped = Math.min(Math.max(index, 0), total)
   return {
     total,
     position: total === 0 ? 0 : Math.min(clamped + 1, total),
-    remaining: Math.max(total - clamped, 0),
-    done: clamped,
+    remaining: Math.max(total - (outcomes ? queued + skipped : clamped), 0),
+    done: outcomes ? queued + skipped : clamped,
     queued,
     skipped,
   }
@@ -67,11 +68,11 @@ export function queueProgress({ queue = [], index = 0, queued = 0, skipped = 0 }
 // user finds out that six of their thirty games had no supported mirror.
 export function advanceQueue(state, outcome = 'skipped') {
   const nextIndex = state.index + 1
+  const outcomes = {...state.outcomes,[state.index]:state.outcomes?.[state.index]==='queued'||outcome==='queued'?'queued':'skipped'}
   return {
-    ...state,
-    index: nextIndex,
-    queued: state.queued + (outcome === 'queued' ? 1 : 0),
-    skipped: state.skipped + (outcome === 'queued' ? 0 : 1),
+    ...state,outcomes,index:nextIndex,
+    queued:Object.values(outcomes).filter(value=>value==='queued').length,
+    skipped:Object.values(outcomes).filter(value=>value==='skipped').length,
     finished: nextIndex >= state.queue.length,
   }
 }
@@ -85,7 +86,7 @@ export function prefetchTarget(state) {
   return next || null
 }
 
-export function createSession(games = []) {
-  const queue = buildUpdateQueue(games)
-  return { queue, index: 0, queued: 0, skipped: 0, finished: queue.length === 0 }
+export function createSession(games = [],weights = {}) {
+  const queue = buildUpdateQueue(games,weights)
+  return { queue, index: 0, queued: 0, skipped: 0, outcomes:{}, finished: queue.length === 0 }
 }

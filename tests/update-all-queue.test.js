@@ -127,3 +127,20 @@ describe('createSession', () => {
     expect(createSession([game(1)]).finished).toBe(false)
   })
 })
+
+test('ordinal Update weights prioritize personal Finished over any popularity, then playtime',()=>{
+  const rows=[game(1,{status:'Completed',totalPlaytime:1e8,isFavorite:true,likes:1e9}),game(2,{effectivePlaystate:'finished'}),game(3,{totalPlaytime:1e8,isFavorite:false})]
+  expect(buildUpdateQueue(rows,{updateFinished:6,updatePlaytime:5,updateFavorite:4,updateLikes:2}).map(g=>g.record_id)).toEqual([2,1,3])
+  expect(buildUpdateQueue(rows,{updateFavorite:6,updateFinished:5}).map(g=>g.record_id)).toEqual([1,2,3])
+  const first=advanceQueue(createSession(rows),'queued')
+  expect(queueProgress(advanceQueue({...first,index:0},'skipped'))).toMatchObject({queued:1,skipped:0,remaining:2})
+})
+
+test('positive/negative explicit tags break equal update criteria; descriptions alone are neutral',async()=>{
+  const {tagPreferenceScores,explicitTagSignal}=await import('../electron/utils/tagPreferenceSignal.mjs')
+  const scores=tagPreferenceScores([{tag:'favorite',favorite:1,rating:0},{tag:'note',favorite:0,rating:0,description:'note'},{tag:'dislike',favorite:0,rating:-5}])
+  expect(explicitTagSignal(['note'],scores)).toBe(0)
+  const rows=[game(1,{updateTagScore:0,views:5}),game(2,{updateTagScore:explicitTagSignal(['favorite'],scores),views:5}),game(3,{updateTagScore:explicitTagSignal(['dislike'],scores),views:6})]
+  expect(buildUpdateQueue(rows,{updateViews:1,updateTags:.5}).map(g=>g.record_id)).toEqual([3,2,1])
+  expect(buildUpdateQueue(rows,{updateViews:1,updateTags:2}).map(g=>g.record_id)).toEqual([2,1,3])
+})

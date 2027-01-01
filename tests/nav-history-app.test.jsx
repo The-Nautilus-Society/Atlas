@@ -138,7 +138,7 @@ describe('view history wired into App', () => {
     const src = readApp()
     const back = bodyOf(src, 'const stepBackTo = useCallback(')
     const forward = bodyOf(src, 'const handleGoForward = useCallback(')
-    has(src, 'const handleGoBack = useCallback(() => stepBackTo(goBack(viewHistory)), [viewHistory, stepBackTo])')
+    has(src, 'const handleGoBack = useCallback(() => updateAllOpen ? closeUpdateQueue() : stepBackTo(goBack(viewHistory))')
     has(forward, 'goForward(viewHistory)')
     has(back, 'setViewHistory(result.history)')
     has(forward, 'setViewHistory(result.history)')

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import TagPreferences from './TagPreferences.jsx'
 import { builtInRecommendationPresets, recommendationFields, readRecommendationPresets, presetMode, presetsForMode } from '../../utils/recommendationPresets.js'
 
-const groups = [['seed','Learn from your library'],['match','Similarity'],['signal','Other signals'],['play','Play queue priorities'],['cleanup','Cleanup review priorities']]
+const groups = [['seed','Learn from your library'],['match','Similarity'],['signal','Other signals'],['play','Play queue priorities'],['cleanup','Cleanup review priorities'],['update','Update queue priority (higher sorts first; zero disables)']]
 const button = 'px-3 py-1.5 rounded border border-border bg-button hover:bg-buttonHover disabled:opacity-40'
 const input = 'rounded border border-border bg-tertiary text-text px-2 py-1.5'
 
@@ -50,7 +50,7 @@ export default function Recommendations() {
   }
 
   return <div className="space-y-4 text-text">
-    <p className="text-muted">Tune Recommended Browse, Discovery, Play and Cleanup queues. Discovery still excludes acquired and wishlisted titles. Play focuses on unfinished installed titles; Cleanup only ranks candidates for manual review. Related Titles keeps its own similarity ranking.</p>
+    <p className="text-muted">Tune Recommended Browse, Discovery, Play, Cleanup and Update queues. Discovery still excludes acquired and wishlisted titles. Play focuses on unfinished installed titles; Cleanup only ranks candidates for manual review. Related Titles keeps its own similarity ranking.</p>
     <div className="flex gap-2">
       <button className={button+(!showTags?" border-accent bg-selected":"")} aria-pressed={!showTags} onClick={()=>setShowTags(false)}>Weight presets</button>
       <button className={button+(showTags?" border-accent bg-selected":"")} aria-pressed={showTags} onClick={()=>setShowTags(true)}>Tag preferences</button>
@@ -61,7 +61,7 @@ export default function Recommendations() {
         const next=presets.find(preset=>preset.id===event.target.value)
         setSelected(next.id); setDraft(next.weights); setMessage('')
       }}>
-        {[['discovery','Discovery / Browse'],['play','Play Queue'],['cleanup','Cleanup Review']].map(([mode,label])=><optgroup key={mode} label={label}>{presetsForMode(presets,mode).map(preset=><option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>)}
+        {[['discovery','Discovery / Browse'],['play','Play Queue'],['cleanup','Cleanup Review'],['update','Update Queue']].map(([mode,label])=><optgroup key={mode} label={label}>{presetsForMode(presets,mode).map(preset=><option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>)}
       </select>
     </label>
     {current.description && <p className="text-muted">{current.description}</p>}

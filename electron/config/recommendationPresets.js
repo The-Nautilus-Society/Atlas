@@ -4,7 +4,7 @@ const schema = require('./recommendationPresets.json')
 
 // Stable key order makes the normalized weights a cache identity, independent
 // of preset name, UI property order or a deleted custom preset's stale ID.
-const presetMode = preset => ['play', 'cleanup'].includes(preset?.mode) ? preset.mode : 'discovery'
+const presetMode = preset => ['play', 'cleanup', 'update'].includes(preset?.mode) ? preset.mode : 'discovery'
 const fieldsForMode = mode => schema.fields.filter(field => (field.mode || 'discovery') === mode)
 const normalizeWeights = (values = {}, fallback = {}, mode = 'discovery') => Object.fromEntries(fieldsForMode(mode).map(field => {
   const value = values?.[field.key]

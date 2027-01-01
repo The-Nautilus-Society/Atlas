@@ -293,6 +293,76 @@
       "group": "cleanup",
       "description": "Optional weak signal only; source averages lack verified review counts. Never used for ordinary recommendations.",
       "mode": "cleanup"
+    },
+    {
+      "key": "updateFinished",
+      "label": "Finished playstate",
+      "default": 6,
+      "max": 6,
+      "step": 0.1,
+      "group": "update",
+      "description": "Prioritize titles you personally marked Finished, not completed development. Higher priority sorts first; zero disables.",
+      "mode": "update"
+    },
+    {
+      "key": "updatePlaytime",
+      "label": "Recorded playtime",
+      "default": 5,
+      "max": 6,
+      "step": 0.1,
+      "group": "update",
+      "description": "Prioritize more time played. Higher priority sorts first; zero disables.",
+      "mode": "update"
+    },
+    {
+      "key": "updateFavorite",
+      "label": "Favorites",
+      "default": 4,
+      "max": 6,
+      "step": 0.1,
+      "group": "update",
+      "description": "Prioritize your favorite titles. Higher priority sorts first; zero disables.",
+      "mode": "update"
+    },
+    {
+      "key": "updateRating",
+      "label": "Personal rating",
+      "default": 3,
+      "max": 6,
+      "step": 0.1,
+      "group": "update",
+      "description": "Prioritize high local ratings. Higher priority sorts first; zero disables.",
+      "mode": "update"
+    },
+    {
+      "key": "updateLikes",
+      "label": "Source likes",
+      "default": 2,
+      "max": 6,
+      "step": 0.1,
+      "group": "update",
+      "description": "Popularity tie-break; missing likes have no boost. Higher priority sorts first; zero disables.",
+      "mode": "update"
+    },
+    {
+      "key": "updateViews",
+      "label": "Source views",
+      "default": 1,
+      "max": 6,
+      "step": 0.1,
+      "group": "update",
+      "description": "Popularity tie-break; missing views have no boost. Higher priority sorts first; zero disables.",
+      "mode": "update"
+    },
+    {
+      "key": "updateTags",
+      "label": "Personal tag preferences",
+      "default": 0.5,
+      "max": 6,
+      "step": 0.1,
+      "group": "update",
+      "description": "Final tie-break using explicitly rated or favorited local tags. Descriptions alone are neutral. Higher priority sorts first; zero disables.",
+      "mode": "update"
     }
   ],
   "presets": [
@@ -429,6 +499,49 @@
         "cleanupRating": 6,
         "cleanupDropped": 5,
         "cleanupFavorite": 6
+      }
+    },
+    {
+      "id": "update-personal",
+      "name": "Personal Priority",
+      "mode": "update",
+      "description": "Finished titles, playtime, favorites, personal rating, then source popularity.",
+      "weights": {}
+    },
+    {
+      "id": "update-favorites",
+      "name": "Favorite Updates",
+      "mode": "update",
+      "description": "Review favorite titles first, then your personal play history.",
+      "weights": {
+        "updateFavorite": 6,
+        "updateFinished": 5,
+        "updatePlaytime": 4
+      }
+    },
+    {
+      "id": "update-playtime",
+      "name": "Most Played Updates",
+      "mode": "update",
+      "description": "Review the titles you have played most first.",
+      "weights": {
+        "updatePlaytime": 6,
+        "updateFinished": 5
+      }
+    },
+    {
+      "id": "update-original",
+      "name": "Original Title Order",
+      "mode": "update",
+      "description": "The original alphabetical walkthrough, without ranking.",
+      "weights": {
+        "updateFinished": 0,
+        "updatePlaytime": 0,
+        "updateFavorite": 0,
+        "updateRating": 0,
+        "updateLikes": 0,
+        "updateViews": 0,
+        "updateTags": 0
       }
     }
   ]

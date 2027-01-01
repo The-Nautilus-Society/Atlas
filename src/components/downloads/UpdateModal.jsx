@@ -57,7 +57,7 @@ const formatBytes = (value) => {
   return `${scaled.toFixed(index === 0 ? 0 : scaled >= 10 ? 1 : 2)} ${units[index]}`
 }
 
-export default function UpdateModal({ game, open, onClose, onQueued, session = null, queueContext = null }) {
+export default function UpdateModal({ game, open, onClose, onQueued, session = null, queueContext = null, docked = false }) {
   // Loading, error and links live per tab, so a failed fetch on one tab does not clear the other.
   const [bySource, setBySource] = useState(freshEntries)
   const [activeSource, setActiveSource] = useState('f95')
@@ -162,6 +162,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
       setResolvingUrl('')
       setFolderChoices(null)
     }
+    return ()=>{loadEpoch.current+=1}
   }, [open, f95ThreadId, lcThreadId, loadSource])
 
   // Each tab fetches on first open and keeps its links until the modal closes.
@@ -181,6 +182,12 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
   // Resolving opens a real browser window where the user clears F95's gate
   // themselves. Atlas reads the destination and queues it.
   const queueDownload = async (link, url, host, stale = () => false) => {
+    // A gate may take minutes; never enqueue a title updated during the wait.
+    if(session?.validate&&!await session.validate()){
+      if(!stale())setActiveError('This title no longer has an available update. Skip or check again.')
+      return
+    }
+    if(stale())return
     const queued = await window.electronAPI.downloadsEnqueue?.({
         ...(queueContext ? {queueContext} : {}),
         // Every browse row already knows whether it is in the library:
@@ -305,7 +312,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
     }
   }
 
-  useEscapeKey(onClose, open)
+  useEscapeKey(onClose, open && !docked)
 
   if (!open) return null
 
@@ -315,7 +322,8 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
 
   return (
     <div
-      className="fixed inset-0 z-[1500] bg-black/60 flex items-center justify-center p-4"
+      className={docked?"shrink-0 flex items-center justify-center px-3 py-2":"fixed inset-0 z-[1500] bg-black/60 flex items-center justify-center p-4"}
+      aria-label={docked?"Update Queue":undefined} role={docked?"region":undefined}
       // A backdrop click closes a single-game update, but during a run it would
       // throw away the walkthrough - the same click that costs one dialog
       // normally costs twenty games' worth of progress here. The run is ended
@@ -325,7 +333,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
         if (event.target === event.currentTarget) onClose?.()
       }}
     >
-      <div className="w-full max-w-xl max-h-[85vh] sm:max-h-[80vh] flex flex-col rounded-lg border border-border bg-primary shadow-2xl overflow-hidden">
+      <div className={`w-full ${docked?"max-w-4xl max-h-[40vh]":"max-w-xl max-h-[85vh] sm:max-h-[80vh] shadow-2xl"} flex flex-col rounded-lg border border-border bg-primary overflow-hidden`}>
         <div className="px-4 py-3 border-b border-border flex items-start justify-between gap-3">
           <div className="min-w-0">
             {/* The icon sits on the title's own line rather than in the corner
@@ -367,6 +375,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
           <button
             type="button"
             onClick={onClose}
+            disabled={docked && Boolean(resolvingUrl)}
             aria-label="Close"
             className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded text-muted hover:text-text hover:bg-tertiary"
           >
@@ -675,6 +684,7 @@ export default function UpdateModal({ game, open, onClose, onQueued, session = n
             // cancelling the transfers, which is why the label is "Stop
             // checking" rather than "Cancel".
             <div className="flex items-center gap-2">
+              {docked&&<button type="button" disabled={!session.onPrevious||Boolean(resolvingUrl)} onClick={session.onPrevious} className="h-8 px-3 text-xs rounded-buttonTheme bg-button hover:bg-buttonHover text-text disabled:opacity-40">Previous</button>}
               <button
                 type="button"
                 onClick={session.onStop}

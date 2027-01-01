@@ -5,6 +5,7 @@ const groups = [
   ['discovery','Discovery Queue','fas fa-compass'],
   ['play','Play Queue','fas fa-play'],
   ['cleanup','Cleanup Review','fas fa-broom'],
+  ['update','Update Queue','fas fa-download'],
 ]
 
 // Keep all saved presets accessible directly from either nav layout. Only

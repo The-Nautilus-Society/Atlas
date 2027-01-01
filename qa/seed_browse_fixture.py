@@ -9,6 +9,13 @@ db = root / "application" / "data" / "data.db"
 assert root.name == "atlas-browse-disposable-qa"
 assert (root / "application" / "portable.txt").is_file()
 assert db.is_file()
+if "--update-queue" in sys.argv:
+    with sqlite3.connect(db) as connection:
+        connection.execute("UPDATE atlas_data SET version='3.0' WHERE atlas_id=2")
+        connection.execute("UPDATE games SET playstate='finished' WHERE record_id=101")
+        connection.execute("UPDATE games SET total_playtime=1000000 WHERE record_id=102")
+        connection.execute("INSERT INTO catalog_index_meta(key,value) VALUES('stale','1') ON CONFLICT(key) DO UPDATE SET value='1'")
+    sys.exit(0)
 if "--related-grid" in sys.argv:
     # Only after the ordinary disposable-app checks and clean shutdown.
     # A unique match tag keeps earlier browse/queue fixtures isolated.
