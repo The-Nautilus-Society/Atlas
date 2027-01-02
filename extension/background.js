@@ -364,7 +364,13 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true
   }
   if(request?.action==='get_thread_palette'){
-    if(sender.id!==api.runtime.id||!sender.tab||(sender.frameId!=null&&sender.frameId!==0)||!globalThis.atlasOpenThreadTarget(sender.tab.url)){
+    const popupUrl=api.runtime.getURL('popup/popup.html')
+    const own=sender.id===api.runtime.id
+    // The popup has no tab, but it is the same trusted extension document that
+    // already opens Atlas. A random page still cannot ask for the palette.
+    const fromPopup=own&&!sender.tab&&(!sender.url||sender.url===popupUrl)
+    const fromThread=own&&sender.tab&&(sender.frameId==null||sender.frameId===0)&&globalThis.atlasOpenThreadTarget(sender.tab.url)
+    if(!fromPopup&&!fromThread){
       sendResponse({palette:null});return false
     }
     // Theme sync must not wait for or fail with the potentially large library

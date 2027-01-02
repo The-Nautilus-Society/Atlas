@@ -470,13 +470,53 @@
     return panel.querySelector('.atlas-panel-actions')
   }
 
+  const PALETTE_HEX=/^#[0-9a-f]{6}$/i
+  // Drop anything that is not a 6-digit hex so a theme file cannot inject CSS.
+  const paletteColor=key=>{
+    const value=threadPalette?.[key]
+    return typeof value==='string'&&PALETTE_HEX.test(value)?value:''
+  }
+  // Relative luminance, not a hardcoded light/dark flag: Theme Builder can
+  // emit a pale accent, and the old white labels disappear on those fills.
+  const channelLuminance=hex=>{
+    const channel=index=>{
+      const value=parseInt(hex.slice(index,index+2),16)/255
+      return value<=0.03928?value/12.92:((value+0.055)/1.055)**2.4
+    }
+    return 0.2126*channel(1)+0.7152*channel(3)+0.0722*channel(5)
+  }
+  // WCAG contrast so a custom Atlas theme cannot leave labels the same
+  // luminance as the fill they sit on.
+  const contrastRatio=(a,b)=>{
+    const left=channelLuminance(a),right=channelLuminance(b)
+    const [hi,lo]=left>right?[left,right]:[right,left]
+    return (hi+0.05)/(lo+0.05)
+  }
+  const contrastOn=hex=>contrastRatio(hex,'#111111')>=contrastRatio(hex,'#ffffff')?'#111111':'#ffffff'
+  // Avoid rewriting identical values: the forum MutationObserver re-renders often.
+  const setPaletteProperty=(target,property,value)=>{
+    if(target.style.getPropertyValue(property)!==value)target.style.setProperty(property,value)
+  }
+  // Inline buttons, the status card and the pick outline all live outside the
+  // optional floating panel, so the palette has to land on a root they share.
+  const applyThreadPalette=()=>{
+    const root=document.documentElement
+    for(const key of ['primary','secondary','border','text','accent'])
+      setPaletteProperty(root,'--atlas-'+key,paletteColor(key))
+    const accent=paletteColor('accent'),primary=paletteColor('primary'),text=paletteColor('text')
+    setPaletteProperty(root,'--atlas-on-accent',accent?contrastOn(accent):'')
+    const surfaceText=primary&&text&&contrastRatio(primary,text)>=3?text:(primary?contrastOn(primary):'')
+    setPaletteProperty(root,'--atlas-on-surface',surfaceText)
+  }
+
   // Fetch only the palette; a slow/failed library sync must not wipe it.
+  // Inline mode is the default, so this cannot wait for the floating toggle.
   const fetchThreadPalette=async()=>{
-    if(!floatThreadActions||!globalThis.atlasOpenThreadTarget(document.location.href))return
+    if(!globalThis.atlasOpenThreadTarget(document.location.href))return
     const epoch=++paletteEpoch
     try{
       const response=await api.runtime.sendMessage({action:'get_thread_palette'})
-      if(epoch===paletteEpoch&&response?.palette){threadPalette=response.palette;renderOpenThreadButton()}
+      if(epoch===paletteEpoch&&response?.palette){threadPalette=response.palette;applyThreadPalette();renderOpenThreadButton()}
     }catch{}
   }
 
@@ -578,6 +618,7 @@
     if(official&&hideOfficialF95Library)official.classList.add('atlas-hidden-official-library')
     if(armedThread&&thread?.url!==armedThread)setArmedThread(null)
     if(!thread){document.getElementById('atlas-thread-actions')?.remove();document.getElementById('atlas-thread-panel')?.remove();return}
+    applyThreadPalette()
     const area=floatThreadActions?floatingThreadArea():
       official?.parentElement||document.querySelector('.block-outer-opposite')||document.querySelector('.p-title-pageAction')||
       document.querySelector('.p-title-value')?.parentElement||document.querySelector('.p-title')
@@ -639,6 +680,9 @@
     document.addEventListener('click',pickDownloadLink,true)
     document.addEventListener('keydown',event=>{if(event.isTrusted&&event.key==='Escape'&&armedThread){setArmedThread(null);showPickerStatus('notice','Selection canceled.')}})
     window.addEventListener('focus',fetchThreadPalette)
+    // Switching theme in Atlas does not focus this tab. Refetch when the
+    // forum page is shown again so the new colors appear without a reload.
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')fetchThreadPalette()})
 
     // MutationObserver to render badges dynamically when user navigates or loads AJAX content
     const observer = new MutationObserver(() => {
@@ -660,7 +704,7 @@
         if(area==='local'&&changes.floatThreadActions){
           floatThreadActions=changes.floatThreadActions.newValue===true
           renderOpenThreadButton()
-          if(floatThreadActions)fetchThreadPalette()
+          fetchThreadPalette()
         }
         if (area === 'local' && changes.showQueueRefresh) {
           addQueueRefreshButton()
