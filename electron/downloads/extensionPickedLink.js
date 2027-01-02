@@ -54,6 +54,22 @@ function directMirror(value) {
   return { url: url.href, host, kind }
 }
 
+// F95 now mints /dl/<id>/?u&k&r&t instead of putting the destination host in
+// the href. The query is the gate ticket, so it has to survive; anything else
+// on that path is not a mint Atlas's resolver knows how to open.
+function f95DlGate(link) {
+  if (link.hash || !/^\/dl\/\d+\/?$/.test(link.pathname)) return null
+  const keys = [...link.searchParams.keys()]
+  if (keys.length !== 4 || new Set(keys).size !== 4) return null
+  if (keys.some(key => key !== 'u' && key !== 'k' && key !== 'r' && key !== 't')) return null
+  const user = link.searchParams.get('u')
+  const sig = link.searchParams.get('k')
+  const stamp = link.searchParams.get('r')
+  const token = link.searchParams.get('t')
+  if (!/^\d{1,12}$/.test(user) || !/^[0-9a-f]{1,64}$/i.test(sig) || !/^\d{1,16}$/.test(stamp) || !/^[A-Za-z0-9_-]{1,64}$/.test(token)) return null
+  return { url: 'https://f95zone.to' + link.pathname + link.search, host: 'f95zone.to', kind: 'masked' }
+}
+
 // LC's own existing unwrapping rules are reused, never a new gate bypass.
 // F95 masked links go through the client's visible normal resolver.
 function preparePickedMirror(threadUrl, value) {
@@ -73,6 +89,8 @@ function preparePickedMirror(threadUrl, value) {
       const match = /^\/masked\/([^/]+)\/(.+)$/.exec(link.pathname)
       if (match && mirrorHosts.test(match[1]) && !link.search && !link.hash)
         return { url:'https://f95zone.to'+link.pathname, host:match[1], kind:'masked', source }
+      const gate = f95DlGate(link)
+      if (gate) return { ...gate, source }
     }
     return null
   }

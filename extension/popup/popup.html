@@ -5,17 +5,9 @@
   <title>Atlas Extension</title>
   <style>
     /* ── Palette lifted from Atlas's own Default theme ────────────────────────
-       src/theme/themes.js, the theme named 'Default'. The popup previously ran
-       on zinc greys with a #4f46e5 indigo accent, which belongs to no part of
-       this product -- it read as a generic dark-mode panel that happened to say
-       Atlas at the top. Atlas's accent is a desaturated teal, and its surfaces
-       are warmer and darker than zinc. Matching them is the difference between
-       a browser popup and a piece of the app.
-
-       Kept as literal values rather than pulled from the app at runtime: the
-       popup is a separate document in a separate process with no access to the
-       renderer's CSS variables, and a fetch just to colour a 320px panel would
-       make the UI depend on the desktop app being reachable. */
+       src/theme/themes.js, the theme named 'Default'. These literals are the
+       offline fallback. When Atlas is paired, popup.js overwrites the same
+       variables with the active theme so the popup matches the client. */
     :root {
       --surface:   #19191c;  /* theme: primary   */
       --raised:    #242629;  /* theme: secondary */
@@ -23,6 +15,7 @@
       --edge:      #51535A;  /* theme: border    */
       --accent:    #2C8EA9;  /* theme: accent    */
       --accent-lift: #37a6c4;
+      --on-accent: #06232c;
       --text:      #d2d2d2;  /* theme: text      */
       --muted:     #9CA3AF;  /* theme: muted     */
       --danger:    #DC2626;  /* theme: danger    */
@@ -66,7 +59,7 @@
       font-weight: 650;
       letter-spacing: 0.14em;
       text-transform: uppercase;
-      color: #f2f2f2;
+      color: var(--text);
     }
     .wordmark span {
       font-size: 11px;
@@ -157,7 +150,7 @@
       gap: 6px;
     }
     a.btn { text-decoration: none; }
-    .btn:hover { background: #2b2e32; border-color: #63666e; }
+    .btn:hover { background: var(--raised); border-color: var(--accent); }
     .btn:active { transform: translateY(0.5px); }
     .btn:focus-visible {
       outline: 2px solid var(--accent-lift);
@@ -166,7 +159,7 @@
     .btn-primary {
       background: var(--accent);
       border-color: var(--accent);
-      color: #06232c;
+      color: var(--on-accent);
       font-weight: 650;
     }
     .btn-primary:hover { background: var(--accent-lift); border-color: var(--accent-lift); }
@@ -243,7 +236,7 @@
       border-top: 1px solid var(--line);
       font-family: var(--mono);
       font-size: 10.5px;
-      color: #6b7078;
+      color: var(--muted);
       display: flex;
       justify-content: space-between;
       letter-spacing: -0.01em;
@@ -340,7 +333,7 @@
       <input type="checkbox" id="chkFloatThreadActions">
       <label for="chkFloatThreadActions">Float Atlas thread actions</label>
     </div>
-    <p class="admin-opt-hint">Keep Atlas in the bottom-right corner while scrolling, using the active Atlas theme when connected.</p>
+    <p class="admin-opt-hint">Keep Atlas in the bottom-right corner while scrolling. Thread actions use the active Atlas theme when connected.</p>
   </div>
   <div class="admin-opt">
     <div class="admin-opt-row">

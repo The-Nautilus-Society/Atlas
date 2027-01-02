@@ -345,7 +345,16 @@ async function queuePickedDownload(threadUrl,target,mirror,stillPaired,deps={}) 
     if(!result?.ok)return {state:'needs_input',message:result?.canceled?'Mirror selection canceled.':'Mirror could not be resolved. Check authentication in Atlas.'}
     selected=directMirror(result.url)
     // Arbitrary redirects must never escape the supported public mirror set.
-    if(!selected)return {state:'error',message:'The resolved destination is not a supported download mirror.'}
+    // Name the host when the gate opened a real site Atlas has no plugin for,
+    // so MixDrop is not reported as a generic unsupported pick.
+    if(!selected){
+      let host=''
+      try{
+        const resolved=new URL(result.url)
+        if(resolved.protocol==='https:'&&!resolved.username&&!resolved.password)host=resolved.hostname.replace(/^www\./,'')
+      }catch{}
+      return {state:'error',message:host?`Atlas cannot download from ${host}.`:'The resolved destination is not a supported download mirror.'}
+    }
   }
   if(selected.kind==='choice')return choice()
   let existing=await duplicate(selected.url)

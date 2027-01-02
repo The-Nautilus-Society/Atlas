@@ -25,6 +25,51 @@ document.addEventListener('DOMContentLoaded', async () => {
   const permissionBox = document.getElementById('permissionBox');
   const btnGrantAccess = document.getElementById('btnGrantAccess');
 
+  const PALETTE_HEX=/^#[0-9a-f]{6}$/i
+  // Same contrast math as the content script: the popup cannot import that
+  // isolated world, and a light theme still needs readable labels here.
+  const channelLuminance=hex=>{
+    const channel=index=>{
+      const value=parseInt(hex.slice(index,index+2),16)/255
+      return value<=0.03928?value/12.92:((value+0.055)/1.055)**2.4
+    }
+    return 0.2126*channel(1)+0.7152*channel(3)+0.0722*channel(5)
+  }
+  const contrastRatio=(a,b)=>{
+    const left=channelLuminance(a),right=channelLuminance(b)
+    const [hi,lo]=left>right?[left,right]:[right,left]
+    return (hi+0.05)/(lo+0.05)
+  }
+  // Popup labels sit on the theme surfaces and accent fills. A light Atlas
+  // theme would otherwise keep the Default dark-theme greys and white-on-pale
+  // primary buttons.
+  const applyPopupPalette=palette=>{
+    if(!palette||typeof palette!=='object')return
+    const color=key=>typeof palette[key]==='string'&&PALETTE_HEX.test(palette[key])?palette[key]:''
+    const primary=color('primary'),secondary=color('secondary'),border=color('border'),text=color('text'),accent=color('accent')
+    const root=document.documentElement
+    if(primary)root.style.setProperty('--surface',primary)
+    if(secondary)root.style.setProperty('--raised',secondary)
+    if(border){root.style.setProperty('--edge',border);root.style.setProperty('--line',border)}
+    if(accent)root.style.setProperty('--accent',accent)
+    if(text)root.style.setProperty('--text',text)
+    if(accent){
+      const onAccent=contrastRatio(accent,'#111111')>=contrastRatio(accent,'#ffffff')?'#111111':'#ffffff'
+      root.style.setProperty('--on-accent',onAccent)
+      root.style.setProperty('--accent-lift',accent)
+    }
+    if(primary&&text){
+      const muted=contrastRatio(primary,text)>=3?text:(contrastRatio(primary,'#111111')>=contrastRatio(primary,'#ffffff')?'#111111':'#ffffff')
+      root.style.setProperty('--muted',muted)
+    }
+  }
+  const fetchPopupPalette=async()=>{
+    try{
+      const response=await Promise.resolve(api.runtime.sendMessage({action:'get_thread_palette'}))
+      applyPopupPalette(response?.palette)
+    }catch{}
+  }
+
   // Promise form throughout -- see compat.js on why the callback signatures
   // are not portable to Firefox.
   const getToken = async () => {
@@ -253,6 +298,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const tabs = await api.tabs.query({ active: true, currentWindow: true });
   activeTabUrl=tabs?.[0]?.url||'';
   await checkStatus();
+  await fetchPopupPalette();
   if (tabs && tabs[0] && tabs[0].url) {
     const url = tabs[0].url;
     if (/threads\/(?:(?:[^\.\/]*)\.)?\d+/.test(url)) {
@@ -288,6 +334,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     btnRefresh.textContent = 'Syncing';
     await refreshPermissionState();
     await checkStatus();
+    await fetchPopupPalette();
     setTimeout(() => {
       btnRefresh.textContent = 'Sync now';
     }, 1000);

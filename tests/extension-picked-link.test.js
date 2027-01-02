@@ -82,3 +82,33 @@ describe('explicit extension-picked mirrors',()=>{
     expect(d.enqueue.mock.calls[0][0].url).toBe('https://store1.gofile.io/download/web/mock/archive.zip')
   })
 })
+
+  test('#662 F95 /dl/ bot-gate links keep their query and reject malformed gates',()=>{
+    const gate='https://f95zone.to/dl/598927/?u=45151&k=d8624d9b00d7&r=1792649814&t=peKLZ2fKKguzZ9Hs'
+    expect(preparePickedMirror(f95,gate)).toEqual({url:gate,host:'f95zone.to',kind:'masked',source:'f95'})
+    expect(preparePickedMirror(f95,'https://www.f95zone.to/dl/598927?u=45151&k=d8624d9b00d7&r=1792649814&t=peKLZ2fKKguzZ9Hs')).toMatchObject({kind:'masked',url:expect.stringContaining('/dl/598927')})
+    for(const url of [
+      'https://f95zone.to/dl/abc/?u=45151&k=d8624d9b00d7&r=1792649814&t=peKLZ2fKKguzZ9Hs',
+      'https://f95zone.to/dl/598927/?u=45151&k=d8624d9b00d7&r=1792649814',
+      'https://f95zone.to/dl/598927/?u=45151&k=d8624d9b00d7&r=1792649814&t=peKLZ2fKKguzZ9Hs&next=https://evil.invalid',
+      'https://f95zone.to/dl/598927/?u=45151&k=d8624d9b00d7&r=1792649814&t=peKLZ2fKKguzZ9Hs#continue',
+      'http://f95zone.to/dl/598927/?u=45151&k=d8624d9b00d7&r=1792649814&t=peKLZ2fKKguzZ9Hs',
+      'https://evil.invalid/dl/598927/?u=45151&k=d8624d9b00d7&r=1792649814&t=peKLZ2fKKguzZ9Hs',
+      'https://lewdcorner.com/dl/598927/?u=45151&k=d8624d9b00d7&r=1792649814&t=peKLZ2fKKguzZ9Hs',
+      'https://f95zone.to/dl/598927/extra/?u=45151&k=d8624d9b00d7&r=1792649814&t=peKLZ2fKKguzZ9Hs',
+    ]) expect(preparePickedMirror(f95,url)).toBeNull()
+    expect(preparePickedMirror(lc,gate)).toBeNull()
+    const wrapped='https://lewdcorner.com/masked/out?t='+Buffer.from(JSON.stringify({u:file,thread:34})).toString('base64url')+'.public-signature'
+    expect(preparePickedMirror(lc,wrapped)).toMatchObject({url:file,source:'lewdcorner'})
+  })
+  test('#662 a /dl/ pick uses the existing resolver and names an unsupported resolved host',async()=>{
+    const gate='https://f95zone.to/dl/598927/?u=45151&k=d8624d9b00d7&r=1792649814&t=peKLZ2fKKguzZ9Hs'
+    const d=fixture()
+    expect(await queuePickedDownload(f95,record,preparePickedMirror(f95,gate),()=>true,d)).toMatchObject({state:'queued',id:12})
+    expect(d.resolveMask).toHaveBeenCalledWith(gate,'Harmless fixture')
+    d.resolveMask.mockResolvedValue({ok:true,url:'https://mixdrop.ag/f/Fixture'})
+    expect(await queuePickedDownload(f95,record,preparePickedMirror(f95,gate),()=>true,d)).toMatchObject({
+      state:'error',message:expect.stringMatching(/mixdrop\.ag/i),
+    })
+    expect(d.enqueue).toHaveBeenCalledTimes(1)
+  })

@@ -97,11 +97,11 @@ describe('Extension Server & Thread Parser', () => {
       link.dispatchEvent(click)
       await new Promise(resolve=>setTimeout(resolve,0))
       if(online){
-        expect(messages).toEqual([])
+        expect(messages.filter(msg=>msg.action==='open_atlas_thread')).toEqual([])
         const open=calls.find(call=>call.endpoint.endsWith('/api/window/show'))
         expect(open.options.headers['X-Atlas-Token']).toBe('fixture')
         expect(JSON.parse(open.options.body)).toEqual({url:'https://f95zone.to/threads/34/'})
-      }else expect(messages).toEqual([{action:'open_atlas_thread',url:'https://f95zone.to/threads/34/',wake:true}])
+      }else expect(messages.filter(msg=>msg.action==='open_atlas_thread')).toEqual([{action:'open_atlas_thread',url:'https://f95zone.to/threads/34/',wake:true}])
       expect(window.document.getElementById('chkHideOfficialLibrary').checked).toBe(false)
       const floating=window.document.getElementById('chkFloatThreadActions')
       expect(floating.checked).toBe(true)

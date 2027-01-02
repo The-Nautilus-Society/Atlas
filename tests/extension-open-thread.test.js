@@ -88,8 +88,11 @@ test.each([['Open in F95zone Library','p-title-pageAction'],['F95Zone Library','
     const style=window.document.createElement('style')
     style.textContent='#official { background: #b91c1c; color: #fff; }'+runtimeScript('styles/overlay.css')
     window.document.head.appendChild(style)
-    expect(window.getComputedStyle(btn).backgroundColor).toBe('rgb(14, 116, 144)')
-    expect(window.getComputedStyle(btn).color).toBe('rgb(255, 255, 255)')
+    // jsdom does not resolve custom properties, so the isolated Atlas defaults
+    // are asserted from the stylesheet that still carries the teal fallbacks.
+    const overlay=runtimeScript('styles/overlay.css')
+    expect(overlay).toMatch(/background: var\(--atlas-accent, #0e7490\) !important/)
+    expect(overlay).toMatch(/color: var\(--atlas-on-accent, #fff\) !important/)
     expect(window.getComputedStyle(btn).backgroundColor).not.toBe(window.getComputedStyle(official).backgroundColor)
     expect(official.classList.contains('atlas-hidden-official-library')).toBe(false)
     storageChanged({hideOfficialF95Library:{newValue:true}},'local')
@@ -189,7 +192,7 @@ test.each([['f95',forumThread,'<a id="official" class="button">Open in F95zone L
     const panel=window.document.getElementById('atlas-thread-panel')
     expect(panel).toBeTruthy()
     expect(messages.filter(message=>message.action==='get_data')).toEqual([{action:'get_data'}])
-    expect(messages.filter(message=>message.action==='get_thread_palette')).toEqual([{action:'get_thread_palette'}])
+    expect(messages.filter(message=>message.action==='get_thread_palette').length).toBeGreaterThan(0)
     expect(panel.contains(open)).toBe(true)
     expect(download.nextElementSibling).toBe(refresh)
     expect(window.getComputedStyle(panel).position).toBe('fixed')
@@ -375,4 +378,113 @@ test('paired palette fetch uses only the lightweight settings route and recogniz
   expect(calls).toHaveLength(1)
   expect(calls[0].url).toBe('http://127.0.0.1:57096/api/settings?appearance=1')
   expect(calls[0].opts.headers['X-Atlas-Token']).toBe('paired-test-token')
+})
+
+test('#660 inline thread actions apply the active Atlas palette while floating is off',async()=>{
+  const dom=new JSDOM('<body><div class="block-outer-opposite"></div></body>',{url:forumThread,runScripts:'outside-only'})
+  const w=dom.window,messages=[],observers=[],NativeMutationObserver=w.MutationObserver
+  w.MutationObserver=class extends NativeMutationObserver{constructor(cb){super(cb);observers.push(this)}}
+  try{
+    w.chrome={runtime:{getURL:x=>x,onMessage:{addListener:()=>{}},sendMessage:async m=>{
+      messages.push(m)
+      if(m.action==='get_thread_palette')return {palette:{primary:'#f4f1ea',secondary:'#ffffff',border:'#c8c2b4',text:'#1b1b1b',accent:'#f5e6c8'}}
+      return m.action==='get_data'?{games:[],settings:{},connection:'connected'}:{ok:true}
+    }},storage:{local:{get:async()=>({floatThreadActions:false})},onChanged:{addListener:()=>{}}}}
+    w.eval(runtimeScript('compat.js'));const ready=new Promise(r=>w.addEventListener('load',r,{once:true}));w.eval(runtimeScript('content.js'));await ready;await new Promise(r=>setTimeout(r,0))
+    expect(messages.some(m=>m.action==='get_thread_palette')).toBe(true)
+    expect(w.document.getElementById('atlas-thread-panel')).toBeNull()
+    const root=w.document.documentElement
+    expect(root.style.getPropertyValue('--atlas-primary')).toBe('#f4f1ea')
+    expect(root.style.getPropertyValue('--atlas-accent')).toBe('#f5e6c8')
+    expect(root.style.getPropertyValue('--atlas-text')).toBe('#1b1b1b')
+    // Light accent fills need dark labels; white-on-amber is the unreadable case.
+    expect(root.style.getPropertyValue('--atlas-on-accent')).toMatch(/^#(?:0|1)/i)
+    const css=runtimeScript('styles/overlay.css')
+    expect(css).toMatch(/#atlas-thread-actions #atlas-open-thread[\s\S]*var\(--atlas-accent/)
+    expect(css).toMatch(/\.atlas-pick-link a\[href\]:not\(#atlas-open-thread\):hover[\s\S]*var\(--atlas-accent/)
+    expect(css).toMatch(/#atlas-download-status \{[\s\S]*var\(--atlas-primary/)
+  }finally{for(const o of observers)o.disconnect();w.close()}
+})
+
+test('#660 a visible forum tab refetches the Atlas palette after a theme change',async()=>{
+  const dom=new JSDOM('<body><div class="block-outer-opposite"></div></body>',{url:forumThread,runScripts:'outside-only'})
+  const w=dom.window,messages=[],observers=[],NativeMutationObserver=w.MutationObserver
+  w.MutationObserver=class extends NativeMutationObserver{constructor(cb){super(cb);observers.push(this)}}
+  let accent='#112233'
+  try{
+    w.chrome={runtime:{getURL:x=>x,onMessage:{addListener:()=>{}},sendMessage:async m=>{
+      messages.push(m)
+      if(m.action==='get_thread_palette')return {palette:{primary:'#19191c',secondary:'#242629',border:'#51535a',text:'#d2d2d2',accent}}
+      return m.action==='get_data'?{games:[],settings:{},connection:'connected'}:{ok:true}
+    }},storage:{local:{get:async()=>({})},onChanged:{addListener:()=>{}}}}
+    w.eval(runtimeScript('compat.js'));const ready=new Promise(r=>w.addEventListener('load',r,{once:true}));w.eval(runtimeScript('content.js'));await ready;await new Promise(r=>setTimeout(r,0))
+    const before=messages.filter(m=>m.action==='get_thread_palette').length
+    expect(before).toBeGreaterThan(0)
+    accent='#abcdef'
+    Object.defineProperty(w.document,'visibilityState',{configurable:true,get:()=>'hidden'})
+    w.document.dispatchEvent(new w.Event('visibilitychange'))
+    await new Promise(r=>setTimeout(r,0))
+    expect(messages.filter(m=>m.action==='get_thread_palette')).toHaveLength(before)
+    Object.defineProperty(w.document,'visibilityState',{configurable:true,get:()=>'visible'})
+    w.document.dispatchEvent(new w.Event('visibilitychange'))
+    await new Promise(r=>setTimeout(r,0))
+    expect(messages.filter(m=>m.action==='get_thread_palette').length).toBeGreaterThan(before)
+    expect(w.document.documentElement.style.getPropertyValue('--atlas-accent')).toBe('#abcdef')
+  }finally{for(const o of observers)o.disconnect();w.close()}
+})
+
+test('#662 clicking an F95 /dl/ gate while armed sends the mint with its query',async()=>{
+  const gate='https://f95zone.to/dl/598927/?u=45151&k=d8624d9b00d7&r=1792649814&t=peKLZ2fKKguzZ9Hs'
+  const dom=new JSDOM('<body><div class="block-outer-opposite"></div><a id="mirror" href="'+gate+'">GOFILE</a></body>',{url:forumThread,runScripts:'outside-only'})
+  const w=dom.window,messages=[],originals=w.EventTarget.prototype.addEventListener
+  let arm,pick
+  w.EventTarget.prototype.addEventListener=function(type,fn,...rest){
+    if(this.id==='atlas-download-thread'&&type==='click')arm=fn
+    if(this===w.document&&type==='click'&&rest[0]===true)pick=fn
+    return originals.call(this,type,fn,...rest)
+  }
+  const observers=[],NativeMutationObserver=w.MutationObserver
+  w.MutationObserver=class extends NativeMutationObserver{constructor(cb){super(cb);observers.push(this)}}
+  try{
+    w.chrome={runtime:{getURL:x=>x,onMessage:{addListener:()=>{}},sendMessage:async m=>{
+      messages.push(m);return m.action==='download_atlas_link'?{state:'queued',id:8,message:'Queued in Atlas.'}:{games:[],settings:{},connection:'connected'}
+    }},storage:{local:{get:async()=>({})},onChanged:{addListener:()=>{}}}}
+    w.eval(runtimeScript('compat.js'));const ready=new Promise(r=>w.addEventListener('load',r,{once:true}));w.eval(runtimeScript('content.js'));await ready;await new Promise(r=>setTimeout(r,0))
+    arm({isTrusted:true})
+    await pick({isTrusted:true,button:0,target:w.document.getElementById('mirror'),preventDefault:vi.fn(),stopImmediatePropagation:vi.fn()})
+    expect(messages.filter(m=>m.action==='download_atlas_link')).toEqual([{action:'download_atlas_link',thread:canonical,mirror:gate}])
+  }finally{for(const o of observers)o.disconnect();w.close()}
+})
+
+test('#660 popup applies the active Atlas palette and rejects unknown palette senders',async()=>{
+  let receive
+  const calls=[]
+  const context=vm.createContext({URL,console,setTimeout,chrome:{
+    runtime:{id:'fixture-extension',getURL:file=>'chrome-extension://fixture-extension/'+file,onMessage:{addListener:fn=>{receive=fn}},onInstalled:{addListener:()=>{}}},
+    storage:{local:{get:async()=>({rpcToken:'paired-test-token'})},onChanged:{addListener:()=>{}}},
+  },fetch:async(url,opts)=>{calls.push({url,opts});return {ok:true,json:async()=>({thread_palette:{primary:'#f4f1ea',secondary:'#ffffff',border:'#c8c2b4',text:'#1b1b1b',accent:'#d97706'}})}}})
+  vm.runInContext(runtimeScript('compat.js'),context);vm.runInContext(runtimeScript('background.js'),context)
+  const send=sender=>new Promise(resolve=>receive({action:'get_thread_palette'},sender,resolve))
+  expect(await send({id:'wrong-extension'})).toEqual({palette:null})
+  expect(await send({id:'fixture-extension',url:'chrome-extension://fixture-extension/popup/popup.html'})).toEqual({palette:{primary:'#f4f1ea',secondary:'#ffffff',border:'#c8c2b4',text:'#1b1b1b',accent:'#d97706'}})
+  expect(calls).toHaveLength(1)
+
+  const popupDir=path.join(__dirname,'..','extension','popup')
+  const popup=new JSDOM(fs.readFileSync(path.join(popupDir,'popup.html'),'utf8'),{runScripts:'outside-only'})
+  const {window}=popup
+  try{
+    window.chrome={
+      storage:{local:{get:async()=>({rpcToken:'fixture'})}},
+      tabs:{query:async()=>[{url:forumThread}]},
+      runtime:{getManifest:()=>({version:'test'}),sendMessage:async msg=>msg.action==='get_thread_palette'?{palette:{primary:'#f4f1ea',secondary:'#ffffff',border:'#c8c2b4',text:'#1b1b1b',accent:'#d97706'}}:{ok:true}},
+    }
+    window.eval(runtimeScript('compat.js'))
+    window.fetch=async()=>({ok:true,status:200,json:async()=>({version:'0.9.22'})})
+    const ready=new Promise(resolve=>window.addEventListener('load',resolve,{once:true}))
+    window.eval(fs.readFileSync(path.join(popupDir,'popup.js'),'utf8'))
+    await ready;await new Promise(resolve=>setTimeout(resolve,0))
+    expect(window.document.documentElement.style.getPropertyValue('--surface')).toBe('#f4f1ea')
+    expect(window.document.documentElement.style.getPropertyValue('--accent')).toBe('#d97706')
+    expect(window.document.documentElement.style.getPropertyValue('--text')).toBe('#1b1b1b')
+  }finally{window.close()}
 })
